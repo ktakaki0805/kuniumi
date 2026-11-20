@@ -190,14 +190,84 @@
 //!
 //! # Solver
 //!
-//! The system of each basin (its ocean cells and the free land masses,
-//! assembled once per grid and mask in [`OceanModel::new`]) is solved by
-//! [`crate::sparse::bicgstab`] from zero to a relative residual of
-//! [`SOLVER_TOLERANCE`], at most [`SOLVER_MAX_ITERATIONS`] iterations. The
-//! world ocean of the Earth-parameter world of seed 1 takes 1,232
-//! iterations (0.7 s in all) on 40,000 cells and, with a zonal stress,
-//! 3,532 (37 s) on 650,000 cells (ticket M4-04, release). A basin that does
-//! not converge keeps its last iterate, which its [`Solve`] reports.
+//! The system `A ψ = b` of each basin (its ocean cells and the free land
+//! masses, assembled once per grid and mask in [`OceanModel::new`]) is
+//! solved first by BiCGSTAB right-preconditioned by one V-cycle of the
+//! smoothed-aggregation multigrid of ticket M4-09
+//! ([`crate::multigrid::bicgstab`]), from zero to a relative residual of
+//! [`SOLVER_TOLERANCE`], at most [`MULTIGRID_MAX_ITERATIONS`] iterations.
+//! A basin whose first solve does not converge is solved again from zero
+//! by BiCGSTAB with the Jacobi preconditioner of ticket M4-04
+//! ([`crate::sparse::bicgstab`]), at most [`SOLVER_MAX_ITERATIONS`]
+//! iterations: its solution is then bit for bit that of the solver before
+//! ticket M4-25. A basin that converges in neither keeps the last iterate.
+//! Its [`Solve`] reports the iterations of both solves summed and the
+//! relative residual and convergence of the last.
+//!
+//! The hierarchy of each basin is built once with its matrix, as the sea
+//! surface's is ([`crate::multigrid`], "Non-symmetric systems"): the
+//! aggregates and smoothed prolongators of the symmetric part
+//! `S = (A + Aᵀ)/2` ([`SparseMatrix::symmetric_part`],
+//! [`Multigrid::new`]) and the coarse operators `Pᵀ A P` of `A` itself
+//! ([`Multigrid::with_prolongators_of`]). `S` has `−(c_ij + c_ji)/2 ≤ 0`
+//! off its diagonal (the friction with the numerical diffusion of the
+//! exponential fitting, `r w_ij (P/2) coth(P/2)`) and `A`'s `Σ_j c_ij` on
+//! it, so its row sums are `Σ_j (c_ij − c_ji)/2 = Σ_j G_ij / 2`: zero inside
+//! a basin up to rounding (the β fluxes of a cell, and around a coast, sum
+//! to zero) and positive next to the reference coast or the cell held at
+//! zero. A symmetric, weakly diagonally dominant M-matrix, irreducible
+//! within its basin and with a dominant row, it is positive definite, and
+//! so are the coarse diagonals `pᵀ A p = pᵀ S p`. The coarsest level (at
+//! most [`crate::multigrid::COARSEST_CELLS`] rows) is solved exactly: a
+//! basin that small in one iteration.
+//!
+//! Why a multigrid (ticket M4-25): on a water world the operator
+//! `r ∇²ψ + β ∂ψ/∂x = r ∇²ψ + (2Ω/a²) ∂ψ/∂λ` has the spherical harmonics as
+//! eigenfunctions, with eigenvalues `(−r l(l+1) + 2iΩm)/a²`, whose imaginary
+//! part reaches `2Ω/(r(l+1))` times their real part: 36 on Earth and 109 on
+//! the 8-hour days of corner 105 of the bounds tests for `l` = 1. BiCGSTAB's
+//! stabilising steps are real and do little against such a spectrum, and
+//! the Jacobi preconditioner does not change it: its iterations grow with
+//! the grid (the world ocean of the Earth-parameter world of seed 1 in 425
+//! iterations on 10,000 cells, about 1,000 on 40,000, 2,094 on 160,000 and
+//! 3,511, 37 s, on 650,000), several planets of the bounds tests (1,000
+//! cells, seed 3) needed 3,000 to 17,000 of its 20,000, and on corner 105,
+//! ocean all over, the last three solves of the coupled loop stagnated at a
+//! relative residual of 2.1 × 10⁻³ (with 400,000 allowed they converged
+//! after 20,842 to 31,181; the same matrix with synthetic stresses in 253 to
+//! 296). The coarsest level of the multigrid solves the basin-scale modes,
+//! where the β term dominates, exactly: on the 1,000 cells of the bounds
+//! tests, where the hierarchy has a single coarse level, every solve of
+//! every planet takes at most 13 iterations (corner 105: 11); on the
+//! Earth-parameter world 13, 24, 38 and 37 on 10,000 to 650,000 cells (on
+//! 650,000 cells 1.7 s against 36.9 s, and 0.3 s once for the hierarchies;
+//! release, ticket M4-25). The solutions lie within 2.1 × 10⁻⁸ of the
+//! largest `|ψ|` of those of the Jacobi preconditioner.
+//!
+//! Why the second solve (review of ticket M4-25): on the finer grids the
+//! hierarchy has levels between the finest and the coarsest, smoothed by
+//! Gauss–Seidel sweeps, which need a matrix close to diagonal dominance. On
+//! fast-rotating water worlds their Galerkin operators are dominated by the
+//! β term (on corner 105 from 10,000 cells, rows whose entries off
+//! the diagonal sum to up to 2.8 times the diagonal), and the multigrid's
+//! BiCGSTAB stagnates or diverges: corner 105 (seed 3, the winds of the
+//! energy balance) took 11 iterations on 1,000 and 2,000 cells and 123 on
+//! 4,000 but failed on 10,000, 40,000, 160,000 and 650,000, as corners 41
+//! and 121 on 10,000 and a water world of 13,000 km and 8-hour days with
+//! zonal winds on 10,000 and 20,000, where the Jacobi preconditioner
+//! converged (corner 105 in 1,539 iterations on 10,000 cells, 4,170 on
+//! 40,000 and 10,640 on 160,000; it stopped at 4.8 × 10⁻⁶ after its 20,000
+//! on 650,000). Slower water worlds of 13,000 km fail too on finer grids:
+//! with 12-hour days on 40,000 and 160,000 cells, with 16-hour days on
+//! 40,000 (review of ticket M4-25), while an Earth-sized water world of
+//! 24-hour days (40,000 and 160,000 cells) and Earth with 8-hour days
+//! (10,000 and 40,000) converged.
+//! Such basins fall back to the Jacobi preconditioner after the multigrid's
+//! [`MULTIGRID_MAX_ITERATIONS`] (about 19 s on 650,000 cells), so that no
+//! basin ends worse than before ticket M4-25; a
+//! preconditioner that also suits them is ticket M4-27. ILU(0) fixed corner
+//! 105 on 1,000 cells too, but its iterations grew with the grid (81 on
+//! Earth's 10,000 cells, 1,175 on 650,000).
 //!
 //! # Limitations
 //!
@@ -241,16 +311,27 @@ use kuniumi_world::PlanetParams;
 use super::circulation::{Circulation, CirculationParams};
 use super::energy_balance::{EnergyBalanceParams, Temperature};
 use super::insolation::MONTHS;
+use crate::multigrid::{Multigrid, bicgstab};
 use crate::operators::Solve;
-use crate::sparse::{SparseMatrix, bicgstab};
+use crate::sparse::{self, SparseMatrix};
 
 /// The relative residual at which a basin's solve stops:
 /// `‖b − A ψ‖₂ ≤ 10⁻¹⁰ ‖b‖₂`.
 pub const SOLVER_TOLERANCE: f64 = 1e-10;
 
-/// The iterations after which a basin's solve stops whether or not it has
-/// reached [`SOLVER_TOLERANCE`]: 20,000 (the world ocean of 650,000 cells
-/// needs about 3,400).
+/// The iterations after which a basin's first solve, preconditioned by the
+/// multigrid, gives up and the basin is solved again with the Jacobi
+/// preconditioner (module documentation, "Solver"): 300 (ticket M4-25).
+/// Every basin of the bounds tests takes at most 13 (1,000 cells), the
+/// world ocean of the Earth-parameter world at most 38 (10,000 to 650,000
+/// cells), corner 105 123 on 4,000 cells; on 650,000 cells 300 iterations
+/// take about 19 s.
+pub const MULTIGRID_MAX_ITERATIONS: u32 = 300;
+
+/// The iterations after which a basin's second solve, with the Jacobi
+/// preconditioner, stops whether or not it has reached
+/// [`SOLVER_TOLERANCE`]: 20,000 (the world ocean of 650,000 cells needs
+/// about 3,500; ticket M4-04).
 pub const SOLVER_MAX_ITERATIONS: u32 = 20_000;
 
 /// No label: the basin of a land cell, the land mass of an ocean cell.
@@ -557,7 +638,10 @@ pub struct OceanCurrents {
     pub current_east_m_s: Vec<f64>,
     /// The current towards the north (m/s), 0 on land.
     pub current_north_m_s: Vec<f64>,
-    /// What the solve of each basin did, in the order of the basins.
+    /// What the solve of each basin did, in the order of the basins: where
+    /// the first solve, preconditioned by the multigrid, did not converge,
+    /// the iterations of both solves summed and the relative residual and
+    /// convergence of the second (module documentation, "Solver").
     pub solves: Vec<Solve>,
 }
 
@@ -574,12 +658,20 @@ struct BasinSystem {
     reference: Option<u32>,
     /// The coasts but the reference: row `cells.len() + k` is `free[k]`.
     free: Vec<u32>,
-    /// `A`, with `A ψ = b` the equations of the module documentation
-    /// multiplied by −1: `Σ_j c_ij ψ_i − Σ_j c_ij ψ_j = −C_i`.
-    matrix: SparseMatrix,
+    /// The multigrid hierarchy of the basin's matrix `A` (module
+    /// documentation, "Solver"), which holds `A` as its finest level
+    /// ([`BasinSystem::matrix`]): the aggregates and prolongators of its
+    /// symmetric part, the coarse operators of `A` itself.
+    multigrid: Multigrid,
 }
 
 impl BasinSystem {
+    /// `A`, with `A ψ = b` the equations of the module documentation
+    /// multiplied by −1: `Σ_j c_ij ψ_i − Σ_j c_ij ψ_j = −C_i`.
+    fn matrix(&self) -> &SparseMatrix {
+        self.multigrid.matrix()
+    }
+
     /// The row of the free land mass `mass`, if it is one.
     fn free_row(&self, mass: u32) -> Option<usize> {
         self.free
@@ -659,7 +751,7 @@ impl OceanModel {
     /// Voronoi vertices (each triangle once, from its lowest cell) with
     /// their barycentric weights, the couplings of every edge, and the
     /// matrix of every basin (module documentation, "Coasts and land
-    /// masses").
+    /// masses") with its multigrid hierarchy ("Solver").
     ///
     /// # Panics
     ///
@@ -849,12 +941,14 @@ impl OceanModel {
                     *d = 1.0;
                 }
             }
+            let matrix = SparseMatrix::from_rows(diagonal, &rows);
+            let symmetric = Multigrid::new(matrix.symmetric_part());
             systems.push(BasinSystem {
                 cells,
                 coasts,
                 reference,
                 free,
-                matrix: SparseMatrix::from_rows(diagonal, &rows),
+                multigrid: Multigrid::with_prolongators_of(matrix, &symmetric),
             });
         }
         systems
@@ -1002,6 +1096,31 @@ impl OceanModel {
             .collect()
     }
 
+    /// The right-hand side `b` of the system of `system` for the edge
+    /// circulations `circulation` ([`Self::edge_circulations`]): minus the
+    /// circulation around each ocean cell and around each free coast, as
+    /// the land sees it (`A ψ = b`, [`BasinSystem::matrix`]); 0 for a cell
+    /// held at zero.
+    fn rhs(&self, system: &BasinSystem, circulation: &[f64]) -> Vec<f64> {
+        let mut rhs = vec![0.0; system.matrix().len()];
+        for (r, &i) in system.cells.iter().enumerate() {
+            for k in self.range(i as usize) {
+                rhs[r] -= circulation[k];
+                let m = self.basins.land_mass[self.neighbors[k] as usize];
+                if m != NONE {
+                    if let Some(s) = system.free_row(m) {
+                        // Seen from the land the edge runs the other way.
+                        rhs[s] += circulation[k];
+                    }
+                }
+            }
+        }
+        if system.reference.is_none() {
+            rhs[0] = 0.0;
+        }
+        rhs
+    }
+
     /// The currents of the annual-mean wind stress `stress`: per basin, the
     /// right-hand side of the circulations, the solve, and then the
     /// transports and the currents (module documentation).
@@ -1018,31 +1137,35 @@ impl OceanModel {
         let mut coast_streamfunction_m2_s = Vec::with_capacity(self.systems.len());
         let mut solves = Vec::with_capacity(self.systems.len());
         for system in &self.systems {
-            let unknowns = system.matrix.len();
-            let mut rhs = vec![0.0; unknowns];
-            for (r, &i) in system.cells.iter().enumerate() {
-                for k in self.range(i as usize) {
-                    rhs[r] -= circulation[k];
-                    let m = self.basins.land_mass[self.neighbors[k] as usize];
-                    if m != NONE {
-                        if let Some(s) = system.free_row(m) {
-                            // Seen from the land the edge runs the other way.
-                            rhs[s] += circulation[k];
-                        }
-                    }
-                }
-            }
-            if system.reference.is_none() {
-                rhs[0] = 0.0;
-            }
+            let unknowns = system.matrix().len();
+            let rhs = self.rhs(system, &circulation);
             let mut psi = vec![0.0; unknowns];
-            solves.push(bicgstab(
-                &system.matrix,
+            let first = bicgstab(
+                system.matrix(),
+                &system.multigrid,
                 &rhs,
                 SOLVER_TOLERANCE,
-                SOLVER_MAX_ITERATIONS,
+                MULTIGRID_MAX_ITERATIONS,
                 &mut psi,
-            ));
+            );
+            solves.push(if first.converged() {
+                first
+            } else {
+                // The second solve, from zero as before ticket M4-25.
+                psi.fill(0.0);
+                let second = sparse::bicgstab(
+                    system.matrix(),
+                    &rhs,
+                    SOLVER_TOLERANCE,
+                    SOLVER_MAX_ITERATIONS,
+                    &mut psi,
+                );
+                Solve::new(
+                    first.iterations + second.iterations,
+                    second.relative_residual,
+                    second.converged(),
+                )
+            });
             for (r, &i) in system.cells.iter().enumerate() {
                 streamfunction_m2_s[i as usize] = psi[r];
             }

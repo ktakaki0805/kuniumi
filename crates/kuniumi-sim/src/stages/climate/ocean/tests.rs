@@ -28,6 +28,7 @@ use std::sync::OnceLock;
 
 use kuniumi_math::Rng;
 use kuniumi_math::rng::fnv1a64;
+use kuniumi_world::Settings;
 
 use super::*;
 use crate::stages::climate::circulation::{Cells, CirculationParams, monthly_circulation};
@@ -1063,6 +1064,189 @@ fn the_row_held_at_zero_is_satisfied() {
     assert!(residual.abs() <= 1e-6 * magnitude);
 }
 
+// ---------------------------------------------------------------------------
+// The solver (ticket M4-25).
+
+/// Corner 105 of the bounds tests (`bound_planets` in `lib.rs`, built the
+/// same way): 13,000 km, the lowest surface gravity raised to the lowest
+/// bulk density (10.9 m/s²), 8-hour days, a 3,650-day year, 400 W/m², the
+/// largest ocean volume and 10 bar.
+fn corner_105() -> PlanetParams {
+    let mut p = PlanetParams {
+        radius_m: PlanetParams::MAX_RADIUS_M,
+        surface_gravity_m_s2: PlanetParams::MIN_SURFACE_GRAVITY_M_S2,
+        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
+        orbital_period_s: PlanetParams::MAX_ORBITAL_PERIOD_S,
+        stellar_flux_w_m2: PlanetParams::MIN_STELLAR_FLUX_W_M2,
+        ocean_volume_m3: PlanetParams::MAX_OCEAN_VOLUME_M3,
+        surface_pressure_pa: PlanetParams::MAX_SURFACE_PRESSURE_PA,
+        ..PlanetParams::earth()
+    };
+    let density = p.bulk_density_kg_m3();
+    assert!(density < PlanetParams::MIN_BULK_DENSITY_KG_M3);
+    p.surface_gravity_m_s2 *= PlanetParams::MIN_BULK_DENSITY_KG_M3 / density * (1.0 + 1e-12);
+    assert_eq!(p.validate(), Ok(()));
+    p
+}
+
+#[test]
+fn an_ocean_over_the_whole_sphere_converges() {
+    // Corner 105 of the bounds tests (1,000 cells, seed 3) is ocean all
+    // over, one basin of 1,000 rows. With the Jacobi preconditioner the
+    // last three solves of its coupled loop stagnated at a relative
+    // residual of 2.08 × 10⁻³ after 20,000 iterations, and the climate
+    // warned of its currents (ticket M4-10); with the multigrid every
+    // solve of the loop takes 11 iterations (ticket M4-25, prototype).
+    let p = corner_105();
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&p, &settings, 3).expect("a partial world");
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let ocean: Vec<bool> = heights.iter().map(|&h| h <= world.sea_level_m).collect();
+    assert!(ocean.iter().all(|&o| o));
+    let climate =
+        crate::stages::climate::climate(&p, &world.grid, heights, world.sea_level_m, &mut |_| {});
+    let solves = &climate.currents.solves;
+    println!(
+        "{solves:?}, {} years",
+        climate.sea_surface.temperature.years
+    );
+    assert_eq!(solves.len(), 1);
+    assert!(solves[0].converged() && solves[0].iterations <= 30);
+    assert!(climate.warnings().is_empty(), "{:?}", climate.warnings());
+}
+
+#[test]
+fn a_fast_water_world_falls_back_to_the_jacobi_preconditioner() {
+    // A water world of 13,000 km and 8-hour days (the radius and the day of
+    // corner 105 of the bounds tests) on the 10,000-cell grid, under the
+    // zonal trades and westerlies `−0.1 cos 3φ` Pa: the Galerkin operators
+    // of the multigrid's middle level are dominated by the β term, its
+    // BiCGSTAB does not converge within MULTIGRID_MAX_ITERATIONS (a
+    // relative residual of 9.3 after 300; ticket M4-25), and the basin is
+    // solved again from zero with the Jacobi preconditioner (1,543
+    // iterations), bit for bit as before ticket M4-25. Without the second
+    // solve the basin's currents are those of the diverged iterate.
+    let g = grid_10k();
+    let n = g.len();
+    let params = OceanParams::for_planet(&PlanetParams {
+        radius_m: PlanetParams::MAX_RADIUS_M,
+        surface_gravity_m_s2: 10.9,
+        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
+        ..PlanetParams::earth()
+    });
+    let model = OceanModel::new(&params, g, &vec![true; n]);
+    let stress = zonal_stress(g, |phi| -0.1 * (3.0 * phi).cos());
+    let c = model.currents(&stress);
+    let system = &model.systems[0];
+    let rhs = model.rhs(system, &model.edge_circulations(&stress));
+    let mut first = vec![0.0; n];
+    let multigrid = crate::multigrid::bicgstab(
+        system.matrix(),
+        &system.multigrid,
+        &rhs,
+        SOLVER_TOLERANCE,
+        MULTIGRID_MAX_ITERATIONS,
+        &mut first,
+    );
+    let mut jacobi = vec![0.0; n];
+    let solve = crate::sparse::bicgstab(
+        system.matrix(),
+        &rhs,
+        SOLVER_TOLERANCE,
+        SOLVER_MAX_ITERATIONS,
+        &mut jacobi,
+    );
+    println!(
+        "multigrid {multigrid:?}; Jacobi {solve:?}; reported {:?}",
+        c.solves
+    );
+    assert!(!multigrid.converged());
+    assert!(solve.converged());
+    assert_eq!(c.solves.len(), 1);
+    assert_eq!(
+        c.solves[0],
+        Solve::new(
+            MULTIGRID_MAX_ITERATIONS + solve.iterations,
+            solve.relative_residual,
+            true
+        )
+    );
+    assert!(
+        c.streamfunction_m2_s
+            .iter()
+            .zip(&jacobi)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
+}
+
+#[test]
+fn every_basin_converges_in_few_iterations() {
+    // Earth's reference ocean (40,000 cells in release builds, 10,000 in
+    // debug builds): with the Jacobi preconditioner the world ocean took
+    // about 1,000 and 425 iterations (ticket M4-04), with the multigrid
+    // 24 and 13 (ticket M4-25; 38 on 160,000 cells and 37 on 650,000 in
+    // its prototype).
+    let solves = &earth_reference_ocean().currents.solves;
+    let most = solves.iter().map(|s| s.iterations).max().expect("a basin");
+    println!("{} basins, at most {most} iterations", solves.len());
+    assert!(solves.iter().all(|s| s.converged()), "{solves:?}");
+    assert!(most <= 40);
+}
+
+#[test]
+fn earth_s_currents_are_those_of_the_jacobi_solve() {
+    // Each basin of Earth's reference ocean solved again from zero by the
+    // solver of ticket M4-04, BiCGSTAB with the Jacobi preconditioner, to
+    // the same relative residual: the streamfunction of the cells and of
+    // the free coasts within 10⁻⁶ of the basin's largest |ψ| (ticket M4-25:
+    // at most 3.4 × 10⁻¹⁰ on 40,000 cells and 1.7 × 10⁻⁹ on 10,000; both
+    // solutions meet the tolerance, the systems' condition sets how far
+    // apart they may lie).
+    let e = earth_reference_ocean();
+    let model = &e.model;
+    let circulation = model.edge_circulations(&e.stress);
+    let mut worst = 0.0_f64;
+    for (b, system) in model.systems.iter().enumerate() {
+        let rhs = model.rhs(system, &circulation);
+        let mut psi = vec![0.0; system.matrix().len()];
+        let solve =
+            crate::sparse::bicgstab(system.matrix(), &rhs, SOLVER_TOLERANCE, 20_000, &mut psi);
+        assert!(solve.converged(), "basin {b}: {solve:?}");
+        let coasts = &e.currents.coast_streamfunction_m2_s[b];
+        let solved: Vec<f64> = system
+            .cells
+            .iter()
+            .map(|&i| e.currents.streamfunction_m2_s[i as usize])
+            .chain(system.free.iter().map(|m| {
+                let k = coasts
+                    .binary_search_by_key(m, |c| c.0)
+                    .expect("a free coast of the basin");
+                coasts[k].1
+            }))
+            .collect();
+        let largest = psi.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let difference = psi
+            .iter()
+            .zip(&solved)
+            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(
+            difference <= 1e-6 * largest,
+            "basin {b}: {difference:e} of {largest:e}"
+        );
+        if largest > 0.0 {
+            worst = worst.max(difference / largest);
+        }
+    }
+    println!(
+        "{} basins, largest difference {worst:e} of the largest |ψ|",
+        model.systems.len()
+    );
+}
+
 #[test]
 fn extreme_planets_stay_finite() {
     // Planets at the corners of the v1 range (8 h and 240 h, 1,500 and
@@ -1241,5 +1425,8 @@ fn golden_fingerprint_of_earth_currents() {
 /// world-breaking) after the other tests passed and the images of out/M4-10
 /// were viewed, and in ticket M4-24 (the balance step's sunlight at the
 /// sub-steps' mean temperatures, world-breaking; was 0x1AC6_1A80_A9A0_A56A)
-/// after the other tests passed and the images of out/M4-24 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x6354_B0B4_4920_2B75;
+/// after the other tests passed and the images of out/M4-24 were viewed,
+/// and in ticket M4-25 (the basins' solve preconditioned by the multigrid,
+/// world-breaking; was 0x6354_B0B4_4920_2B75) after the other tests passed
+/// and the images of out/M4-25 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xF1E6_5EA6_B904_400D;

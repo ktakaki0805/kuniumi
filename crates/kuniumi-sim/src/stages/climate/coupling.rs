@@ -159,7 +159,17 @@
 //! M4-17); the loop 926 s for its 11 years (939 s with the thermal equator
 //! of ticket M4-21, not relaxed), against 4.5 minutes for the
 //! circulation, the currents and the sea surface composed once (ticket
-//! M4-07). A planet whose loop does not settle runs all [`MAX_YEARS`]: on
+//! M4-07). Since the basins' solve is preconditioned by the multigrid
+//! (ticket M4-25; [`super::ocean`], "Solver") Earth's currents take about
+//! 2 s of such a year instead of 36 (the world ocean of 650,000 cells with
+//! the winds of the energy balance: 1.7 s against 36.9 s, and 0.3 s once
+//! for the hierarchies), and Earth's climate on 40,000 cells 38 s instead
+//! of 44. A basin whose multigrid solve fails is solved again with the
+//! Jacobi preconditioner as before, after the multigrid's 300 iterations:
+//! the climates of the ten water worlds of 8-hour days among the corners
+//! of the v1 range took 5 to 36 % longer on 10,000 cells (seed 3), and
+//! water worlds of 13,000 km with 12- and 16-hour days about 18 % longer on
+//! 40,000 cells (review of ticket M4-25), in the same years. A planet whose loop does not settle runs all [`MAX_YEARS`]: on
 //! an Earth-sized grid of 650,000 cells about 2 hours instead of 15
 //! minutes; one that settles relaxed runs its years, 6 to 80 at 1,000
 //! cells (seed 3; 6 to 81 at seed 1, 14 to 67 at seed 2), up to about three

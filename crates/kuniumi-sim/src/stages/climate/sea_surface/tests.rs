@@ -1370,5 +1370,8 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// world-breaking) after the other tests passed and the images of out/M4-10
 /// were viewed, and in ticket M4-24 (the balance step's sunlight at the
 /// sub-steps' mean temperatures, world-breaking; was 0x4DD4_C2E1_3E10_F277)
-/// after the other tests passed and the images of out/M4-24 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xEEC2_7DC7_6648_0527;
+/// after the other tests passed and the images of out/M4-24 were viewed,
+/// and in ticket M4-25 (the basins' solve preconditioned by the multigrid,
+/// world-breaking; was 0xEEC2_7DC7_6648_0527) after the other tests passed
+/// and the images of out/M4-25 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xB3D1_2ECC_E863_CA4C;

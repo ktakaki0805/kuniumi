@@ -1,7 +1,8 @@
 //! Smoothed-aggregation algebraic multigrid (ticket M4-09): a hierarchy of
 //! ever coarser systems that preconditions the conjugate gradient method
 //! for the symmetric systems of the climate model ([`conjugate_gradient`])
-//! and BiCGSTAB for its non-symmetric one ([`bicgstab`]).
+//! and BiCGSTAB for its non-symmetric ones, the sea surface's and the
+//! ocean's ([`bicgstab`]; ticket M4-25 for the ocean).
 //!
 //! # Why
 //!
@@ -72,11 +73,23 @@
 //! balance's) and forms the coarse operators `Pᵀ A P` of the non-symmetric
 //! one, with the same smoothers: a preconditioner for [`bicgstab`]
 //! (10 iterations per sub-step on 650,000 cells against 771 with the
-//! Jacobi preconditioner; ticket M4-09, prototype). It does not suit
-//! systems dominated by advection, such as the moisture's
-//! ([`crate::stages::climate::moisture`]), which a Gauss–Seidel sweep in a
-//! downwind order of the cells solves instead
-//! ([`crate::sparse::bicgstab_gauss_seidel`]; ticket M4-14).
+//! Jacobi preconditioner; ticket M4-09, prototype). The ocean's Stommel
+//! model ([`crate::stages::climate::ocean`], ticket M4-25) builds the
+//! hierarchy of each basin's matrix in the same way, from the matrix's
+//! own symmetric part ([`crate::sparse::SparseMatrix::symmetric_part`]):
+//! its β term, an advection along the circles of latitude, dominates the
+//! friction on the scale of the basin, where the coarsest level solves it
+//! exactly (Earth's world ocean on 650,000 cells in 37 iterations against
+//! 3,511 with the Jacobi preconditioner). On fast-rotating water worlds
+//! the β term dominates the Galerkin operators of the levels between the
+//! finest and the coarsest too, whose Gauss–Seidel sweeps then need not
+//! converge: on finer grids their solves often fail (8-hour days from
+//! 10,000 cells), and the ocean falls back to the Jacobi preconditioner.
+//! It does not suit the systems of the moisture
+//! ([`crate::stages::climate::moisture`]), an upwind advection without
+//! diffusion, which a Gauss–Seidel sweep in a downwind order of the cells
+//! solves instead ([`crate::sparse::bicgstab_gauss_seidel`]; ticket
+//! M4-14).
 //!
 //! # Determinism
 //!

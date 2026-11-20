@@ -2068,5 +2068,8 @@ fn golden_fingerprint_of_earth_moisture() {
 /// world-breaking) after the other tests passed and the images of out/M4-10
 /// were viewed, and in ticket M4-24 (the balance step's sunlight at the
 /// sub-steps' mean temperatures, world-breaking; was 0xDA05_CEE5_D1F1_A586)
-/// after the other tests passed and the images of out/M4-24 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x57A4_1BC7_5EBF_5C8A;
+/// after the other tests passed and the images of out/M4-24 were viewed,
+/// and in ticket M4-25 (the basins' solve preconditioned by the multigrid,
+/// world-breaking; was 0x57A4_1BC7_5EBF_5C8A) after the other tests passed
+/// and the images of out/M4-25 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xE689_A8F4_B4D6_4E8A;

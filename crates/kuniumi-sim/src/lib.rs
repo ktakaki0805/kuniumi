@@ -572,7 +572,9 @@ mod tests {
     /// tool, in ticket M4-16 and again in tickets M4-15, M4-17 and M4-20,
     /// which ran `stages::climate::climate` on the worlds of the Crust
     /// stage and read each model's own flags: independent of the code of
-    /// the warnings (and again in tickets M4-21, M4-22, M4-10 and M4-24).
+    /// the warnings (and again in tickets M4-21, M4-22, M4-10, M4-24 and
+    /// M4-25, whose tool also read every solve of the currents of every
+    /// year).
     /// Every other model of every planet of the bounds tests settles, and
     /// every other solve converges.
     ///
@@ -593,17 +595,23 @@ mod tests {
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's
-    /// tolerance in a basin (the warning of the currents): corner 105 since
-    /// the zenith angle law of the albedo (ticket M4-10), none before.
-    /// Corner 105 (13,000 km, 8-hour days, a 3,650-day year, 400 W/m²,
-    /// all ocean, 10 bar) is one basin over the whole sphere, whose
-    /// unpreconditioned BiCGSTAB needed 2,872 iterations with the `P₂`
-    /// form; with the winds of the new climate it stagnates at a relative
-    /// residual of 2.1 × 10⁻³ after its 20,000 iterations, while with
-    /// 400,000 every solve of the loop converges (the last in 2,784):
+    /// tolerance in a basin (the warning of the currents): none since the
+    /// basins' BiCGSTAB is preconditioned by the multigrid (ticket M4-25;
+    /// `ocean`, "Solver"), which solves every basin of every year of every
+    /// planet of the bounds tests within 13 iterations on their 1,000 cells
+    /// (on finer grids fast-rotating water worlds may fall back to the
+    /// Jacobi preconditioner); corner 105 from the
+    /// zenith angle law of the albedo (ticket M4-10) until then, none
+    /// before. Corner 105 (13,000 km, 8-hour days, a 3,650-day year,
+    /// 400 W/m², all ocean, 10 bar) is one basin over the whole sphere,
+    /// whose BiCGSTAB with the Jacobi preconditioner needed 2,872
+    /// iterations with the `P₂` form; with the winds of the zenith angle
+    /// law the last three solves of its coupled loop stagnated at a
+    /// relative residual of 2.1 × 10⁻³ after their 20,000 iterations,
+    /// while with 400,000 they converged (after 20,842 to 31,181):
     /// BiCGSTAB's erratic convergence on that system, not an ill-posed
-    /// one. Follow-up ticket M4-25.
-    const UNCONVERGED_CURRENTS: [u32; 1] = [105];
+    /// one. With the multigrid every solve of its loop takes 11.
+    const UNCONVERGED_CURRENTS: [u32; 0] = [];
 
     /// The corners whose sea surface coupled with its winds and currents is
     /// not periodic after its 100 years: none since the thermal equator is
@@ -818,8 +826,8 @@ mod tests {
         for (k, p) in planets.iter().enumerate() {
             assert_eq!(p.validate(), Ok(()), "{p:?}");
             // Each settles but the coupled sea surface of two (the scratch
-            // tools of tickets M4-16, M4-17, M4-20, M4-21, M4-10 and M4-24;
-            // the energy balance of the first cycled with the step's
+            // tools of tickets M4-16, M4-17, M4-20, M4-21, M4-10, M4-24 and
+            // M4-25; the energy balance of the first cycled with the step's
             // sunlight at the sub-steps' starts, ticket M4-24).
             let world = assert_finite_world(p, &settings);
             assert_warned(

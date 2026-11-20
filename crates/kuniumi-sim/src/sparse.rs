@@ -1,19 +1,20 @@
 //! Sparse linear systems that are not symmetric (ticket M4-04): a square
-//! matrix stored by rows ([`SparseMatrix`]) and the BiCGSTAB method with
-//! the Jacobi preconditioner ([`bicgstab`]); for upwind advection, a
-//! downwind order of the rows ([`downwind_order`]), the matrix renumbered
-//! in it ([`SparseMatrix::permuted`]) and BiCGSTAB preconditioned by a
-//! Gauss–Seidel sweep in that order ([`bicgstab_gauss_seidel`], ticket
-//! M4-14).
+//! matrix stored by rows ([`SparseMatrix`]), its symmetric part
+//! ([`SparseMatrix::symmetric_part`], ticket M4-25) and the BiCGSTAB
+//! method with the Jacobi preconditioner ([`bicgstab`]); for upwind
+//! advection, a downwind order of the rows ([`downwind_order`]), the
+//! matrix renumbered in it ([`SparseMatrix::permuted`]) and BiCGSTAB
+//! preconditioned by a Gauss–Seidel sweep in that order
+//! ([`bicgstab_gauss_seidel`], ticket M4-14).
 //!
-//! The ocean's Stommel model ([`crate::stages::climate::ocean`]) solves
-//! with [`bicgstab`] the advection–diffusion system of its streamfunction,
-//! whose matrix is a non-symmetric M-matrix; the moisture
-//! ([`crate::stages::climate::moisture`]) solves its upwind advection with
-//! [`bicgstab_gauss_seidel`] in the downwind order of each month; the
-//! symmetric systems of the diffusion and the sea surface's system are
-//! solved with the multigrid of [`crate::multigrid`] (ticket M4-09), whose
-//! BiCGSTAB is this one with the V-cycle for the preconditioner.
+//! The moisture ([`crate::stages::climate::moisture`]) solves its upwind
+//! advection with [`bicgstab_gauss_seidel`] in the downwind order of each
+//! month; the symmetric systems of the diffusion, the sea surface's system
+//! and the ocean's Stommel model ([`crate::stages::climate::ocean`], whose
+//! advection–diffusion system of the streamfunction is a non-symmetric
+//! M-matrix, solved with [`bicgstab`] until ticket M4-25) are solved with
+//! the multigrid of [`crate::multigrid`] (ticket M4-09), whose BiCGSTAB is
+//! this one with the V-cycle for the preconditioner.
 //!
 //! # The downwind order
 //!
@@ -195,6 +196,38 @@ impl SparseMatrix {
                 sum += self.values[k] * x[self.columns[k] as usize];
             }
             *out = sum;
+        }
+    }
+
+    /// The symmetric part `(A + Aᵀ)/2`: the diagonal kept, and each entry
+    /// off it `0.5 (a_ij + a_ji)`, bit for bit the same as its mirror's
+    /// (IEEE addition commutes). The multigrid of the ocean's systems
+    /// takes its aggregates and prolongators from it (ticket M4-25).
+    ///
+    /// # Panics
+    ///
+    /// If the pattern is not symmetric: an entry `a_ij` off the diagonal
+    /// without an entry `a_ji`.
+    pub fn symmetric_part(&self) -> Self {
+        let mut values = Vec::with_capacity(self.values.len());
+        for i in 0..self.len() {
+            let (columns, row) = self.row(i);
+            for (&j, &v) in columns.iter().zip(row) {
+                let (mirror, mirror_values) = self.row(j as usize);
+                let k = mirror.binary_search(&(i as u32)).unwrap_or_else(|_| {
+                    panic!(
+                        "the symmetric part needs a symmetric pattern: row {i} has column {j}, \
+                         row {j} has not column {i}"
+                    )
+                });
+                values.push(0.5 * (v + mirror_values[k]));
+            }
+        }
+        Self {
+            diagonal: self.diagonal.clone(),
+            offsets: self.offsets.clone(),
+            columns: self.columns.clone(),
+            values,
         }
     }
 

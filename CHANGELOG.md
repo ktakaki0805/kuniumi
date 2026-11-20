@@ -624,6 +624,8 @@ section: every change after which an existing seed produces a different world
   night; `EnergyBalance::free_albedos`, the ice-free albedo of each cell
   in a month; and `tools/zenith_albedo_reference.py`, the mpmath reference
   values of the cosines and the constants of the zenith angle law (M4-10).
+- `SparseMatrix::symmetric_part`, `(A + Aᵀ)/2` with the diagonal kept,
+  bit for bit symmetric, for the ocean's multigrid (M4-25).
 
 ### Changed
 
@@ -1080,6 +1082,24 @@ section: every change after which an existing seed produces a different world
   bytes a cell (250 MB on 650,000 cells). The bound of the slow-planet
   test of the 24-hour planets near a bifurcation is 30 years instead of
   25 (1,375 W/m²: 26 years, 25 before).
+- The currents' systems are solved first by BiCGSTAB right-preconditioned
+  by one V-cycle of the multigrid (`multigrid::bicgstab`), at most
+  `ocean::MULTIGRID_MAX_ITERATIONS` (300) iterations, and only where that
+  fails again from zero with the Jacobi preconditioner as before
+  (`SOLVER_MAX_ITERATIONS`, 20,000): each basin's hierarchy is built in
+  `OceanModel::new` from the aggregates and prolongators of the symmetric
+  part of its matrix and the coarse operators of the matrix itself
+  (`ocean`, "Solver"). Earth's world ocean (seed 1) takes 13, 24, 38 and
+  37 iterations on 10,000 to 650,000 cells instead of 425, about 1,000,
+  2,094 and 3,511; on 650,000 cells 1.7 s instead of 36.9 s, and 0.3 s
+  once for the hierarchies; Earth's climate on 40,000 cells 38 s instead
+  of 44. Every solve of every year of the 135 planets of the bounds tests
+  (1,000 cells) converges with the multigrid within 13 iterations. On
+  fast-rotating water worlds on finer grids the multigrid often fails and
+  the basins fall back (measured: 8-hour days from 10,000 cells, the ten
+  such corners on 10,000 cells in the same years, 5 to 36 % longer; 12-
+  and 16-hour days at 13,000 km on 40,000 cells, about 18 % longer;
+  follow-up M4-27) (M4-25).
 
 ### Removed
 
@@ -1186,8 +1206,27 @@ section: every change after which an existing seed produces a different world
   on its mountains, and the step cycled (a monthly mean changing by 0.37
   to 1.43 K a year for 400 years) while the model's own years settle in
   207; the step now lands on the years' own state (M4-24).
+- The currents of corner 105 of the bounds tests (13,000 km, 8-hour days,
+  all ocean, 10 bar; 1,000 cells) reach the solver's tolerance and no
+  longer warn: the Jacobi-preconditioned BiCGSTAB of its basin over the
+  whole sphere stagnated at a relative residual of 2.1 × 10⁻³ after 20,000
+  iterations, where the multigrid-preconditioned one converges in 11
+  (M4-25).
 
 ### World-breaking
+
+- M4-25: the currents of every world with an ocean whose basins the
+  multigrid solves change within the solver's tolerance (those that fall
+  back to the Jacobi preconditioner keep their bits): on
+  Earth (seed 1) the streamfunction by at most 2.8 × 10⁻⁹ of its largest
+  value (40,000 cells, the coupled state; 2.1 × 10⁻⁸ on 650,000 cells
+  with the winds of the energy balance), the coupled sea-level
+  temperature by at most 9.0 × 10⁻⁹ K (40,000 cells), in the same 12
+  years; corner 105 of the bounds tests gets currents that meet the
+  tolerance. The golden values of the currents, the sea surface, the
+  moisture, the relaxed loop (and its last change), the Climate stage and
+  the CLI's world's 30 climate fields are recorded again; the other fields
+  and the sea level are unchanged.
 
 - M4-24: every world's climate changes within the tolerance of its
   periodic state, the balance step taking its sunlight at the sub-steps'

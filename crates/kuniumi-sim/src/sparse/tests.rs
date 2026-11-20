@@ -367,6 +367,56 @@ fn bicgstab_needs_a_finite_right_hand_side() {
 }
 
 // ---------------------------------------------------------------------------
+// The symmetric part (ticket M4-25).
+
+#[test]
+fn the_symmetric_part_is_the_mean_with_the_transpose() {
+    // The matrix
+    //
+    //   [  5    −1     0    −3  ]
+    //   [ −2     6   −0.1    0  ]
+    //   [  0   −0.2    7    −1  ]
+    //   [ −1     0    −2     8  ]
+    //
+    // has the symmetric part, by hand, (−1 − 2)/2 = −1.5 at (0, 1),
+    // (−3 − 1)/2 = −2 at (0, 3), (−1 − 2)/2 = −1.5 at (2, 3), and
+    // 0.5 (−0.1 − 0.2) at (1, 2), whose sum rounds (−0.30000000000000004)
+    // but the same on both sides, as IEEE addition commutes; the diagonal
+    // 5, 6, 7, 8 is kept.
+    let m = SparseMatrix::from_rows(
+        vec![5.0, 6.0, 7.0, 8.0],
+        &[
+            vec![(1, -1.0), (3, -3.0)],
+            vec![(0, -2.0), (2, -0.1)],
+            vec![(1, -0.2), (3, -1.0)],
+            vec![(0, -1.0), (2, -2.0)],
+        ],
+    );
+    let s = m.symmetric_part();
+    assert_eq!(s.diagonal(), &[5.0, 6.0, 7.0, 8.0]);
+    let middle = 0.5 * (-0.1 - 0.2);
+    assert_eq!(s.row(0), (&[1_u32, 3][..], &[-1.5, -2.0][..]));
+    assert_eq!(s.row(1), (&[0_u32, 2][..], &[-1.5, middle][..]));
+    assert_eq!(s.row(2), (&[1_u32, 3][..], &[middle, -1.5][..]));
+    assert_eq!(s.row(3), (&[0_u32, 2][..], &[-2.0, -1.5][..]));
+    assert!(crate::multigrid::is_symmetric(&s));
+    assert!(!crate::multigrid::is_symmetric(&m));
+    // A symmetric matrix is its own symmetric part, bit for bit.
+    assert_eq!(s.symmetric_part(), s);
+    assert!(
+        SparseMatrix::from_rows(Vec::new(), &[])
+            .symmetric_part()
+            .is_empty()
+    );
+}
+
+#[test]
+#[should_panic(expected = "a symmetric pattern: row 0 has column 1")]
+fn the_symmetric_part_needs_a_symmetric_pattern() {
+    SparseMatrix::from_rows(vec![1.0, 1.0], &[vec![(1, -1.0)], vec![]]).symmetric_part();
+}
+
+// ---------------------------------------------------------------------------
 // The downwind order and the Gauss–Seidel preconditioner (ticket M4-14).
 
 /// Whether `order` holds every index below `n` once.

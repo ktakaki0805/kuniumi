@@ -145,6 +145,7 @@ parallel with later milestones.
 | [M4-24](M4-24-cycling-balance-step.md) | A balance step that does not cycle on bistable cells | M4-10 |
 | [M4-25](M4-25-ocean-solver.md) | A robust solve of the currents of an ocean over the whole sphere | M4-10 |
 | [M4-26](M4-26-hottest-orbit-coupling.md) | The coupled climate of the hottest orbit of the bounds tests | M4-10 |
+| [M4-27](M4-27-fast-ocean-preconditioner.md) | A preconditioner for the currents of fast-rotating water worlds on fine grids | M4-25 |
 | [M4-11](M4-11-sea-ice.md) | Sea ice in the energy balance | M4-05 |
 | [M4-12](M4-12-mixed-layer.md) | Sea-surface fronts: a mixed layer under the atmosphere | M4-05 |
 | [M4-13](M4-13-latent-heat.md) | Latent heat: evaporation paid by the energy balance | M4-06 |
