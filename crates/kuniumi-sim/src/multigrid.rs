@@ -2,7 +2,9 @@
 //! ever coarser systems that preconditions the conjugate gradient method
 //! for the symmetric systems of the climate model ([`conjugate_gradient`])
 //! and BiCGSTAB for its non-symmetric ones, the sea surface's and the
-//! ocean's ([`bicgstab`]; ticket M4-25 for the ocean).
+//! ocean's ([`bicgstab`]; ticket M4-25 for the ocean); and unsmoothed
+//! aggregation with a W-cycle for the ocean's basins that the smoothed one
+//! does not solve ([`Multigrid::unsmoothed`]; ticket M4-27).
 //!
 //! # Why
 //!
@@ -84,12 +86,58 @@
 //! the β term dominates the Galerkin operators of the levels between the
 //! finest and the coarsest too, whose Gauss–Seidel sweeps then need not
 //! converge: on finer grids their solves often fail (8-hour days from
-//! 10,000 cells), and the ocean falls back to the Jacobi preconditioner.
-//! It does not suit the systems of the moisture
+//! 10,000 cells), and the ocean solves such a basin again with the
+//! unsmoothed hierarchy (below). The smoothed one does not suit the
+//! systems of the moisture
 //! ([`crate::stages::climate::moisture`]), an upwind advection without
 //! diffusion, which a Gauss–Seidel sweep in a downwind order of the cells
 //! solves instead ([`crate::sparse::bicgstab_gauss_seidel`]; ticket
 //! M4-14).
+//!
+//! # Unsmoothed aggregation and the W-cycle
+//!
+//! [`Multigrid::unsmoothed`] aggregates as "The method" does (the same
+//! aggregates on the finest level; each coarser level is aggregated from its
+//! own operator) but keeps the tentative prolongator `P₀`, 1 where a cell
+//! belongs to an aggregate
+//! (plain aggregation; D. Braess 1995, "Towards algebraic multigrid for
+//! elliptic problems of second order", Computing 55, 379–393). Each coarse
+//! entry is then a sum of fine entries, `(P₀ᵀ A P₀)_IJ = Σ_{i∈I} Σ_{j∈J}
+//! a_ij`, so the coarse levels of [`Multigrid::with_prolongators_of`] keep
+//! the signs of an M-matrix `A` whose rows sum to at least zero:
+//! non-positive entries off the diagonal and row sums of at least zero
+//! (leaving out the cells without an aggregate drops non-positive entries
+//! only). Each level is again a weakly diagonally dominant M-matrix,
+//! however strongly its advection dominates (Y. Notay 2012,
+//! "Aggregation-based algebraic multigrid for convection-diffusion
+//! equations", SIAM J. Sci. Comput. 34, A2288–A2316), and its
+//! Gauss–Seidel splitting is regular, so that the sweeps converge on it
+//! (R. S. Varga 2000, *Matrix Iterative Analysis*, 2nd ed., Springer, §3.6),
+//! where the smoothed prolongator, which mixes neighbouring aggregates,
+//! makes skew-dominated levels that are not.
+//!
+//! Without the smoothing, a coarse correction is too weak for a V-cycle to
+//! keep its iterations independent of the grid (Notay 2012; Y. Notay &
+//! P. S. Vassilevski 2008, "Recursive Krylov-based multigrid cycles",
+//! Numer. Linear Algebra Appl. 15, 473–487): the ocean's water world of
+//! 8-hour days took 49, 113, about 182 and 491 iterations on 10,000 to
+//! 650,000 cells (ticket M4-27, prototype). The hierarchy is therefore
+//! cycled as a W-cycle, the μ-cycle with μ = 2 (U. Trottenberg,
+//! C. W. Oosterlee & A. Schüller 2001, *Multigrid*, Academic Press, §2.4):
+//! each level below the finest is cycled twice for each visit of the level
+//! above, the second time for the coarse residual of the first, whose
+//! correction it adds to; the coarsest is solved once. With aggregates of
+//! about 6.5 cells a W-cycle costs about `Σ_l (2/6.5)^l` ≈ 1.4 times the
+//! work of the finest level (each level of the ocean's basins measured has
+//! 0.11 to 0.16 of the rows of the one above; a level that kept more than
+//! half, which [`COARSENING_LIMIT`] allows, would make the W-cycle's work
+//! grow with the depth), and the water world's iterations become 31,
+//! 48, 64 and 106 (an iteration costing about one of the smoothed V-cycle:
+//! 11.7 and 12.0 ms on Earth's 160,000 cells). For a symmetric matrix the
+//! W-cycle is symmetric too. The ocean tries it only where the smoothed
+//! hierarchy fails, which is faster on Earth's basins (the world ocean of
+//! 650,000 cells: 37 iterations, 1.6 s, against 106, 4.3 s;
+//! [`crate::stages::climate::ocean`], "Solver").
 //!
 //! # Determinism
 //!
@@ -418,6 +466,31 @@ pub(crate) fn prolongator(matrix: &SparseMatrix, theta: f64, aggregates: &Aggreg
     }
 }
 
+/// The tentative prolongator `P₀` of the aggregates `aggregates` (module
+/// documentation, "Unsmoothed aggregation and the W-cycle"): one row per
+/// cell, one column per aggregate, a single 1 in the column of the cell's
+/// aggregate, and no entry for a cell without one.
+pub(crate) fn tentative(aggregates: &Aggregates) -> Rows {
+    let n = aggregates.cell.len();
+    let mut offsets = Vec::with_capacity(n + 1);
+    let mut columns = Vec::with_capacity(n);
+    let mut values = Vec::with_capacity(n);
+    offsets.push(0);
+    for &a in &aggregates.cell {
+        if a != NO_AGGREGATE {
+            columns.push(a);
+            values.push(1.0);
+        }
+        offsets.push(columns.len());
+    }
+    Rows {
+        offsets,
+        columns,
+        values,
+        width: aggregates.count,
+    }
+}
+
 /// The Galerkin product `R A P` of `matrix` with the prolongator `p` and
 /// the restriction `r` (`Pᵀ`): first `A P` row by row (the diagonal's term,
 /// then the others in column order), then `R (A P)`.
@@ -606,21 +679,42 @@ struct Level {
     restriction: Rows,
 }
 
-/// The vectors of a V-cycle on every level, allocated once per solve.
+/// The vectors of a cycle on every level, allocated once per solve.
 struct Cycle {
+    /// The right-hand side of each level.
     rhs: Vec<Vec<f64>>,
+    /// The cycle's approximation on each level.
     solution: Vec<Vec<f64>>,
+    /// The residual of each level above the coarsest.
     residual: Vec<Vec<f64>>,
+    /// For a W-cycle, the first cycle's approximation on each level below
+    /// the finest and above the coarsest while the second runs (empty
+    /// vectors elsewhere, and for a V-cycle).
+    first: Vec<Vec<f64>>,
+}
+
+/// How a cycle visits the levels below the finest (module documentation,
+/// "Unsmoothed aggregation and the W-cycle").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    /// Once for each visit of the level above: the V-cycle, of
+    /// [`Multigrid::new`].
+    V,
+    /// Twice for each visit of the level above, but the coarsest once: the
+    /// W-cycle, of [`Multigrid::unsmoothed`].
+    W,
 }
 
 /// The multigrid hierarchy of a sparse matrix (module documentation): its
 /// levels from the matrix itself to the coarsest, the prolongators and
-/// restrictions between them, and the coarsest level's solver.
+/// restrictions between them, the coarsest level's solver and the shape of
+/// its cycle.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Multigrid {
     levels: Vec<Level>,
     coarsest: SparseMatrix,
     solver: Coarsest,
+    shape: Shape,
 }
 
 impl Multigrid {
@@ -633,10 +727,36 @@ impl Multigrid {
     /// If `matrix` is not symmetric, or a diagonal entry of it or of a
     /// coarse level is not finite and positive.
     pub fn new(matrix: SparseMatrix) -> Self {
-        check_diagonal(&matrix, "Multigrid::new");
+        Self::build(matrix, "Multigrid::new", Shape::V)
+    }
+
+    /// The hierarchy of the symmetric M-matrix `matrix` by unsmoothed
+    /// aggregation, cycled as a W-cycle (module documentation, "Unsmoothed
+    /// aggregation and the W-cycle"; ticket M4-27): the aggregation of
+    /// [`new`](Self::new) (its aggregates on the finest level), the
+    /// tentative prolongators `P₀` (1 where a cell
+    /// belongs to an aggregate) and the Galerkin coarse operators
+    /// `P₀ᵀ A P₀`. With [`with_prolongators_of`](Self::with_prolongators_of)
+    /// the coarse levels of a non-symmetric M-matrix whose rows sum to at
+    /// least zero stay such M-matrices. About 0.2 s for the ocean's water
+    /// world of 650,000 cells (ticket M4-27, prototype).
+    ///
+    /// # Panics
+    ///
+    /// As [`new`](Self::new): if `matrix` is not symmetric, or a diagonal
+    /// entry of it or of a coarse level is not finite and positive.
+    pub fn unsmoothed(matrix: SparseMatrix) -> Self {
+        Self::build(matrix, "Multigrid::unsmoothed", Shape::W)
+    }
+
+    /// The hierarchy of the symmetric `matrix` for the constructor `what`:
+    /// smoothed prolongators for the V-cycle, tentative ones for the
+    /// W-cycle.
+    fn build(matrix: SparseMatrix, what: &str, shape: Shape) -> Self {
+        check_diagonal(&matrix, what);
         assert!(
             is_symmetric(&matrix),
-            "Multigrid::new needs a symmetric matrix (bit for bit)"
+            "{what} needs a symmetric matrix (bit for bit)"
         );
         let mut levels = Vec::new();
         let mut current = matrix;
@@ -647,7 +767,10 @@ impl Multigrid {
             if aggregates.count == 0 || aggregates.count as f64 > COARSENING_LIMIT * n as f64 {
                 break;
             }
-            let prolongator = prolongator(&current, theta, &aggregates);
+            let prolongator = match shape {
+                Shape::V => prolongator(&current, theta, &aggregates),
+                Shape::W => tentative(&aggregates),
+            };
             let restriction = prolongator.transpose();
             let coarse = galerkin(&current, &prolongator, &restriction);
             check_diagonal(&coarse, "a coarse level of the multigrid");
@@ -659,14 +782,15 @@ impl Multigrid {
             current = coarse;
             theta *= 0.5;
         }
-        Self::finish(levels, current)
+        Self::finish(levels, current, shape)
     }
 
     /// The hierarchy of `matrix` with the aggregates, prolongators and
-    /// restrictions of `symmetric` (module documentation, "Non-symmetric
-    /// systems"): the coarse operators are `Pᵀ A P` of `matrix`, an
-    /// M-matrix whose symmetric part is dominated by that of `symmetric`
-    /// (the sea surface's matrix with the energy balance's).
+    /// restrictions of `symmetric`, and the shape of its cycle (module
+    /// documentation, "Non-symmetric systems"): the coarse operators are
+    /// `Pᵀ A P` of `matrix`, an M-matrix whose symmetric part is dominated
+    /// by that of `symmetric` (the sea surface's matrix with the energy
+    /// balance's) or is `symmetric` itself (the ocean's basins).
     ///
     /// # Panics
     ///
@@ -694,12 +818,12 @@ impl Multigrid {
             });
             current = coarse;
         }
-        Self::finish(levels, current)
+        Self::finish(levels, current, symmetric.shape)
     }
 
     /// The hierarchy of the levels `levels` above the coarsest level
-    /// `coarsest`, with its solver.
-    fn finish(levels: Vec<Level>, coarsest: SparseMatrix) -> Self {
+    /// `coarsest`, with its solver, cycled as `shape`.
+    fn finish(levels: Vec<Level>, coarsest: SparseMatrix, shape: Shape) -> Self {
         let solver = if coarsest.len() <= COARSEST_CELLS {
             Coarsest::Dense(Dense::new(&coarsest))
         } else {
@@ -709,6 +833,7 @@ impl Multigrid {
             levels,
             coarsest,
             solver,
+            shape,
         }
     }
 
@@ -760,9 +885,10 @@ impl Multigrid {
         total as f64 / entries(self.matrix()) as f64
     }
 
-    /// One V-cycle for `A z = r` from `z = 0` (module documentation, "The
-    /// method"): `correction` becomes the cycle's approximation of
-    /// `A⁻¹ residual`.
+    /// One cycle for `A z = r` from `z = 0`, a V-cycle (module
+    /// documentation, "The method") or for [`unsmoothed`](Self::unsmoothed)
+    /// hierarchies a W-cycle ("Unsmoothed aggregation and the W-cycle"):
+    /// `correction` becomes the cycle's approximation of `A⁻¹ residual`.
     ///
     /// # Panics
     ///
@@ -779,20 +905,29 @@ impl Multigrid {
         self.cycle(&mut work, self.matrix(), residual, correction);
     }
 
-    /// The vectors of a V-cycle.
+    /// The vectors of a cycle.
     fn cycle_space(&self) -> Cycle {
         let sizes = self.level_sizes();
+        let depth = self.levels.len();
         Cycle {
             rhs: sizes.iter().map(|&s| vec![0.0; s]).collect(),
             solution: sizes.iter().map(|&s| vec![0.0; s]).collect(),
-            residual: sizes[..self.levels.len()]
+            residual: sizes[..depth].iter().map(|&s| vec![0.0; s]).collect(),
+            first: sizes[..depth]
                 .iter()
-                .map(|&s| vec![0.0; s])
+                .enumerate()
+                .map(|(l, &s)| {
+                    if self.shape == Shape::W && l > 0 {
+                        vec![0.0; s]
+                    } else {
+                        Vec::new()
+                    }
+                })
                 .collect(),
         }
     }
 
-    /// The V-cycle of [`apply`](Self::apply) in the vectors `work`, with
+    /// The cycle of [`apply`](Self::apply) in the vectors `work`, with
     /// the sweeps of the finest level on `finest` (the matrix being solved,
     /// of the hierarchy's size): the hierarchy's own finest matrix, or one
     /// close to it, such as a month's matrix of the sea surface, whose
@@ -804,37 +939,67 @@ impl Multigrid {
         residual: &[f64],
         correction: &mut [f64],
     ) {
-        let depth = self.levels.len();
         work.rhs[0].copy_from_slice(residual);
-        for (l, level) in self.levels.iter().enumerate() {
-            let a = if l == 0 { finest } else { &level.matrix };
-            let x = &mut work.solution[l];
-            x.fill(0.0);
-            forward_sweep(a, &work.rhs[l], x);
-            residual_of(a, &work.rhs[l], x, &mut work.residual[l]);
-            level
-                .restriction
-                .apply(&work.residual[l], &mut work.rhs[l + 1]);
-        }
-        let (b, x) = (&work.rhs[depth], &mut work.solution[depth]);
-        match &self.solver {
-            Coarsest::Dense(dense) => dense.solve(b, x),
-            Coarsest::Sweeps => {
-                let a = if depth == 0 { finest } else { &self.coarsest };
-                x.fill(0.0);
-                for _ in 0..COARSEST_SWEEPS {
-                    forward_sweep(a, b, x);
-                    backward_sweep(a, b, x);
+        self.cycle_level(work, finest, 0);
+        correction.copy_from_slice(&work.solution[0]);
+    }
+
+    /// The cycle of level `l` for `A_l x = work.rhs[l]` from `x = 0` into
+    /// `work.solution[l]` (`A_0` is `finest`): the forward sweep, the
+    /// residual restricted to the next level, that level's cycle (for a
+    /// W-cycle twice, the second for the coarse residual of the first and
+    /// added to it, but once where the next level is the coarsest), the
+    /// correction prolonged and the backward sweep; the coarsest level is
+    /// solved by its solver. A V-cycle does the operations of each level in
+    /// the order of a loop down the levels and back up.
+    fn cycle_level(&self, work: &mut Cycle, finest: &SparseMatrix, l: usize) {
+        let depth = self.levels.len();
+        if l == depth {
+            let (b, x) = (&work.rhs[depth], &mut work.solution[depth]);
+            match &self.solver {
+                Coarsest::Dense(dense) => dense.solve(b, x),
+                Coarsest::Sweeps => {
+                    let a = if depth == 0 { finest } else { &self.coarsest };
+                    x.fill(0.0);
+                    for _ in 0..COARSEST_SWEEPS {
+                        forward_sweep(a, b, x);
+                        backward_sweep(a, b, x);
+                    }
                 }
             }
+            return;
         }
-        for (l, level) in self.levels.iter().enumerate().rev() {
-            let a = if l == 0 { finest } else { &level.matrix };
-            let (fine, coarse) = work.solution.split_at_mut(l + 1);
-            level.prolongator.add_product(&coarse[0], &mut fine[l]);
-            backward_sweep(a, &work.rhs[l], &mut fine[l]);
+        let level = &self.levels[l];
+        let a = if l == 0 { finest } else { &level.matrix };
+        let x = &mut work.solution[l];
+        x.fill(0.0);
+        forward_sweep(a, &work.rhs[l], x);
+        residual_of(a, &work.rhs[l], x, &mut work.residual[l]);
+        level
+            .restriction
+            .apply(&work.residual[l], &mut work.rhs[l + 1]);
+        self.cycle_level(work, finest, l + 1);
+        let next = l + 1;
+        if self.shape == Shape::W && next < depth {
+            // The second cycle, for the residual of the first: its
+            // right-hand side takes the place of the first's, which is no
+            // longer needed.
+            work.first[next].copy_from_slice(&work.solution[next]);
+            residual_of(
+                &self.levels[next].matrix,
+                &work.rhs[next],
+                &work.first[next],
+                &mut work.residual[next],
+            );
+            core::mem::swap(&mut work.rhs[next], &mut work.residual[next]);
+            self.cycle_level(work, finest, next);
+            for (x, first) in work.solution[next].iter_mut().zip(&work.first[next]) {
+                *x += first;
+            }
         }
-        correction.copy_from_slice(&work.solution[0]);
+        let (fine, coarse) = work.solution.split_at_mut(next);
+        level.prolongator.add_product(&coarse[0], &mut fine[l]);
+        backward_sweep(a, &work.rhs[l], &mut fine[l]);
     }
 }
 
@@ -916,10 +1081,12 @@ fn check_sizes(
 }
 
 /// Solves the symmetric positive definite system `A x = b` by the
-/// conjugate gradient method preconditioned by one V-cycle of `multigrid`
+/// conjugate gradient method preconditioned by one cycle of `multigrid`
 /// (J. R. Shewchuk 1994, "An Introduction to the Conjugate Gradient Method
 /// Without the Agonizing Pain", Carnegie Mellon University, appendix B3,
-/// with the V-cycle for `M⁻¹`); `A = matrix`, `b = rhs`, `values` hold the
+/// with the cycle for `M⁻¹`: a V-cycle, or a W-cycle for an
+/// [`Multigrid::unsmoothed`] hierarchy, both symmetric operators for a
+/// symmetric matrix); `A = matrix`, `b = rhs`, `values` hold the
 /// start and become the solution. `multigrid` is the hierarchy of `matrix`
 /// or of a symmetric matrix close to it: the cycle's sweeps on the finest
 /// level are those of `matrix` itself, its coarser levels the hierarchy's
@@ -1000,7 +1167,8 @@ pub fn conjugate_gradient(
 
 /// Solves `A x = b` by BiCGSTAB ([`crate::sparse::bicgstab`], the same
 /// method, stops, breakdowns and restarts) right-preconditioned by one
-/// V-cycle of `multigrid` instead of the diagonal; `A = matrix`,
+/// cycle of `multigrid` (a V-cycle, or a W-cycle for an
+/// [`Multigrid::unsmoothed`] hierarchy) instead of the diagonal; `A = matrix`,
 /// `b = rhs`, `values` hold the start and become the solution.
 /// `multigrid` is the hierarchy of `matrix` or of a matrix close to it
 /// ([`Multigrid::with_prolongators_of`]): the cycle's sweeps on the finest

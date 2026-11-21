@@ -175,12 +175,16 @@
 //! 2 s of such a year instead of 36 (the world ocean of 650,000 cells with
 //! the winds of the energy balance: 1.7 s against 36.9 s, and 0.3 s once
 //! for the hierarchies), and Earth's climate on 40,000 cells 38 s instead
-//! of 44. A basin whose multigrid solve fails is solved again with the
-//! Jacobi preconditioner as before, after the multigrid's 300 iterations:
-//! the climates of the ten water worlds of 8-hour days among the corners
-//! of the v1 range took 5 to 36 % longer on 10,000 cells (seed 3), and
-//! water worlds of 13,000 km with 12- and 16-hour days about 18 % longer on
-//! 40,000 cells (review of ticket M4-25), in the same years. A planet whose loop does not settle runs all [`MAX_YEARS`]: on
+//! of 44. A basin whose smoothed multigrid does not converge within its 100
+//! iterations is solved again with the W-cycle of the unsmoothed
+//! aggregation (ticket M4-27): the currents of the water worlds of 8-hour
+//! days among the corners of the v1 range take 0.11, 0.5–0.6 and 2.6–2.8 s
+//! on 10,000, 40,000 and 160,000 cells, the first solve's 100 iterations
+//! included, and corner 105's 13.3 s on 650,000, where the Jacobi
+//! preconditioner of ticket M4-25's fallback took 0.2–0.5, 4.2–4.7 and
+//! 42–47 s and on 650,000 cells stopped unconverged after 310 s; their
+//! climates on 10,000 cells settle in the same years, up to 45 % faster.
+//! A planet whose loop does not settle runs all [`MAX_YEARS`]: on
 //! an Earth-sized grid of 650,000 cells about 2 hours instead of 15
 //! minutes; one that settles relaxed runs its years, 6 to 80 at 1,000
 //! cells (seed 3; 6 to 81 at seed 1, 14 to 67 at seed 2), up to about three

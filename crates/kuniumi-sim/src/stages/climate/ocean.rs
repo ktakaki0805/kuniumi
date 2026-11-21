@@ -192,34 +192,44 @@
 //!
 //! The system `A ψ = b` of each basin (its ocean cells and the free land
 //! masses, assembled once per grid and mask in [`OceanModel::new`]) is
-//! solved first by BiCGSTAB right-preconditioned by one V-cycle of the
-//! smoothed-aggregation multigrid of ticket M4-09
-//! ([`crate::multigrid::bicgstab`]), from zero to a relative residual of
-//! [`SOLVER_TOLERANCE`], at most [`MULTIGRID_MAX_ITERATIONS`] iterations.
-//! A basin whose first solve does not converge is solved again from zero
-//! by BiCGSTAB with the Jacobi preconditioner of ticket M4-04
-//! ([`crate::sparse::bicgstab`]), at most [`SOLVER_MAX_ITERATIONS`]
-//! iterations: its solution is then bit for bit that of the solver before
-//! ticket M4-25. A basin that converges in neither keeps the last iterate.
-//! Its [`Solve`] reports the iterations of both solves summed and the
-//! relative residual and convergence of the last.
+//! solved to a relative residual of [`SOLVER_TOLERANCE`] by at most three
+//! solves, each from zero (tickets M4-25 and M4-27):
 //!
-//! The hierarchy of each basin is built once with its matrix, as the sea
-//! surface's is ([`crate::multigrid`], "Non-symmetric systems"): the
+//! 1. BiCGSTAB right-preconditioned by one V-cycle of the
+//!    smoothed-aggregation multigrid of ticket M4-09
+//!    ([`crate::multigrid::bicgstab`]), at most
+//!    [`MULTIGRID_MAX_ITERATIONS`] iterations;
+//! 2. where that does not converge, BiCGSTAB preconditioned by one W-cycle
+//!    of the unsmoothed aggregation of the basin's matrix
+//!    ([`Multigrid::unsmoothed`]), built then, at most
+//!    [`UNSMOOTHED_MAX_ITERATIONS`];
+//! 3. where that does not converge either, BiCGSTAB with the Jacobi
+//!    preconditioner of ticket M4-04 ([`crate::sparse::bicgstab`]), at most
+//!    [`SOLVER_MAX_ITERATIONS`]: its solution is then bit for bit that of
+//!    the solver before ticket M4-25, so no basin ends worse than it did.
+//!
+//! A basin that converges in none keeps the last iterate. Its [`Solve`]
+//! reports the iterations of the solves made, summed, and the relative
+//! residual and convergence of the last.
+//!
+//! The smoothed hierarchy of each basin is built once with its matrix, as
+//! the sea surface's is ([`crate::multigrid`], "Non-symmetric systems"): the
 //! aggregates and smoothed prolongators of the symmetric part
-//! `S = (A + Aᵀ)/2` ([`SparseMatrix::symmetric_part`],
-//! [`Multigrid::new`]) and the coarse operators `Pᵀ A P` of `A` itself
-//! ([`Multigrid::with_prolongators_of`]). `S` has `−(c_ij + c_ji)/2 ≤ 0`
-//! off its diagonal (the friction with the numerical diffusion of the
-//! exponential fitting, `r w_ij (P/2) coth(P/2)`) and `A`'s `Σ_j c_ij` on
-//! it, so its row sums are `Σ_j (c_ij − c_ji)/2 = Σ_j G_ij / 2`: zero inside
-//! a basin up to rounding (the β fluxes of a cell, and around a coast, sum
-//! to zero) and positive next to the reference coast or the cell held at
-//! zero. A symmetric, weakly diagonally dominant M-matrix, irreducible
-//! within its basin and with a dominant row, it is positive definite, and
-//! so are the coarse diagonals `pᵀ A p = pᵀ S p`. The coarsest level (at
-//! most [`crate::multigrid::COARSEST_CELLS`] rows) is solved exactly: a
-//! basin that small in one iteration.
+//! `S = (A + Aᵀ)/2` ([`SparseMatrix::symmetric_part`], [`Multigrid::new`])
+//! and the coarse operators `Pᵀ A P` of `A` itself
+//! ([`Multigrid::with_prolongators_of`]); the unsmoothed one in the same way
+//! with the aggregation of [`Multigrid::new`] (the same aggregates on the
+//! finest level, those of its own coarse operators below). `S` has `−(c_ij + c_ji)/2 ≤ 0` off its diagonal
+//! (the friction with the numerical diffusion of the exponential fitting,
+//! `r w_ij (P/2) coth(P/2)`) and `A`'s `Σ_j c_ij` on it, so its row sums are
+//! `Σ_j (c_ij − c_ji)/2 = Σ_j G_ij / 2`: zero inside a basin up to rounding
+//! (the β fluxes of a cell, and around a coast, sum to zero) and positive
+//! next to the reference coast or the cell held at zero. A symmetric,
+//! weakly diagonally dominant M-matrix, irreducible within its basin and
+//! with a dominant row, it is positive definite, and so are the coarse
+//! diagonals `pᵀ A p = pᵀ S p`. The coarsest level (at most
+//! [`crate::multigrid::COARSEST_CELLS`] rows) is solved exactly: a basin
+//! that small in one iteration.
 //!
 //! Why a multigrid (ticket M4-25): on a water world the operator
 //! `r ∇²ψ + β ∂ψ/∂x = r ∇²ψ + (2Ω/a²) ∂ψ/∂λ` has the spherical harmonics as
@@ -240,34 +250,46 @@
 //! tests, where the hierarchy has a single coarse level, every solve of
 //! every planet takes at most 13 iterations (corner 105: 11); on the
 //! Earth-parameter world 13, 24, 38 and 37 on 10,000 to 650,000 cells (on
-//! 650,000 cells 1.7 s against 36.9 s, and 0.3 s once for the hierarchies;
-//! release, ticket M4-25). The solutions lie within 2.1 × 10⁻⁸ of the
-//! largest `|ψ|` of those of the Jacobi preconditioner.
+//! 650,000 cells 1.6 s against 36.9 s, and 0.3 s once for the hierarchies;
+//! release, tickets M4-25 and M4-27). The solutions lie within 2.1 × 10⁻⁸
+//! of the largest `|ψ|` of those of the Jacobi preconditioner.
 //!
-//! Why the second solve (review of ticket M4-25): on the finer grids the
+//! Why the second solve (ticket M4-27): on the finer grids the smoothed
 //! hierarchy has levels between the finest and the coarsest, smoothed by
 //! Gauss–Seidel sweeps, which need a matrix close to diagonal dominance. On
 //! fast-rotating water worlds their Galerkin operators are dominated by the
-//! β term (on corner 105 from 10,000 cells, rows whose entries off
-//! the diagonal sum to up to 2.8 times the diagonal), and the multigrid's
-//! BiCGSTAB stagnates or diverges: corner 105 (seed 3, the winds of the
-//! energy balance) took 11 iterations on 1,000 and 2,000 cells and 123 on
-//! 4,000 but failed on 10,000, 40,000, 160,000 and 650,000, as corners 41
-//! and 121 on 10,000 and a water world of 13,000 km and 8-hour days with
-//! zonal winds on 10,000 and 20,000, where the Jacobi preconditioner
-//! converged (corner 105 in 1,539 iterations on 10,000 cells, 4,170 on
-//! 40,000 and 10,640 on 160,000; it stopped at 4.8 × 10⁻⁶ after its 20,000
-//! on 650,000). Slower water worlds of 13,000 km fail too on finer grids:
-//! with 12-hour days on 40,000 and 160,000 cells, with 16-hour days on
-//! 40,000 (review of ticket M4-25), while an Earth-sized water world of
-//! 24-hour days (40,000 and 160,000 cells) and Earth with 8-hour days
-//! (10,000 and 40,000) converged.
-//! Such basins fall back to the Jacobi preconditioner after the multigrid's
-//! [`MULTIGRID_MAX_ITERATIONS`] (about 19 s on 650,000 cells), so that no
-//! basin ends worse than before ticket M4-25; a
-//! preconditioner that also suits them is ticket M4-27. ILU(0) fixed corner
-//! 105 on 1,000 cells too, but its iterations grew with the grid (81 on
-//! Earth's 10,000 cells, 1,175 on 650,000).
+//! β term (on corner 105 from 10,000 cells, rows whose entries off the
+//! diagonal sum to up to 2.8 times the diagonal), and its BiCGSTAB stagnates
+//! or diverges: corner 105 (seed 3, the winds of the energy balance) took
+//! 11 iterations on 1,000 and 2,000 cells and 123 on 4,000 but failed on
+//! 10,000 to 650,000, as every water world of 8-hour days among the corners
+//! of the v1 range on 40,000 and 160,000 cells (within 1,000 and 100
+//! iterations) and corner 105 with 12- and 16-hour days on 40,000. A
+//! basin's matrix depends only on `r`, `Ω`, the grid and the mask (the
+//! radius scales the right-hand side), so those ten water worlds share one
+//! matrix on each grid. The unsmoothed hierarchy's
+//! coarse levels are M-matrices whose rows sum to at least zero, whose
+//! sweeps converge whatever the β term ([`crate::multigrid`], "Unsmoothed
+//! aggregation and the W-cycle"): its W-cycle solves them in 30 to 34
+//! iterations on 10,000 cells, 44 to 56 on 40,000, 59 to 67 on 160,000 and
+//! corner 105 in 106 on 650,000 (6.3 s, and 0.2 s for the hierarchy),
+//! where the Jacobi preconditioner took corner 105 1,539, 4,170 and 10,640
+//! iterations (37.9 s) on 10,000 to 160,000 cells and did not converge
+//! within its 20,000 on 650,000 (4.8 × 10⁻⁶ after 296 s; release, tickets
+//! M4-25 and M4-27, prototype). The smoothed hierarchy comes
+//! first because it is the faster on Earth's basins (the world ocean of
+//! 650,000 cells in 37 iterations, 1.6 s, against the W-cycle's 106,
+//! 4.3 s), though not on every basin it solves (corner 105 with 16-hour
+//! days on 10,000 cells: 48 iterations, 0.045 s, against 34, 0.027 s), so
+//! that Earth's currents and those of every basin it
+//! solves within [`MULTIGRID_MAX_ITERATIONS`] are those of ticket M4-25 bit
+//! for bit; its cap leaves a margin of 2.6 over the most measured (38), and
+//! a basin it does not solve costs it about as much as the second solve
+//! (6.2 s on 650,000 cells). ILU(0) fixed corner 105 on 1,000 cells too, but
+//! its iterations grew with the grid (81 on Earth's 10,000 cells, 1,175 on
+//! 650,000; ticket M4-25), as did those of the unsmoothed hierarchy with a
+//! V-cycle (49 to 491 on corner 105) and with a K-cycle and GCR (Y. Notay &
+//! P. S. Vassilevski 2008; 50 to 243; ticket M4-27, prototype).
 //!
 //! # Limitations
 //!
@@ -320,15 +342,22 @@ use crate::sparse::{self, SparseMatrix};
 pub const SOLVER_TOLERANCE: f64 = 1e-10;
 
 /// The iterations after which a basin's first solve, preconditioned by the
-/// multigrid, gives up and the basin is solved again with the Jacobi
-/// preconditioner (module documentation, "Solver"): 300 (ticket M4-25).
-/// Every basin of the bounds tests takes at most 13 (1,000 cells), the
-/// world ocean of the Earth-parameter world at most 38 (10,000 to 650,000
-/// cells), corner 105 123 on 4,000 cells; on 650,000 cells 300 iterations
-/// take about 19 s.
-pub const MULTIGRID_MAX_ITERATIONS: u32 = 300;
+/// smoothed aggregation's V-cycle, gives up and the basin is solved again
+/// with the unsmoothed aggregation's W-cycle (module documentation,
+/// "Solver"): 100 (ticket M4-27; 300 in ticket M4-25). Every basin of the
+/// bounds tests takes at most 13 (1,000 cells) and the world ocean of the
+/// Earth-parameter world at most 38 (10,000 to 650,000 cells); on 650,000
+/// cells 100 iterations take about 6 s, about as long as the second solve.
+pub const MULTIGRID_MAX_ITERATIONS: u32 = 100;
 
-/// The iterations after which a basin's second solve, with the Jacobi
+/// The iterations after which a basin's second solve, preconditioned by
+/// the unsmoothed aggregation's W-cycle, gives up and the basin is solved a
+/// third time with the Jacobi preconditioner (module documentation,
+/// "Solver"): 500 (ticket M4-27), about five times the most measured, 106
+/// on the 650,000 cells of a water world of 8-hour days.
+pub const UNSMOOTHED_MAX_ITERATIONS: u32 = 500;
+
+/// The iterations after which a basin's third solve, with the Jacobi
 /// preconditioner, stops whether or not it has reached
 /// [`SOLVER_TOLERANCE`]: 20,000 (the world ocean of 650,000 cells needs
 /// about 3,500; ticket M4-04).
@@ -639,9 +668,10 @@ pub struct OceanCurrents {
     /// The current towards the north (m/s), 0 on land.
     pub current_north_m_s: Vec<f64>,
     /// What the solve of each basin did, in the order of the basins: where
-    /// the first solve, preconditioned by the multigrid, did not converge,
-    /// the iterations of both solves summed and the relative residual and
-    /// convergence of the second (module documentation, "Solver").
+    /// the first solve, preconditioned by the smoothed aggregation, did not
+    /// converge, the iterations of the solves made summed and the relative
+    /// residual and convergence of the last (module documentation,
+    /// "Solver").
     pub solves: Vec<Solve>,
 }
 
@@ -670,6 +700,40 @@ impl BasinSystem {
     /// multiplied by −1: `Σ_j c_ij ψ_i − Σ_j c_ij ψ_j = −C_i`.
     fn matrix(&self) -> &SparseMatrix {
         self.multigrid.matrix()
+    }
+
+    /// `ψ` of `A ψ = rhs` and what its solve did (module documentation,
+    /// "Solver"): from zero by BiCGSTAB with the V-cycle of the smoothed
+    /// aggregation, at most `caps[0]` iterations; where that does not
+    /// converge, from zero with the W-cycle of the unsmoothed aggregation of
+    /// `A`, built here, at most `caps[1]`; where that does not converge
+    /// either, from zero with the Jacobi preconditioner, at most `caps[2]`.
+    /// The [`Solve`] adds the iterations of the solves made and has the
+    /// relative residual and convergence of the last.
+    fn solve(&self, rhs: &[f64], caps: [u32; 3]) -> (Vec<f64>, Solve) {
+        let a = self.matrix();
+        let mut psi = vec![0.0; rhs.len()];
+        let first = bicgstab(a, &self.multigrid, rhs, SOLVER_TOLERANCE, caps[0], &mut psi);
+        if first.converged() {
+            return (psi, first);
+        }
+        psi.fill(0.0);
+        let unsmoothed =
+            Multigrid::with_prolongators_of(a.clone(), &Multigrid::unsmoothed(a.symmetric_part()));
+        let second = bicgstab(a, &unsmoothed, rhs, SOLVER_TOLERANCE, caps[1], &mut psi);
+        let iterations = first.iterations + second.iterations;
+        if second.converged() {
+            return (psi, Solve::new(iterations, second.relative_residual, true));
+        }
+        // The third solve, from zero as before ticket M4-25.
+        psi.fill(0.0);
+        let third = sparse::bicgstab(a, rhs, SOLVER_TOLERANCE, caps[2], &mut psi);
+        let solve = Solve::new(
+            iterations + third.iterations,
+            third.relative_residual,
+            third.converged(),
+        );
+        (psi, solve)
     }
 
     /// The row of the free land mass `mass`, if it is one.
@@ -1137,35 +1201,16 @@ impl OceanModel {
         let mut coast_streamfunction_m2_s = Vec::with_capacity(self.systems.len());
         let mut solves = Vec::with_capacity(self.systems.len());
         for system in &self.systems {
-            let unknowns = system.matrix().len();
             let rhs = self.rhs(system, &circulation);
-            let mut psi = vec![0.0; unknowns];
-            let first = bicgstab(
-                system.matrix(),
-                &system.multigrid,
+            let (psi, solve) = system.solve(
                 &rhs,
-                SOLVER_TOLERANCE,
-                MULTIGRID_MAX_ITERATIONS,
-                &mut psi,
-            );
-            solves.push(if first.converged() {
-                first
-            } else {
-                // The second solve, from zero as before ticket M4-25.
-                psi.fill(0.0);
-                let second = sparse::bicgstab(
-                    system.matrix(),
-                    &rhs,
-                    SOLVER_TOLERANCE,
+                [
+                    MULTIGRID_MAX_ITERATIONS,
+                    UNSMOOTHED_MAX_ITERATIONS,
                     SOLVER_MAX_ITERATIONS,
-                    &mut psi,
-                );
-                Solve::new(
-                    first.iterations + second.iterations,
-                    second.relative_residual,
-                    second.converged(),
-                )
-            });
+                ],
+            );
+            solves.push(solve);
             for (r, &i) in system.cells.iter().enumerate() {
                 streamfunction_m2_s[i as usize] = psi[r];
             }

@@ -626,6 +626,14 @@ section: every change after which an existing seed produces a different world
   values of the cosines and the constants of the zenith angle law (M4-10).
 - `SparseMatrix::symmetric_part`, `(A + Aᵀ)/2` with the diagonal kept,
   bit for bit symmetric, for the ocean's multigrid (M4-25).
+- `Multigrid::unsmoothed`: the hierarchy of unsmoothed (plain) aggregation,
+  the aggregates of `Multigrid::new` with the tentative prolongators and
+  their Galerkin coarse operators, cycled as a W-cycle (`multigrid`,
+  "Unsmoothed aggregation and the W-cycle"); with
+  `Multigrid::with_prolongators_of` the coarse levels of an M-matrix whose
+  rows sum to at least zero stay such M-matrices, whose Gauss–Seidel sweeps
+  converge however strongly an advection dominates. And
+  `ocean::UNSMOOTHED_MAX_ITERATIONS`, 500 (M4-27).
 
 ### Changed
 
@@ -1111,6 +1119,23 @@ section: every change after which an existing seed produces a different world
 - The CLI's warnings test takes corner 64 of the bounds tests at seed 1,
   whose coupled sea surface does not settle (last change 2.0 K), instead of
   Earth at e = 0.99, which now settles (M4-26).
+- A basin of the ocean whose BiCGSTAB with the smoothed aggregation does
+  not converge is solved again from zero with the W-cycle of the
+  unsmoothed aggregation of its matrix, and only then with the Jacobi
+  preconditioner as before; the smoothed aggregation's
+  `MULTIGRID_MAX_ITERATIONS` falls from 300 to 100 (`ocean`, "Solver").
+  The ten water worlds of 8-hour days among the corners of the v1 range
+  and corner 105 with 12- and 16-hour days (seed 3, the winds of the
+  energy balance) converge without the Jacobi preconditioner on 10,000,
+  40,000 and 160,000 cells, in 30–33, 44–56 and 59–67 iterations of the
+  second solve after the first's 100 (corner 105 with 16-hour days on
+  10,000 and 160,000 cells by the first, in 48 and 24), where the Jacobi
+  preconditioner takes 1,345–1,560, 3,323–4,251 and 8,863–11,426: their
+  currents in 0.11, 0.50–0.60 and 2.6–2.8 s instead of 0.18–0.51,
+  3.7–4.7 and 36–47 s. Their coupled loops on 10,000 cells solve every
+  year's basin by the first or second solve and settle in the same years
+  without warnings, up to 45 % faster. Earth's basins and every basin of
+  the bounds tests are still solved by the first, bit for bit (M4-27).
 
 ### Removed
 
@@ -1231,8 +1256,25 @@ section: every change after which an existing seed produces a different world
   74 K after 400 years) in 18 years (59 and 64 at seeds 1 and 2, 79 on
   10,000 cells), and Earth at e = 0.99 (winds of about 700 m/s; 154 K
   after 100 years) in 10 or 11 at each seed and on 10,000 cells (M4-26).
+- The currents of corner 105 of the bounds tests on 650,000 cells (the
+  winds of its energy balance) reach the solver's tolerance, in 106
+  iterations of the unsmoothed aggregation's W-cycle (6.3 s): the Jacobi
+  preconditioner of the fallback stopped at a relative residual of
+  4.8 × 10⁻⁶ after its 20,000 iterations (296 s) (M4-27).
 
 ### World-breaking
+
+- M4-27: the currents of every basin that the smoothed aggregation does not
+  solve within 100 iterations change within the solver's tolerance, and
+  with them the sea surface, the moisture and the climate of those worlds:
+  fast-rotating water worlds on grids of about 4,000 cells and more (on
+  10,000 cells the ten water worlds of 8-hour days among the corners of
+  the v1 range, whose first solve converged in 220–299 iterations, corners
+  40, 56, 104 and 120, or fell back to the Jacobi preconditioner, the
+  others; and corner 105 with 12-hour days, 150). Their streamfunctions
+  lie within 2.2 × 10⁻⁸ of the largest value of the Jacobi solve on
+  10,000 and 40,000 cells. Earth, every planet of the bounds tests and
+  every golden value are unchanged bit for bit.
 
 - M4-26: the climate of every planet whose monthly sea-level temperatures
   exceed 647.096 K somewhere changes (the circulation takes them bounded):

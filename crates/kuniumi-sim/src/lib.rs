@@ -600,8 +600,10 @@ mod tests {
     /// basins' BiCGSTAB is preconditioned by the multigrid (ticket M4-25;
     /// `ocean`, "Solver"), which solves every basin of every year of every
     /// planet of the bounds tests within 13 iterations on their 1,000 cells
-    /// (on finer grids fast-rotating water worlds may fall back to the
-    /// Jacobi preconditioner); corner 105 from the
+    /// (on finer grids the basins of fast-rotating water worlds that its
+    /// smoothed aggregation does not solve are solved by the W-cycle of the
+    /// unsmoothed aggregation, ticket M4-27, before the Jacobi
+    /// preconditioner as a last resort); corner 105 from the
     /// zenith angle law of the albedo (ticket M4-10) until then, none
     /// before. Corner 105 (13,000 km, 8-hour days, a 3,650-day year,
     /// 400 W/m², all ocean, 10 bar) is one basin over the whole sphere,

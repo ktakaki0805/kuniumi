@@ -1119,66 +1119,165 @@ fn an_ocean_over_the_whole_sphere_converges() {
     assert!(climate.warnings().is_empty(), "{:?}", climate.warnings());
 }
 
-#[test]
-fn a_fast_water_world_falls_back_to_the_jacobi_preconditioner() {
-    // A water world of 13,000 km and 8-hour days (the radius and the day of
-    // corner 105 of the bounds tests) on the 10,000-cell grid, under the
-    // zonal trades and westerlies `−0.1 cos 3φ` Pa: the Galerkin operators
-    // of the multigrid's middle level are dominated by the β term, its
-    // BiCGSTAB does not converge within MULTIGRID_MAX_ITERATIONS (a
-    // relative residual of 9.3 after 300; ticket M4-25), and the basin is
-    // solved again from zero with the Jacobi preconditioner (1,543
-    // iterations), bit for bit as before ticket M4-25. Without the second
-    // solve the basin's currents are those of the diverged iterate.
-    let g = grid_10k();
-    let n = g.len();
+/// The water world of 13,000 km and 8-hour days (the radius and the day
+/// of corner 105 of the bounds tests) on `grid`, under the zonal trades and
+/// westerlies `−0.1 cos 3φ` Pa: its model, the stress and the right-hand
+/// side of its one basin.
+fn fast_water_world(grid: &SphereGrid) -> (OceanModel, WindStress, Vec<f64>) {
     let params = OceanParams::for_planet(&PlanetParams {
         radius_m: PlanetParams::MAX_RADIUS_M,
         surface_gravity_m_s2: 10.9,
         rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
         ..PlanetParams::earth()
     });
-    let model = OceanModel::new(&params, g, &vec![true; n]);
-    let stress = zonal_stress(g, |phi| -0.1 * (3.0 * phi).cos());
+    let model = OceanModel::new(&params, grid, &vec![true; grid.len()]);
+    let stress = zonal_stress(grid, |phi| -0.1 * (3.0 * phi).cos());
+    let rhs = model.rhs(&model.systems[0], &model.edge_circulations(&stress));
+    (model, stress, rhs)
+}
+
+/// The grid of [`a_fast_water_world_is_solved_by_the_unsmoothed_hierarchy`]:
+/// 40,000 cells of seed 1 in release builds, the 10,000 of [`grid_10k`] in
+/// debug builds.
+fn fast_grid() -> &'static SphereGrid {
+    static GRID: OnceLock<SphereGrid> = OnceLock::new();
+    if cfg!(debug_assertions) {
+        grid_10k()
+    } else {
+        GRID.get_or_init(|| SphereGrid::fibonacci(40_000, 1).expect("grid"))
+    }
+}
+
+#[test]
+fn a_fast_water_world_is_solved_by_the_unsmoothed_hierarchy() {
+    // The fast water world on 40,000 cells (10,000 in debug builds): the
+    // Galerkin operators of the smoothed aggregation's middle levels are
+    // dominated by the β term, and its BiCGSTAB does not converge within
+    // MULTIGRID_MAX_ITERATIONS (ticket M4-25: a relative residual of 9.3
+    // after 300 on 10,000 cells). The basin is solved again from zero with
+    // the W-cycle of the unsmoothed aggregation, whose coarse levels are
+    // M-matrices (ticket M4-27, prototype on the systems of the water worlds
+    // of 8-hour days: 30–34 iterations on 10,000 cells, 44–56 on 40,000):
+    // the reported solve is that one with the first's iterations added, its
+    // streamfunction bit for bit, and within 10⁻⁶ of the largest |ψ| of the
+    // Jacobi solve of ticket M4-04, the second solve of ticket M4-25 (1,543
+    // iterations on 10,000 cells), both meeting the tolerance.
+    let g = fast_grid();
+    let n = g.len();
+    let (model, stress, rhs) = fast_water_world(g);
     let c = model.currents(&stress);
     let system = &model.systems[0];
-    let rhs = model.rhs(system, &model.edge_circulations(&stress));
+    let a = system.matrix();
     let mut first = vec![0.0; n];
-    let multigrid = crate::multigrid::bicgstab(
-        system.matrix(),
+    let smoothed = crate::multigrid::bicgstab(
+        a,
         &system.multigrid,
         &rhs,
         SOLVER_TOLERANCE,
         MULTIGRID_MAX_ITERATIONS,
         &mut first,
     );
+    let unsmoothed =
+        Multigrid::with_prolongators_of(a.clone(), &Multigrid::unsmoothed(a.symmetric_part()));
+    let mut psi = vec![0.0; n];
+    let second = crate::multigrid::bicgstab(
+        a,
+        &unsmoothed,
+        &rhs,
+        SOLVER_TOLERANCE,
+        UNSMOOTHED_MAX_ITERATIONS,
+        &mut psi,
+    );
     let mut jacobi = vec![0.0; n];
-    let solve = crate::sparse::bicgstab(
-        system.matrix(),
+    let third = crate::sparse::bicgstab(
+        a,
         &rhs,
         SOLVER_TOLERANCE,
         SOLVER_MAX_ITERATIONS,
         &mut jacobi,
     );
     println!(
-        "multigrid {multigrid:?}; Jacobi {solve:?}; reported {:?}",
+        "{n} cells: smoothed {smoothed:?}; unsmoothed {second:?}; Jacobi {third:?}; reported {:?}",
         c.solves
     );
-    assert!(!multigrid.converged());
-    assert!(solve.converged());
+    assert!(!smoothed.converged());
+    assert!(second.converged() && second.iterations <= 100, "{second:?}");
     assert_eq!(c.solves.len(), 1);
     assert_eq!(
         c.solves[0],
         Solve::new(
-            MULTIGRID_MAX_ITERATIONS + solve.iterations,
-            solve.relative_residual,
+            MULTIGRID_MAX_ITERATIONS + second.iterations,
+            second.relative_residual,
             true
         )
     );
     assert!(
         c.streamfunction_m2_s
             .iter()
+            .zip(&psi)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
+    assert!(third.converged(), "{third:?}");
+    let largest = jacobi.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let difference = jacobi
+        .iter()
+        .zip(&psi)
+        .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+    println!("difference {:e} of the largest |ψ|", difference / largest);
+    assert!(difference <= 1e-6 * largest);
+}
+
+#[test]
+fn the_last_solve_is_the_jacobi_preconditioner() {
+    // No basin ends worse than before ticket M4-25: where neither
+    // multigrid converges (forced here by a cap of one iteration for the
+    // unsmoothed one, on the fast water world of 10,000 cells), the basin
+    // is solved a third time from zero with the Jacobi preconditioner, its
+    // streamfunction bit for bit `sparse::bicgstab`'s, and the reported
+    // solve adds the iterations of the three. With the caps of
+    // `OceanModel::currents` the solve is that of the currents.
+    let g = grid_10k();
+    let n = g.len();
+    let (model, stress, rhs) = fast_water_world(g);
+    let system = &model.systems[0];
+    let (psi, solve) = system.solve(&rhs, [MULTIGRID_MAX_ITERATIONS, 1, SOLVER_MAX_ITERATIONS]);
+    let mut jacobi = vec![0.0; n];
+    let third = crate::sparse::bicgstab(
+        system.matrix(),
+        &rhs,
+        SOLVER_TOLERANCE,
+        SOLVER_MAX_ITERATIONS,
+        &mut jacobi,
+    );
+    println!("{solve:?}; Jacobi {third:?}");
+    assert!(third.converged());
+    assert_eq!(
+        solve,
+        Solve::new(
+            MULTIGRID_MAX_ITERATIONS + 1 + third.iterations,
+            third.relative_residual,
+            true
+        )
+    );
+    assert!(
+        psi.iter()
             .zip(&jacobi)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
+    let (psi, solve) = system.solve(
+        &rhs,
+        [
+            MULTIGRID_MAX_ITERATIONS,
+            UNSMOOTHED_MAX_ITERATIONS,
+            SOLVER_MAX_ITERATIONS,
+        ],
+    );
+    let c = model.currents(&stress);
+    assert_eq!(c.solves, vec![solve]);
+    assert!(
+        c.streamfunction_m2_s
+            .iter()
+            .zip(&psi)
             .all(|(a, b)| a.to_bits() == b.to_bits())
     );
 }

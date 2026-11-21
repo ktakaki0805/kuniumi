@@ -3,7 +3,11 @@
 //! dense matrices; solutions of random M-matrices and of the grid's systems
 //! against Gaussian elimination done here; the iterations against the size
 //! of the grid and over the planet range of `D`; the symmetry of the
-//! V-cycle; the exact and degenerate cases; and the panics.
+//! V-cycle; the exact and degenerate cases; and the panics. The unsmoothed
+//! aggregation and its W-cycle (ticket M4-27): the prolongator and the
+//! coarse operators against their definitions, the signs of the coarse
+//! levels of a skew-dominated M-matrix, the W-cycle against its composition
+//! done here, and solutions against Gaussian elimination.
 #![allow(clippy::disallowed_methods)]
 
 use std::sync::OnceLock;
@@ -13,6 +17,7 @@ use kuniumi_sphere::SphereGrid;
 
 use super::*;
 use crate::operators::Laplacian;
+use kuniumi_sphere::coords;
 
 /// The dense form of `m`.
 fn dense_of(m: &SparseMatrix) -> Vec<Vec<f64>> {
@@ -639,6 +644,7 @@ fn the_cycle_smooths_the_finest_level_with_the_matrix_being_solved() {
         levels: mg.levels[1..].to_vec(),
         coarsest: mg.coarsest.clone(),
         solver: mg.solver.clone(),
+        shape: mg.shape,
     };
     let mut coarse = vec![0.0; coarse_rhs.len()];
     below.apply(&coarse_rhs, &mut coarse);
@@ -695,6 +701,335 @@ fn the_hierarchy_is_reported() {
     assert!(*sizes.last().unwrap() <= COARSEST_CELLS);
     let c = mg.operator_complexity();
     assert!(c > 1.0 && c < 2.0, "{c}");
+}
+
+// ---------------------------------------------------------------------------
+// Unsmoothed aggregation and the W-cycle (ticket M4-27).
+
+#[test]
+fn the_unsmoothed_prolongator_is_the_aggregates() {
+    // A random symmetric M-matrix of 2,000 rows: the first prolongator of
+    // the unsmoothed hierarchy is 1 in the column of each cell's aggregate
+    // (`aggregate` with `STRENGTH_THRESHOLD`, as the smoothed hierarchy's)
+    // and empty for a cell without one, the restriction its transpose, and
+    // the coarse operator `P₀ᵀ A P₀`, each entry `Σ_{i∈I} Σ_{j∈J} a_ij`
+    // summed here, within 10⁻¹⁴ of the largest entry.
+    let mut rng = Rng::for_stream(16, "test/multigrid/unsmoothed");
+    let s = random_spd(2_000, 0.001, 0.1, &mut rng);
+    let mg = Multigrid::unsmoothed(s.clone());
+    assert!(mg.levels() >= 2, "{}", mg.levels());
+    let aggregates = aggregate(&s, STRENGTH_THRESHOLD);
+    let level = &mg.levels[0];
+    assert_eq!(level.prolongator.len(), s.len());
+    assert_eq!(level.prolongator.width(), aggregates.count);
+    let mut without = 0;
+    for (i, &a) in aggregates.cell.iter().enumerate() {
+        let (columns, values) = level.prolongator.row(i);
+        if a == NO_AGGREGATE {
+            without += 1;
+            assert!(columns.is_empty(), "row {i}");
+        } else {
+            assert_eq!(columns, &[a][..], "row {i}");
+            assert_eq!(values, &[1.0][..], "row {i}");
+        }
+    }
+    println!("{} aggregates, {without} cells without", aggregates.count);
+    assert_eq!(level.restriction, level.prolongator.transpose());
+    let nc = aggregates.count;
+    let mut expected = vec![vec![0.0; nc]; nc];
+    let mut largest = 0.0_f64;
+    for i in 0..s.len() {
+        let ai = aggregates.cell[i];
+        if ai == NO_AGGREGATE {
+            continue;
+        }
+        expected[ai as usize][ai as usize] += s.diagonal()[i];
+        let (columns, values) = s.row(i);
+        for (&j, &v) in columns.iter().zip(values) {
+            let aj = aggregates.cell[j as usize];
+            if aj != NO_AGGREGATE {
+                expected[ai as usize][aj as usize] += v;
+            }
+        }
+    }
+    for row in &expected {
+        for v in row {
+            largest = largest.max(v.abs());
+        }
+    }
+    let coarse = mg.levels.get(1).map_or(&mg.coarsest, |l| &l.matrix);
+    let got = dense_of(coarse);
+    for c in 0..nc {
+        for d in 0..nc {
+            assert!(
+                (got[c][d] - expected[c][d]).abs() <= 1e-14 * largest,
+                "({c}, {d}): {} against {}",
+                got[c][d],
+                expected[c][d]
+            );
+        }
+    }
+}
+
+/// A non-symmetric M-matrix on `grid` assembled as the ocean's (ticket
+/// M4-04), whose advection dominates its diffusion: the couplings
+/// `c_ij = w_ij (1 + peclet · max(0, s_ij))`, with `w_ij` the Laplacian's
+/// weights and `s_ij` the eastward component of the unit vector from cell
+/// `i` towards cell `j` (an upwind flow towards the east, much stronger one
+/// way than the other along each edge), `a_ij = −c_ij` and
+/// `a_ii = Σ_j c_ij`: every row sums to zero (to rounding) but the first,
+/// whose diagonal is doubled so that the matrix is non-singular.
+fn skewed(grid: &SphereGrid, peclet: f64) -> SparseMatrix {
+    let lap = Laplacian::new(grid);
+    let n = grid.len();
+    let mut diagonal = vec![0.0; n];
+    let mut rows = vec![Vec::new(); n];
+    for i in 0..n {
+        let p = grid.position(i as u32);
+        let east = coords::east(p);
+        let w = lap.weights(i as u32);
+        let mut pairs: Vec<(u32, f64)> = Vec::new();
+        for (k, &j) in grid.neighbors(i as u32).iter().enumerate() {
+            let d = grid.position(j) - p;
+            let s = d.dot(east) / d.length();
+            let c = w[k] * (1.0 + peclet * s.max(0.0));
+            diagonal[i] += c;
+            pairs.push((j, -c));
+        }
+        pairs.sort_by_key(|e| e.0);
+        rows[i] = pairs;
+    }
+    diagonal[0] *= 2.0;
+    SparseMatrix::from_rows(diagonal, &rows)
+}
+
+#[test]
+fn unsmoothed_coarse_levels_are_m_matrices() {
+    // The skewed M-matrix of 10,000 cells (an advection 50 times its
+    // diffusion along each edge), with the aggregates of its symmetric
+    // part: on every level of the unsmoothed hierarchy, entries off the
+    // diagonal ≤ 0 (sums of non-positive entries) and row sums ≥ 0 to
+    // rounding (10⁻¹² of the diagonal), so each level is a weakly
+    // diagonally dominant M-matrix whose Gauss–Seidel sweeps converge. The
+    // smoothed prolongators of the same aggregates give coarse levels with
+    // positive entries off the diagonal: the reason for the unsmoothed
+    // hierarchy (ticket M4-27).
+    let g = grid(10_000);
+    let a = skewed(g, 50.0);
+    let s = a.symmetric_part();
+    let unsmoothed = Multigrid::with_prolongators_of(a.clone(), &Multigrid::unsmoothed(s.clone()));
+    let smoothed = Multigrid::with_prolongators_of(a, &Multigrid::new(s));
+    assert!(unsmoothed.levels() >= 3, "{}", unsmoothed.levels());
+    let matrices = |mg: &Multigrid| -> Vec<SparseMatrix> {
+        mg.levels
+            .iter()
+            .map(|l| l.matrix.clone())
+            .chain(core::iter::once(mg.coarsest.clone()))
+            .collect()
+    };
+    for (l, m) in matrices(&unsmoothed).iter().enumerate() {
+        for i in 0..m.len() {
+            let (_, values) = m.row(i);
+            assert!(values.iter().all(|&v| v <= 0.0), "level {l}, row {i}");
+            let sum: f64 = m.diagonal()[i] + values.iter().sum::<f64>();
+            assert!(
+                sum >= -1e-12 * m.diagonal()[i],
+                "level {l}, row {i}: {sum:e}"
+            );
+        }
+    }
+    let positive: usize = matrices(&smoothed)[1..]
+        .iter()
+        .map(|m| {
+            (0..m.len())
+                .filter(|&i| m.row(i).1.iter().any(|&v| v > 0.0))
+                .count()
+        })
+        .sum();
+    println!("smoothed coarse rows with positive entries: {positive}");
+    assert!(positive > 0);
+}
+
+/// The cycle of level `l` of `mg` for `b`, composed here: the forward
+/// sweep from zero, the residual restricted, the next level's cycle (twice
+/// for a W-cycle, the second for the coarse residual of the first and
+/// added to it, unless the next level is the coarsest), the correction
+/// prolonged and the backward sweep; the coarsest level solved by the
+/// elimination of this module.
+fn cycle_by_hand(mg: &Multigrid, l: usize, w: bool, b: &[f64]) -> Vec<f64> {
+    let depth = mg.levels.len();
+    if l == depth {
+        return dense_solve(dense_of(&mg.coarsest), b.to_vec());
+    }
+    let level = &mg.levels[l];
+    let a = &level.matrix;
+    let mut x = vec![0.0; a.len()];
+    forward_sweep(a, b, &mut x);
+    let mut r = vec![0.0; a.len()];
+    residual_of(a, b, &x, &mut r);
+    let mut bc = vec![0.0; level.restriction.len()];
+    level.restriction.apply(&r, &mut bc);
+    let mut xc = cycle_by_hand(mg, l + 1, w, &bc);
+    if w && l + 1 < depth {
+        let mut rc = vec![0.0; bc.len()];
+        residual_of(&mg.levels[l + 1].matrix, &bc, &xc, &mut rc);
+        let second = cycle_by_hand(mg, l + 1, w, &rc);
+        for (x, s) in xc.iter_mut().zip(&second) {
+            *x += s;
+        }
+    }
+    level.prolongator.add_product(&xc, &mut x);
+    backward_sweep(a, b, &mut x);
+    x
+}
+
+#[test]
+fn the_w_cycle_visits_each_coarse_level_twice() {
+    // The unsmoothed hierarchies of the Earth-like sub-step and of the
+    // skewed M-matrix on 10,000 cells (three levels) and 40,000 cells (four
+    // levels, so that a level below the first coarse one is cycled four
+    // times): the cycle is the W-cycle composed here, within 10⁻¹² of the
+    // largest value (the coarsest solves differ in rounding), and not the
+    // V-cycle; for the symmetric sub-step it is a symmetric operator
+    // (x·By = y·Bx to 10⁻¹²). With it the conjugate gradient method (the
+    // sub-step) and BiCGSTAB (the skewed matrix) reach a true relative
+    // residual `‖b − A x‖ / ‖b‖` of 10⁻¹⁰ (asked for 10⁻¹²). On 1,000 cells
+    // (two levels: the next level is the coarsest, solved once) the W-cycle
+    // is the V-cycle bit for bit.
+    let mut rng = Rng::for_stream(17, "test/multigrid/w-cycle");
+    for (cells, levels) in [(10_000, 3), (40_000, 4)] {
+        for (a, symmetric) in [
+            (substep_matrix(grid(cells), D_EARTH), true),
+            (skewed(grid(cells), 50.0), false),
+        ] {
+            let mg = if symmetric {
+                Multigrid::unsmoothed(a.clone())
+            } else {
+                Multigrid::with_prolongators_of(
+                    a.clone(),
+                    &Multigrid::unsmoothed(a.symmetric_part()),
+                )
+            };
+            assert!(mg.levels() >= levels, "{:?}", mg.level_sizes());
+            let n = a.len();
+            let r: Vec<f64> = (0..n).map(|_| rng.range_f64(-1.0, 1.0)).collect();
+            let mut z = vec![0.0; n];
+            mg.apply(&r, &mut z);
+            let w = cycle_by_hand(&mg, 0, true, &r);
+            let v = cycle_by_hand(&mg, 0, false, &r);
+            let (worst, largest) = error(&z, &w);
+            let (apart, _) = error(&z, &v);
+            let mut x = vec![0.0; n];
+            let solve = if symmetric {
+                conjugate_gradient(&a, &mg, &r, 1e-12, 1_000, &mut x)
+            } else {
+                bicgstab(&a, &mg, &r, 1e-12, 1_000, &mut x)
+            };
+            let mut ax = vec![0.0; n];
+            a.apply(&x, &mut ax);
+            let rr: f64 = r.iter().zip(&ax).map(|(b, y)| (b - y) * (b - y)).sum();
+            let bb: f64 = r.iter().map(|b| b * b).sum();
+            let true_residual = (rr / bb).sqrt();
+            println!(
+                "{cells} cells, levels {:?}: W-cycle {worst:e}, from the V-cycle {apart:e}, of \
+                 {largest:e}; {solve:?}, true residual {true_residual:e}",
+                mg.level_sizes()
+            );
+            assert!(worst <= 1e-12 * largest, "{worst:e} of {largest:e}");
+            assert!(apart > 1e-6 * largest, "{apart:e} of {largest:e}");
+            assert!(solve.converged(), "{solve:?}");
+            assert!(true_residual <= 1e-10, "{true_residual:e}");
+            if symmetric {
+                let y: Vec<f64> = (0..n).map(|_| rng.range_f64(-1.0, 1.0)).collect();
+                let mut by = vec![0.0; n];
+                mg.apply(&y, &mut by);
+                let rby: f64 = r.iter().zip(&by).map(|(a, b)| a * b).sum();
+                let ybr: f64 = y.iter().zip(&z).map(|(a, b)| a * b).sum();
+                assert!(
+                    (rby - ybr).abs() <= 1e-12 * rby.abs().max(ybr.abs()),
+                    "{rby} against {ybr}"
+                );
+            }
+        }
+    }
+    let g = grid(1_000);
+    let two = Multigrid::unsmoothed(substep_matrix(g, D_EARTH));
+    assert_eq!(two.levels(), 2);
+    let v = Multigrid {
+        shape: Shape::V,
+        ..two.clone()
+    };
+    let r = substep_rhs(g);
+    let (mut zw, mut zv) = (vec![0.0; g.len()], vec![0.0; g.len()]);
+    two.apply(&r, &mut zw);
+    v.apply(&r, &mut zv);
+    assert!(zw.iter().zip(&zv).all(|(a, b)| a.to_bits() == b.to_bits()));
+}
+
+#[test]
+fn unsmoothed_solves_match_a_dense_solution() {
+    // As `solves_match_a_dense_solution` with the unsmoothed hierarchy:
+    // random symmetric M-matrices of 5 to 2,000 rows and the Earth-like
+    // sub-step on 1,000 cells by the conjugate gradient method, the same
+    // with advection by BiCGSTAB (the prolongators of the symmetric
+    // matrix, and its W-cycle); to 10⁻¹³, within 10⁻⁹ of the largest value
+    // of the dense solution.
+    let mut rng = Rng::for_stream(18, "test/multigrid/unsmoothed-dense");
+    let g = grid(1_000);
+    let mut systems: Vec<SparseMatrix> = [5, 400, 900, 2_000]
+        .iter()
+        .map(|&n| random_spd(n, 0.001, 0.1, &mut rng))
+        .collect();
+    systems.push(substep_matrix(g, D_EARTH));
+    for s in systems {
+        let n = s.len();
+        let b: Vec<f64> = (0..n).map(|_| rng.range_f64(-1.0, 1.0)).collect();
+        let mg = Multigrid::unsmoothed(s.clone());
+        let mut x = vec![0.0; n];
+        let solve = conjugate_gradient(&s, &mg, &b, 1e-13, 1_000, &mut x);
+        assert!(solve.converged(), "n = {n}: {solve:?}");
+        let (worst, largest) = error(&x, &dense_solve(dense_of(&s), b.clone()));
+        assert!(worst <= 1e-9 * largest, "n = {n}: {worst:e} of {largest:e}");
+
+        let a = with_advection(&s, 1.0, &mut rng);
+        let ma = Multigrid::with_prolongators_of(a.clone(), &mg);
+        assert_eq!(ma.shape, Shape::W);
+        let mut x = vec![0.0; n];
+        let solve = bicgstab(&a, &ma, &b, 1e-13, 1_000, &mut x);
+        assert!(solve.converged(), "n = {n}: {solve:?}");
+        let (worst, largest) = error(&x, &dense_solve(dense_of(&a), b.clone()));
+        assert!(
+            worst <= 1e-9 * largest,
+            "n = {n} with advection: {worst:e} of {largest:e}"
+        );
+    }
+}
+
+#[test]
+fn the_unsmoothed_hierarchy_is_reported() {
+    // The Earth-like sub-step on 10,000 cells: the first coarse level has
+    // the smoothed hierarchy's size (the same aggregates), each level at
+    // most 80 % of the one before, the coarsest at most 400 cells, and an
+    // operator complexity between 1 and the smoothed hierarchy's (the
+    // tentative prolongator widens no coarse row).
+    let m = substep_matrix(grid(10_000), D_EARTH);
+    let mg = Multigrid::unsmoothed(m.clone());
+    let smoothed = Multigrid::new(m);
+    let sizes = mg.level_sizes();
+    let c = mg.operator_complexity();
+    println!(
+        "levels {sizes:?}, complexity {c} (smoothed {:?}, {})",
+        smoothed.level_sizes(),
+        smoothed.operator_complexity()
+    );
+    assert_eq!(sizes[0], 10_000);
+    assert!(sizes.len() >= 3);
+    assert_eq!(sizes[1], smoothed.level_sizes()[1]);
+    for w in sizes.windows(2) {
+        assert!((w[1] as f64) <= COARSENING_LIMIT * w[0] as f64, "{sizes:?}");
+    }
+    assert!(*sizes.last().unwrap() <= COARSEST_CELLS);
+    assert!(c > 1.0 && c < smoothed.operator_complexity(), "{c}");
 }
 
 #[test]
@@ -790,6 +1125,13 @@ fn the_stops() {
 fn new_needs_a_symmetric_matrix() {
     let m = SparseMatrix::from_rows(vec![2.0, 2.0], &[vec![(1, -1.0)], vec![(0, -0.5)]]);
     Multigrid::new(m);
+}
+
+#[test]
+#[should_panic(expected = "Multigrid::unsmoothed needs a symmetric matrix")]
+fn unsmoothed_needs_a_symmetric_matrix() {
+    let m = SparseMatrix::from_rows(vec![2.0, 2.0], &[vec![(1, -1.0)], vec![(0, -0.5)]]);
+    Multigrid::unsmoothed(m);
 }
 
 #[test]
