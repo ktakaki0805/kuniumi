@@ -1100,6 +1100,17 @@ section: every change after which an existing seed produces a different world
   such corners on 10,000 cells in the same years, 5 to 36 % longer; 12-
   and 16-hour days at 13,000 km on 40,000 cells, about 18 % longer;
   follow-up M4-27) (M4-25).
+- The circulation takes the monthly sea-level temperatures bounded above at
+  `circulation::MAX_SEA_LEVEL_TEMPERATURE_K`, 647.096 K, the critical
+  temperature of water (IAPWS-95, Wagner & Pruß 2002), for its zonal fit and
+  thermal equator, its thermal anomaly and its air density (`circulation`,
+  "The temperature bound"): a bound of the model's range, above which no
+  surface holds liquid water. A month at or below it is used as given, bit
+  for bit; a month entirely above it has the belts' circulation alone. The
+  wind stress keeps the temperatures given (M4-26).
+- The CLI's warnings test takes corner 64 of the bounds tests at seed 1,
+  whose coupled sea surface does not settle (last change 2.0 K), instead of
+  Earth at e = 0.99, which now settles (M4-26).
 
 ### Removed
 
@@ -1212,8 +1223,25 @@ section: every change after which an existing seed produces a different world
   whole sphere stagnated at a relative residual of 2.1 × 10⁻³ after 20,000
   iterations, where the multigrid-preconditioned one converges in 11
   (M4-25).
+- The coupled sea surface of the two orbit planets of the bounds tests that
+  did not settle (1,000 cells, seed 3) reaches its periodic state and no
+  longer warns: the thin, fast planet at obliquity 90° and e = 0.99 under
+  2,500 W/m² (monthly means up to 14,000 K, winds of up to 13,000 m/s, the
+  coastal upwelling of those winds driving the loop with a gain above 1;
+  74 K after 400 years) in 18 years (59 and 64 at seeds 1 and 2, 79 on
+  10,000 cells), and Earth at e = 0.99 (winds of about 700 m/s; 154 K
+  after 100 years) in 10 or 11 at each seed and on 10,000 cells (M4-26).
 
 ### World-breaking
+
+- M4-26: the climate of every planet whose monthly sea-level temperatures
+  exceed 647.096 K somewhere changes (the circulation takes them bounded):
+  of the bounds tests the thin, fast planet at obliquity 90° and e = 0.99
+  under 2,500 W/m² and Earth at e = 0.99, whose coupled states now settle.
+  Every other planet of the bounds tests (no month above the bound reaches
+  their circulation in any year at seeds 1–3; at most 572 K) and Earth are
+  unchanged bit for bit; no golden value changes (a new one,
+  `golden_fingerprint_of_the_hottest_orbit`, covers the bound).
 
 - M4-25: the currents of every world with an ocean whose basins the
   multigrid solves change within the solver's tolerance (those that fall

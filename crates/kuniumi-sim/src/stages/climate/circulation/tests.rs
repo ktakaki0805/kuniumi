@@ -24,6 +24,12 @@
 //! `warm_centre_needs_a_positive_band` and
 //! `warm_centre_needs_a_cap_within_the_poles`.
 //!
+//! The bound of the temperatures (ticket M4-26), against the test's own
+//! bound and the closed form of the belts' winds:
+//! `the_bound_is_the_critical_temperature_of_water`,
+//! `the_circulation_bounds_its_temperatures` and
+//! `a_month_beyond_the_bound_has_the_belts_winds`.
+//!
 //! The Earth tests use the energy balance's shared Earth runs
 //! ([`crate::stages::climate::test_worlds`]): 40,000 cells in release
 //! builds, 10,000 in debug builds, with the same thresholds.
@@ -1181,6 +1187,111 @@ fn extreme_temperatures_stay_finite() {
             assert!(month.thermal_equator_rad.abs() <= THERMAL_EQUATOR_CAP_RAD);
         }
     }
+}
+
+#[test]
+fn the_bound_is_the_critical_temperature_of_water() {
+    // Ticket M4-26: `T_c` of water, 647.096 K (W. Wagner & A. Pruß 2002,
+    // "The IAPWS formulation 1995 for the thermodynamic properties of
+    // ordinary water substance for general and scientific use", J. Phys.
+    // Chem. Ref. Data 31, 387–535: the critical point, 647.096 K,
+    // 22.064 MPa, 322 kg/m³).
+    assert_same(MAX_SEA_LEVEL_TEMPERATURE_K, 647.096);
+}
+
+/// `t` with every temperature above 647.096 K, the critical temperature
+/// of water, replaced by it: the test's own bound.
+fn bounded_by_hand(t: &[f64]) -> Vec<f64> {
+    t.iter()
+        .map(|&x| if x > 647.096 { 647.096 } else { x })
+        .collect()
+}
+
+/// Asserts that two months are the same circulation, bit for bit.
+fn assert_same_month(a: &CirculationMonth, b: &CirculationMonth, what: &str) {
+    let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<u64>>();
+    assert_eq!(
+        bits(&a.pressure_pa),
+        bits(&b.pressure_pa),
+        "{what}: pressure"
+    );
+    assert_eq!(
+        bits(&a.wind_east_m_s),
+        bits(&b.wind_east_m_s),
+        "{what}: wind east"
+    );
+    assert_eq!(
+        bits(&a.wind_north_m_s),
+        bits(&b.wind_north_m_s),
+        "{what}: wind north"
+    );
+    assert_same(a.thermal_equator_rad, b.thermal_equator_rad);
+}
+
+#[test]
+fn the_circulation_bounds_its_temperatures() {
+    // Ticket M4-26. The circulation takes the sea-level temperatures
+    // bounded above at the critical temperature of water: a month with
+    // cells beyond it is the circulation of the month bounded by hand, bit
+    // for bit, for the planet whose months reach 14,000 K (orbit planet 0 of
+    // the bounds tests: 8-hour days, 0.1 bar) and for Earth's parameters,
+    // on the 2,000 cells of `extreme_temperatures_stay_finite`; a month
+    // below it is its own (the existing golden fingerprints, Earth's).
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let n = grid.len();
+    let mut rng = Rng::for_stream(7, "test/bound");
+    let months: [Vec<f64>; 3] = [
+        // A month 3 of orbit planet 0: 485 K to 14,000 K.
+        grid.positions()
+            .iter()
+            .map(|p| 485.0 + 13_515.0 * p.x * p.x)
+            .collect(),
+        (0..n).map(|_| rng.range_f64(150.0, 14_000.0)).collect(),
+        // Earth-like but for a hot patch of a few cells.
+        grid.positions()
+            .iter()
+            .map(|p| {
+                let t = 300.0 - 30.0 * p.z * p.z;
+                if p.x > 0.95 { 3_000.0 } else { t }
+            })
+            .collect(),
+    ];
+    let hottest = PlanetParams {
+        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
+        surface_pressure_pa: PlanetParams::MIN_SURFACE_PRESSURE_PA,
+        ..PlanetParams::earth()
+    };
+    for planet in [hottest, PlanetParams::earth()] {
+        let model = CirculationModel::new(&CirculationParams::for_planet(&planet), &grid);
+        for (k, t) in months.iter().enumerate() {
+            let above = t.iter().filter(|&&x| x > 647.096).count();
+            assert!(above > 0 && above < n, "month {k}: {above} cells above");
+            assert_same_month(
+                &model.month(t),
+                &model.month(&bounded_by_hand(t)),
+                &format!("month {k}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_month_beyond_the_bound_has_the_belts_winds() {
+    // Ticket M4-26. A month whose every cell is above the critical
+    // temperature of water (700 K to 14,000 K, not zonal) is the uniform
+    // month at 647.096 K, bit for bit, which has no thermal anomaly: its
+    // winds are the closed form of the belts at that temperature
+    // (`check_belt_winds`, the thermal equator at the equator).
+    let grid = grid_10k();
+    let hot: Vec<f64> = grid
+        .positions()
+        .iter()
+        .map(|p| 700.0 + 13_300.0 * p.x * p.x)
+        .collect();
+    let uniform = vec![647.096; grid.len()];
+    let model = CirculationModel::new(&CirculationParams::earth(), grid);
+    let belts = check_belt_winds(grid, &uniform, 0.0);
+    assert_same_month(&model.month(&hot), &belts, "beyond the bound");
 }
 
 #[test]

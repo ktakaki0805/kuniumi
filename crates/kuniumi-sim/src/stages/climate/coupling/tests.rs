@@ -13,6 +13,10 @@
 //! `the_reversal_is_weighted_by_the_cells_areas` and
 //! `golden_fingerprint_of_a_relaxed_loop`.
 //!
+//! The bound of the circulation's temperatures (ticket M4-26):
+//! `the_hottest_orbit_settles_with_the_bounded_circulation` and
+//! `golden_fingerprint_of_the_hottest_orbit`.
+//!
 //! The Earth tests use the shared runs of
 //! [`crate::stages::climate::test_worlds`]: 40,000 cells in release builds
 //! (the world of the calibrations of tickets M4-02, M4-05 and M4-06),
@@ -593,3 +597,116 @@ fn the_trigger_needs_a_growth_and_a_reversal() {
     assert!(!oscillates(1.0, 1.0, true, true));
     assert!(!oscillates(f64::INFINITY, 5.0, true, true));
 }
+
+/// Orbit planet 0 of the bounds tests (`lib.rs`,
+/// `the_orbits_at_their_bounds_generate_finite_worlds`): obliquity 90°,
+/// e = 0.99, 2,500 W/m², 8-hour days and 0.1 bar, Earth otherwise.
+fn hottest_orbit() -> PlanetParams {
+    let p = PlanetParams {
+        obliquity_rad: core::f64::consts::FRAC_PI_2,
+        orbital_eccentricity: 0.99,
+        stellar_flux_w_m2: PlanetParams::MAX_STELLAR_FLUX_W_M2,
+        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
+        surface_pressure_pa: PlanetParams::MIN_SURFACE_PRESSURE_PA,
+        ..PlanetParams::earth()
+    };
+    assert_eq!(p.validate(), Ok(()));
+    p
+}
+
+/// The world of [`hottest_orbit`] on the 1,000 cells of the bounds tests
+/// (seed 3) through the Crust stage and its coupled state, once.
+fn hottest_orbit_run() -> &'static (World, Coupled) {
+    static RUN: OnceLock<(World, Coupled)> = OnceLock::new();
+    RUN.get_or_init(|| {
+        let params = hottest_orbit();
+        let settings = Settings {
+            cells: 1_000,
+            allow_partial: true,
+            ..Settings::default()
+        };
+        let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
+        let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+        let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
+        let coupled = coupled_sea_surface(&params, &world.grid, h, world.sea_level_m, &start);
+        (world, coupled)
+    })
+}
+
+#[test]
+fn the_hottest_orbit_settles_with_the_bounded_circulation() {
+    // Ticket M4-26. Orbit planet 0 of the bounds tests, whose monthly means
+    // reach 14,000 K: with the circulation of its own temperatures its
+    // loop drifted (a mode of gain above 1 through the coastal upwelling
+    // under winds of up to 13,000 m/s) and then wandered, 96.6 K after 100
+    // years (105 K after 400); with the circulation's temperatures bounded
+    // at the critical temperature of water it settles without relaxing
+    // (measured by the prototype of ticket M4-26, a copy of the loop with
+    // the bound: 18 years, as here; the years and the absence of
+    // relaxation are exact, as the loop is deterministic). Its months keep
+    // their temperatures beyond the bound, and its winds are those of an
+    // atmosphere at most at the bound (measured 497.6 m/s at most).
+    let (_, coupled) = hottest_orbit_run();
+    let t = &coupled.sea_surface.temperature;
+    let warmest = t
+        .sea_level_k
+        .iter()
+        .flatten()
+        .fold(0.0_f64, |a, &b| a.max(b));
+    let strongest = (0..MONTHS)
+        .flat_map(|k| {
+            let c = &coupled.circulation;
+            c.wind_east_m_s[k]
+                .iter()
+                .zip(&c.wind_north_m_s[k])
+                .map(|(e, n)| (e * e + n * n).sqrt())
+        })
+        .fold(0.0_f64, f64::max);
+    println!(
+        "{} years, relaxed from {:?}, last change {:e} K; warmest {warmest} K, strongest \
+         wind {strongest} m/s",
+        t.years, coupled.relaxed_from_year, t.change_k
+    );
+    assert!(t.converged);
+    assert!(t.change_k <= PERIODIC_TOLERANCE_K);
+    assert_eq!(t.years, 18);
+    assert_eq!(coupled.relaxed_from_year, None);
+    assert!(warmest > 10_000.0);
+    assert!(strongest < 1_000.0);
+    for month in t.sea_level_k.iter().chain(&t.surface_k) {
+        assert!(month.iter().all(|v| v.is_finite() && *v > 0.0));
+    }
+}
+
+#[test]
+fn golden_fingerprint_of_the_hottest_orbit() {
+    // Ticket M4-26. The coupled state of orbit planet 0 of the bounds tests
+    // on 1,000 cells (seed 3), the one planet of the golden values whose
+    // circulation meets the bound of its temperatures: FNV-1a over the bits
+    // of the twelve monthly sea-level and surface temperatures, the twelve
+    // monthly winds towards the east and the north, the transports of the
+    // currents and the twelve monthly upwellings (f64, little-endian, cells
+    // and CSR entries in index order), as `golden_fingerprint_of_a_relaxed_loop`.
+    // A change means that the same planet has a different climate: a
+    // world-breaking change, stated in the commit's `World-breaking:` line.
+    // Recorded after the other tests passed and the maps of out/M4-26 were
+    // viewed (ticket M4-26, Result).
+    let (_, c) = hottest_orbit_run();
+    let t = &c.sea_surface.temperature;
+    let bytes: Vec<u8> = t
+        .sea_level_k
+        .iter()
+        .chain(&t.surface_k)
+        .chain(&c.circulation.wind_east_m_s)
+        .chain(&c.circulation.wind_north_m_s)
+        .chain(core::iter::once(&c.currents.transport_m3_s))
+        .chain(&c.sea_surface.upwelling_m3_s)
+        .flat_map(|m| m.iter().flat_map(|v| v.to_bits().to_le_bytes()))
+        .collect();
+    let fingerprint = fnv1a64(&bytes);
+    println!("fingerprint {fingerprint:#018X}, {} years", t.years);
+    assert_eq!(fingerprint, HOTTEST_ORBIT_GOLDEN_FINGERPRINT);
+}
+
+/// The fingerprint of `golden_fingerprint_of_the_hottest_orbit`.
+const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x1E27_B0E4_F580_3F1D;

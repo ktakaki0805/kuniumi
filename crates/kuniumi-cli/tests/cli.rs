@@ -988,33 +988,34 @@ fn generate_reads_the_planet_file_and_the_command_line_overrides_cells() {
 
 #[test]
 fn generate_prints_the_warnings_of_the_stages() {
-    // Earth with an orbit of e = 0.99, obliquity 0 and the perihelion at
-    // 270° (the fourth planet of `the_orbits_at_their_bounds_generate_finite_worlds`
-    // in kuniumi-sim, whose monthly winds reach about 700 m/s): its sea
-    // surface coupled with its winds and currents is not periodic after its
-    // 100 years on 1,000 cells (seed 3), a monthly mean changing by about
-    // 201 K in the last year, while its energy balance and its moisture
-    // settle. The only planet of the bounds tests that warned from ticket
-    // M4-23, whose Newton–Krylov step settles the moisture of every dry
-    // planet measured on 1,000 cells, among them the one this test took
-    // before (13,000 km, 11 m/s², 240 h, 90 days, e = 0.5, obliquity 90°,
-    // 2,500 W/m², no water, 0.1 bar; tickets M4-22 and M4-23), until the
-    // zenith angle law of the albedo (ticket M4-10), since which the thin,
-    // fast planet at obliquity 90° and e = 0.99 warns too (`lib.rs`; corner
-    // 16 warned of its energy balance until ticket M4-24, corner 105 of its
-    // currents until ticket M4-25). One erosion step: the climate does not
-    // depend on erosion.
+    // Corner 64 of the bounds tests in kuniumi-sim (1,500 km, the gravity
+    // of the smallest bulk density, 8-hour days, a 90-day year, 400 W/m², no
+    // water, 10 bar; `lib.rs`, `bound_planets`) at seed 1: its sea surface
+    // coupled with its winds and currents is not periodic after its 100
+    // years on 1,000 cells, a monthly mean changing by about 2.0 K in the
+    // last year (its thermal equator held at −1° all year, the equatorial
+    // upwelling of ticket M4-20; the coupling module, "Convergence"), while
+    // its energy balance and its moisture settle. Since the circulation's
+    // temperatures are bounded at the critical temperature of water (ticket
+    // M4-26) every planet of the bounds tests settles at seed 3, among them
+    // the two that this test took before: Earth at e = 0.99 with the
+    // perihelion at 270° (from ticket M4-23; its monthly winds reached
+    // about 700 m/s) and, before ticket M4-23, a dry planet whose moisture
+    // did not settle (13,000 km, 11 m/s², 240 h, 90 days, e = 0.5,
+    // obliquity 90°, 2,500 W/m², no water, 0.1 bar; tickets M4-22 and
+    // M4-23). One erosion step: the climate does not depend on erosion.
     let planet = settings_file(
         "generate_warnings_planet",
-        "[planet]\norbital_eccentricity = 0.99\nobliquity_rad = 0.0\n\
-         perihelion_longitude_rad = 4.71238898038469\n\
+        "[planet]\nradius_m = 1500000.0\nsurface_gravity_m_s2 = 1.2580759108725192\n\
+         rotation_period_s = 28800.0\norbital_period_s = 7776000.0\n\
+         stellar_flux_w_m2 = 400.0\nocean_volume_m3 = 0.0\nsurface_pressure_pa = 1000000.0\n\
          [generation.erosion]\nsteps = 1\n",
     );
     let dir = scratch("generate_warnings");
     let out = dir.to_str().expect("UTF-8 path");
     let planet = planet.to_str().expect("UTF-8 path");
     let o = kuniumi(&[
-        "generate", "--seed", "3", "--cells", "1000", "--planet", planet, "--out", out,
+        "generate", "--seed", "1", "--cells", "1000", "--planet", planet, "--out", out,
     ]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
     // The progress lines, then the warning, then the missing stage.
@@ -1068,7 +1069,7 @@ fn generate_prints_the_warnings_of_the_stages() {
     let o = kuniumi(&[
         "generate",
         "--seed",
-        "3",
+        "1",
         "--cells",
         "1000",
         "--planet",

@@ -170,8 +170,10 @@
 //! pressure positive and bounded by `exp(h (T_max / T_min − 1))` times the
 //! belts; temperatures are required within a factor of 1,000 of each other
 //! in a month, so that it stays finite (the energy balance ranges from
-//! about 95 K to 11,600 K at the most extreme corners of the v1 range,
-//! ticket M4-02). The exponent is then smoothed (below), and finally every
+//! about 95 K to 14,000 K at the most extreme planets of the v1 range,
+//! tickets M4-02 and M4-10), and the circulation takes them bounded above
+//! at 647.096 K (below, "The temperature bound"), so that `T_max` is at
+//! most that. The exponent is then smoothed (below), and finally every
 //! pressure is multiplied by `p / ⟨p⟩` (the mean over the sphere), so that
 //! the global mean sea-level pressure is the planet's surface pressure
 //! ([`PlanetParams::surface_pressure_pa`]).
@@ -273,6 +275,51 @@
 //! 30–35° to 55–60° (at most +5.4 m/s), with polar easterlies beyond
 //! (ticket M4-03, Result).
 //!
+//! # The temperature bound
+//!
+//! The circulation takes the month's sea-level temperatures bounded above
+//! at `T_c` = 647.096 K ([`MAX_SEA_LEVEL_TEMPERATURE_K`]), the critical
+//! temperature of water (W. Wagner & A. Pruß 2002, "The IAPWS formulation
+//! 1995 for the thermodynamic properties of ordinary water substance for
+//! general and scientific use", J. Phys. Chem. Ref. Data 31, 387–535):
+//! every use of them, the zonal fit and the thermal equator, the thermal
+//! anomaly and the air density of the wind, takes `min(T, T_c)` (ticket
+//! M4-26). It is a bound of the model's range, not physics: above `T_c` no
+//! surface holds liquid water at any pressure, so the ocean whose currents
+//! and coastal upwelling these winds drive ([`super::coupling`]) cannot
+//! exist, and the parameterisations of this module, of an Earth-like
+//! atmosphere, are far outside the range they were made for. Without it
+//! the thin, fast planet at obliquity 90° and e = 0.99 under 2,500 W/m² of
+//! the bounds tests (8-hour days, 0.1 bar), whose month of periapsis spans
+//! 485 K to 14,000 K, had pressures of tens of times the belts', winds of
+//! up to 13,000 m/s and a coastal upwelling of up to 3 × 10⁹ m³/s, whose
+//! heat, about 4,000 W/m² of ocean, as much as the planet's sunlight, drove
+//! the coupled loop with a gain above 1: it drifted for 70 years and then
+//! wandered by 50 to 130 K a year, 74 K after 400 years. Earth at e = 0.99
+//! (350 K to 2,150 K, winds of about 700 m/s) did not settle either. No
+//! factor of the loop's relaxation and no cap on the winds (100 m/s,
+//! 340 m/s or the speed of sound) settled the first at every seed and
+//! grid, nor the second at all, and bounding the temperatures of the
+//! anomaly alone, of the fit alone or of the density alone settled less.
+//! Bounded, the first settles in 18 years on the 1,000 cells of the bounds
+//! tests (seed 3; 59 and 64 at seeds 1 and 2, 79 on 10,000 cells), its
+//! monthly winds at most 500 m/s (740 m/s on 10,000 cells), and the second
+//! in 10 or 11 years without relaxing, its winds at most 14 m/s. A month
+//! entirely above `T_c` has the belts' circulation alone at `T_c`: no
+//! thermal anomaly, and the thermal equator at the equator. Earth at
+//! e = 0.99 lies above `T_c` at nearly every cell in every month (its
+//! monthly surface temperatures at least 624 K on 1,000 cells and 688 K on
+//! 10,000), so its circulation is nearly the belts' alone. No other planet
+//! of the bounds tests gives the circulation a month above `T_c` in any
+//! year of its loop (seeds 1, 2 and 3; the warmest such month 572 K, corner
+//! 80 at seed 1, whose final climate peaks at 446 K; the final climates of
+//! all of them at most 491 K; review of ticket M4-26), and so their
+//! circulations are those without the bound, bit for bit: the comparison
+//! is explicit, and a month at or below `T_c` is used as given, without a
+//! copy. The wind stress of the currents and the
+//! upwelling ([`super::ocean::monthly_wind_stress`]) takes the air density
+//! at the temperatures given.
+//!
 //! # Limitations
 //!
 //! - One friction rate for land and ocean, although the wind crosses the
@@ -294,13 +341,20 @@
 //!   are weaker than observed.
 //! - The trades are weaker than observed (zonal means of about −3 against
 //!   −5 to −7 m/s).
-//! - Far beyond Earth (temperatures of thousands of kelvin, a very fast
-//!   and thin atmosphere) the anomalies and winds are only qualitative:
-//!   the hydrostatic factor is bounded only by `exp(h (T_max/T_min − 1))`,
-//!   about 10¹⁹ for a month spanning the 95 K to 11,600 K of ticket M4-02's
-//!   most extreme corners, and a fast rotator with little heat transport
-//!   has tropical winds of up to 40 m/s between its winter highs and its
-//!   heat lows (8 h, ticket M4-03).
+//! - Far beyond Earth (temperatures of hundreds of kelvin above it, a very
+//!   fast and thin atmosphere) the anomalies and winds are only
+//!   qualitative: the hydrostatic factor is bounded by
+//!   `exp(h (T_max/T_min − 1))`, about 8 for a month spanning 95 K to the
+//!   bound of 647 K (about 10¹⁹ for the 95 K to 11,600 K of ticket M4-02's
+//!   most extreme corners without the bound), and a fast rotator with
+//!   little heat transport has tropical winds of up to 40 m/s between its
+//!   winter highs and its heat lows (8 h, ticket M4-03; in the coupled
+//!   states of the corners of the bounds tests at most 49.7 m/s at seed 3
+//!   and 53.5 m/s at seed 1, corner 88).
+//! - Above the critical temperature of water the circulation sees no
+//!   contrast at all (above, "The temperature bound"): a planet hotter
+//!   than that everywhere has the belts alone, and its land and sea, or its
+//!   hot and its less hot hemisphere, make no thermal lows or highs.
 //!
 //! Everything runs sequentially over the cells in index order with IEEE
 //! arithmetic and the transcendental functions of [`kuniumi_math::det`];
@@ -341,6 +395,11 @@ pub const SMOOTHING_TOLERANCE: f64 = 1e-10;
 /// The iterations after which the smoothing stops in any case: 10,000
 /// (Earth on 40,000 cells takes 15 or 16).
 pub const SMOOTHING_MAX_ITERATIONS: u32 = 10_000;
+
+/// `T_c`, the largest sea-level temperature the circulation takes (K):
+/// 647.096 K, the critical temperature of water (module documentation,
+/// "The temperature bound"; ticket M4-26).
+pub const MAX_SEA_LEVEL_TEMPERATURE_K: f64 = 647.096;
 
 /// The largest ratio of the warmest to the coldest temperature of a month
 /// that [`CirculationModel::month`] accepts: 1,000 (module documentation,
@@ -1015,16 +1074,19 @@ impl CirculationModel {
     }
 
     /// The circulation of a month whose mean sea-level temperatures are
-    /// `sea_level_k` (K, one per cell; [`Temperature::sea_level_k`]): the
-    /// thermal equator of their Legendre fit, the pressure of the belts and
-    /// the thermal anomalies scaled to the mean pressure, and the winds of
-    /// its gradient (module documentation).
+    /// `sea_level_k` (K, one per cell; [`Temperature::sea_level_k`]),
+    /// bounded above at [`MAX_SEA_LEVEL_TEMPERATURE_K`] (module
+    /// documentation, "The temperature bound"): the thermal equator of
+    /// their Legendre fit, the pressure of the belts and the thermal
+    /// anomalies scaled to the mean pressure, and the winds of its gradient
+    /// (module documentation).
     ///
     /// # Panics
     ///
     /// If `sea_level_k` does not hold one temperature per cell, if a
     /// temperature is not finite and positive, or if the warmest exceeds
-    /// [`MAX_TEMPERATURE_RATIO`] times the coldest.
+    /// [`MAX_TEMPERATURE_RATIO`] times the coldest (of the temperatures
+    /// given, before the bound).
     pub fn month(&self, sea_level_k: &[f64]) -> CirculationMonth {
         let n = self.len();
         assert_eq!(
@@ -1052,6 +1114,28 @@ impl CirculationModel {
             "the circulation needs the temperatures of a month within a factor of 1,000 \
              of each other, got {coldest} K to {warmest} K"
         );
+        // The bound: compared explicitly, so that a month at or below it is
+        // its own, bit for bit, and copied only where a cell exceeds it.
+        let bounded: Vec<f64>;
+        let sea_level_k = if warmest > MAX_SEA_LEVEL_TEMPERATURE_K {
+            bounded = sea_level_k
+                .iter()
+                .map(|&t| {
+                    if t > MAX_SEA_LEVEL_TEMPERATURE_K {
+                        MAX_SEA_LEVEL_TEMPERATURE_K
+                    } else {
+                        t
+                    }
+                })
+                .collect();
+            warmest = MAX_SEA_LEVEL_TEMPERATURE_K;
+            if coldest > MAX_SEA_LEVEL_TEMPERATURE_K {
+                coldest = MAX_SEA_LEVEL_TEMPERATURE_K;
+            }
+            &bounded[..]
+        } else {
+            sea_level_k
+        };
         let p = &self.params;
         let fit =
             ZonalFit::from_cells(&self.areas_sr, &self.sin_lat, sea_level_k, ZONAL_FIT_DEGREE);

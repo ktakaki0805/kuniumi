@@ -92,14 +92,17 @@
 //! corner 16 was not from ticket M4-10 until the step took its sunlight at
 //! the sub-steps' mean temperatures, ticket M4-24), every coupled sea
 //! surface within its 100 years since the thermal equator is continuous
-//! (tickets M4-17, M4-20, M4-21, [`coupling`]; of the 6 planets at the
-//! bounds of the orbit, Earth at e = 0.99 is not, nor since ticket M4-10
-//! the thin, fast one at obliquity 90° and e = 0.99 under 2,500 W/m²), and
-//! every moisture within 7 years (8 on 10,000 cells)
+//! (tickets M4-17, M4-20, M4-21, [`coupling`]; and those of the 6 planets
+//! at the bounds of the orbit since the circulation takes the sea-level
+//! temperatures bounded at the critical temperature of water, ticket
+//! M4-26: Earth at e = 0.99 was not periodic from ticket M4-17, the thin,
+//! fast one at obliquity 90° and e = 0.99 under 2,500 W/m² from ticket
+//! M4-10), and every moisture within 7 years (8 on 10,000 cells)
 //! since its Newton–Krylov step (ticket M4-23; 16 planets without water
 //! were not after their 10 years until ticket M4-22). The temperatures
 //! have no fixed bound at the corners (monthly means from about 95 K to
-//! about 11,600 K, ticket M4-02).
+//! about 14,000 K, tickets M4-02 and M4-10); only the circulation takes
+//! them bounded ([`circulation`], "The temperature bound").
 //!
 //! The climate is that of the relief of the Crust stage: the Erosion stage
 //! that follows changes the land but not the climate (the alternation of

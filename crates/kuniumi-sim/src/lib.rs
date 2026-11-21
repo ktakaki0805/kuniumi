@@ -574,7 +574,8 @@ mod tests {
     /// stage and read each model's own flags: independent of the code of
     /// the warnings (and again in tickets M4-21, M4-22, M4-10, M4-24 and
     /// M4-25, whose tool also read every solve of the currents of every
-    /// year).
+    /// year, and M4-26, whose tool also hashed each planet's temperatures,
+    /// winds and precipitation at seeds 1, 2 and 3).
     /// Every other model of every planet of the bounds tests settles, and
     /// every other solve converges.
     ///
@@ -648,21 +649,29 @@ mod tests {
 
     /// The planets of `the_orbits_at_their_bounds_generate_finite_worlds`
     /// (by their index there) whose coupled sea surface is not periodic
-    /// after its 100 years (tickets M4-17, M4-20, M4-21, M4-10): Earth at
-    /// e = 0.99, whose monthly winds reach about 700 m/s (last change 201 K;
-    /// beyond the circulation's range of validity); and since the zenith
-    /// angle law of the albedo (ticket M4-10) the thin, fast one at
-    /// obliquity 90° and e = 0.99 under 2,500 W/m², whose monthly means
-    /// reach 14,000 K and whose winds 12,000 m/s, far beyond the range of
-    /// validity of `A + BT` and of the circulation: relaxed from year 4, it
-    /// still changes by 65–101 K a year after 100 to 400 years (with the
-    /// `P₂` form it settled relaxed in 80 years, at up to 11,800 K and
-    /// 13,600 m/s; since the relaxation of ticket M4-20; follow-up ticket
-    /// M4-26). The others
-    /// settle, the thick, slow one at obliquity 90° and e = 0.99, whose
-    /// thermal equator jumped from one cap to the other, since the
+    /// after its 100 years: none since the circulation takes the sea-level
+    /// temperatures bounded at the critical temperature of water, 647.096 K
+    /// (ticket M4-26; `circulation`, "The temperature bound"). Until then
+    /// (tickets M4-17, M4-20, M4-21, M4-10): Earth at e = 0.99, whose
+    /// monthly winds reached about 700 m/s (last change 201 K), since ticket
+    /// M4-17; and since the zenith angle law of the albedo (ticket M4-10) the
+    /// thin, fast one at obliquity 90° and e = 0.99 under 2,500 W/m², whose
+    /// month of periapsis spans 485 K to 14,000 K and whose winds reached
+    /// 13,000 m/s: relaxed from year 4, it drifted for 70 years (the relaxed
+    /// loop's `λ` 0.96 to 1.13, a mode of gain above 1 through the coastal
+    /// upwelling of up to 3 × 10⁹ m³/s, whose heat returned about
+    /// 4,000 W/m² to the ocean) and then wandered, changing by 65–105 K a
+    /// year after 100 to 400 years (with the `P₂` form of the albedo it
+    /// settled relaxed in 80 years, since the relaxation of ticket M4-20).
+    /// Neither a factor of the relaxation nor a cap on the winds settled it
+    /// at every seed; with the bound it settles in 18 years and Earth at
+    /// e = 0.99 in 11, and no other planet of the bounds tests changes (no
+    /// month above the bound reaches their circulation in any year at seeds
+    /// 1–3, at most 572 K), measured by the scratch tools of ticket M4-26
+    /// and its review. The thick, slow one at obliquity 90° and e = 0.99, whose
+    /// thermal equator jumped from one cap to the other, settles since the
     /// continuous thermal equator of ticket M4-21.
-    const UNSETTLED_ORBITS: [usize; 2] = [0, 3];
+    const UNSETTLED_ORBITS: [usize; 0] = [];
 
     /// Checks that the warnings of `world`, the planet `corner` of
     /// [`bound_planets`] (Earth, or another planet of the bounds tests, for
@@ -825,10 +834,11 @@ mod tests {
         let settings = bounds_settings();
         for (k, p) in planets.iter().enumerate() {
             assert_eq!(p.validate(), Ok(()), "{p:?}");
-            // Each settles but the coupled sea surface of two (the scratch
-            // tools of tickets M4-16, M4-17, M4-20, M4-21, M4-10, M4-24 and
-            // M4-25; the energy balance of the first cycled with the step's
-            // sunlight at the sub-steps' starts, ticket M4-24).
+            // Each settles (the scratch tools of tickets M4-16, M4-17,
+            // M4-20, M4-21, M4-10, M4-24, M4-25 and M4-26; the energy
+            // balance of the first cycled with the step's sunlight at the
+            // sub-steps' starts, ticket M4-24; the coupled sea surface of the
+            // first and the fourth did not settle until ticket M4-26).
             let world = assert_finite_world(p, &settings);
             assert_warned(
                 &format!("orbit {k}"),

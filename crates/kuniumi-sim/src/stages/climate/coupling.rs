@@ -143,9 +143,20 @@
 //! thermal equator jumped), all but the same two, in 1,310 years summed
 //! (2,524 before). Since the zenith angle law of the albedo (ticket M4-10)
 //! the thin, fast planet at obliquity 90° and e = 0.99 under 2,500 W/m²
-//! does not settle on 1,000 cells at seed 3 either: its monthly means reach 14,000 K and
-//! its winds 12,000 m/s, and relaxed from year 4 it still changes by 65 to
-//! 101 K a year after 100 to 400 years (follow-up ticket M4-26). Those
+//! did not settle on 1,000 cells at seed 3 either: its monthly means reach
+//! 14,000 K and its winds reached 13,000 m/s, and relaxed from year 4 it
+//! still changed by 65 to 105 K a year after 100 to 400 years, the residual
+//! of a mode whose gain exceeds 1 (the relaxed loop's `λ` of 0.96 to 1.13
+//! for 50 years), through the coastal upwelling of those winds (ticket
+//! M4-26). Since the circulation takes the sea-level temperatures bounded
+//! at the critical temperature of water ([`super::circulation`], "The
+//! temperature bound"; ticket M4-26) all 135 settle at seeds 2 and 3, the
+//! thin, fast planet in 18 years at seed 3 without relaxing (59 at seed 1,
+//! 64 at seed 2 and 79 on 10,000 cells, relaxed from years 4, 9 and 10) and
+//! Earth at e = 0.99 in 10 or 11 at each seed and on 10,000 cells, never
+//! relaxed; every other planet's loop is the same, bit for bit. At seed 1
+//! corners 16, 64, 66 and 74 still do not (their last change 1.7 × 10⁻³,
+//! 2.0, 0.60 and 2.3 × 10⁻³ K). Those
 //! that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!
@@ -183,7 +194,10 @@
 //! seed 2; ticket M4-21). The relaxation itself costs two passes over the
 //! twelve months a year (the inner product and the relaxed drive) and
 //! holds one more set of twelve monthly fields (62 MB at 650,000 cells;
-//! ticket M4-20).
+//! ticket M4-20). The bound of the circulation's temperatures (ticket
+//! M4-26) costs a comparison per cell and month, and a copy of the month
+//! only where a cell exceeds it; the two planets of the bounds tests that
+//! it settles run 10 to 79 years instead of all 100.
 //!
 //! Everything runs sequentially over the cells in index order with IEEE
 //! arithmetic; there is no randomness.
