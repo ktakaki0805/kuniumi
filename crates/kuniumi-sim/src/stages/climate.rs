@@ -79,7 +79,8 @@
 //! smoothed over 1,000 km ([`circulation`], "The smoothing") Earth's
 //! coupled state settles in 11 or 12 years on 10,000 to 650,000 cells and
 //! keeps the calibrations of tickets M4-05 and M4-06 with their parameters
-//! ([`coupling`], "Convergence").
+//! ([`coupling`], "Convergence"); since the sea ice of ticket M4-11 in 16
+//! years on 10,000 cells and 17 on 40,000.
 //!
 //! A model that does not reach its periodic state keeps the months of its
 //! last year, which may be those of a climate in transition (an ice front
@@ -90,7 +91,10 @@
 //! every energy balance is periodic within 10 years since the balance step
 //! of ticket M4-15 (and those of the 6 planets at the bounds of the orbit;
 //! corner 16 was not from ticket M4-10 until the step took its sunlight at
-//! the sub-steps' mean temperatures, ticket M4-24), every coupled sea
+//! the sub-steps' mean temperatures, ticket M4-24), within 15 years but
+//! corner 16's 44 since the sea ice of ticket M4-11 (the balance step
+//! holding the ocean cells that freeze over; [`energy_balance`], "The
+//! periodic state"), every coupled sea
 //! surface within its 100 years since the thermal equator is continuous
 //! (tickets M4-17, M4-20, M4-21, [`coupling`]; and those of the 6 planets
 //! at the bounds of the orbit since the circulation takes the sea-level
@@ -174,7 +178,12 @@
 //! # Cost
 //!
 //! About 10 s on 10,000 cells (release) and
-//! 19.7 minutes on 650,000 (Earth, seed 1, release): the energy balance
+//! 19.7 minutes on 650,000 (Earth, seed 1, release) before the sea ice of
+//! ticket M4-11, which makes the stage about 6 times as long (8.6 → 54 s
+//! on 10,000 cells, 40 → 237 s on 40,000 and 215 → 1,124 s on 160,000;
+//! more years, 2.65 Newton iterations a sub-step and under ice a matrix,
+//! its coarse levels and the return's `z` in each; follow-up M4-29). Before
+//! it: the energy balance
 //! 184 s (7 years), the coupled sea surface, winds and currents 926 s (11
 //! years), the moisture 75 s (3 years) (ticket M4-17; 9.0 minutes with the
 //! models composed once, tickets M4-07 and M4-15; the models' own costs in

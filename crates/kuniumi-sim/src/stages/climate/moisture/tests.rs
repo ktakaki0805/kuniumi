@@ -2072,4 +2072,8 @@ fn golden_fingerprint_of_earth_moisture() {
 /// and in ticket M4-25 (the basins' solve preconditioned by the multigrid,
 /// world-breaking; was 0x57A4_1BC7_5EBF_5C8A) after the other tests passed
 /// and the images of out/M4-25 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xE689_A8F4_B4D6_4E8A;
+/// Recorded again in ticket M4-11 (sea ice in the energy balance and the sea
+/// surface, with `A` and `D` fitted again, world-breaking; was
+/// 0xE689_A8F4_B4D6_4E8A) after the other tests passed and the images of
+/// out/M4-11 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xBDEF_A44F_D690_57E8;

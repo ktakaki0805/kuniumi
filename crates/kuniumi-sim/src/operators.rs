@@ -208,6 +208,13 @@ impl Laplacian {
         &self.weights[self.range(i as usize)]
     }
 
+    /// `Σ_j w_ij` of each cell, summed in neighbour order: the diagonal of
+    /// [`matrix`](Self::matrix) is `mass_i + coupling Σ_j w_ij` with these
+    /// sums (the sea ice of ticket M4-11 changes the masses of some cells).
+    pub(crate) fn weight_sums(&self) -> &[f64] {
+        &self.weight_sums
+    }
+
     /// `Σ_j w_ij (u_j − u_i)` of cell `i` with `u = values`, in neighbour
     /// order.
     fn flux_sum(&self, i: usize, values: &[f64]) -> f64 {

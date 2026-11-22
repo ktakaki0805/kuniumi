@@ -24,6 +24,11 @@
 //! Ticket M4-24 (the step's sunlight at the sub-steps' mean temperatures):
 //! `the_months_record_the_starts_of_their_sub_steps`.
 //!
+//! Ticket M4-11 (sea ice): criterion 1, `frozen_polar_oceans_swing_like_land`;
+//! criterion 2, `a_frozen_basin_conserves_its_enthalpy`,
+//! `a_frozen_cell_takes_no_upwelling`, `currents_melt_the_ice_they_flow_under`,
+//! `the_budget_closes_in_every_substep`; `without_ice_it_is_m4_05`.
+//!
 //! The Earth tests share one run of the Earth-parameter world of seed 1
 //! with its M4-02 temperatures, M4-03 winds and M4-04 currents: 40,000
 //! cells in release builds, the world of the calibration (about half a
@@ -45,7 +50,8 @@ use crate::stages::climate::energy_balance::monthly_temperature;
 use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::ocean::{OceanModel, ocean_currents};
 use crate::stages::climate::test_worlds::{
-    earth_10k, earth_reference, earth_sea_10k, earth_sea_reference, sea_model,
+    earth_10k, earth_coupled_reference, earth_reference, earth_sea_10k, earth_sea_reference,
+    sea_model,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -183,7 +189,7 @@ fn the_parameters() {
     // The energy balance alone keeps its own values.
     assert_same(
         EnergyBalanceParams::for_planet(&slow).diffusion_w_m2_k,
-        4.0 * 0.579,
+        4.0 * 0.543,
     );
 }
 
@@ -436,7 +442,10 @@ fn the_advection_conserves_heat_in_a_closed_basin() {
     // and a year of implicit steps of the advection alone keeps the basin's
     // heat Σ a C T within the bound of the solver's tolerance and every
     // temperature within the start's range (the upwind scheme is monotone),
-    // while moving the temperatures by kelvins.
+    // while moving the temperatures by kelvins. Since ticket M4-11 the
+    // field lies above 273.15 K (open water, whose heat is `C T`; the
+    // frozen basin is `a_frozen_basin_conserves_its_enthalpy`): 275 to
+    // 300 K instead of 270 to 300 K.
     let g = grid_10k();
     let n = g.len();
     let (ocean, model, currents) = closed_basin();
@@ -445,7 +454,7 @@ fn the_advection_conserves_heat_in_a_closed_basin() {
     let random: Vec<f64> = (0..n)
         .map(|i| {
             if ocean[i] {
-                rng.range_f64(270.0, 300.0)
+                rng.range_f64(275.0, 300.0)
             } else {
                 280.0
             }
@@ -525,20 +534,341 @@ fn the_advection_conserves_heat_in_a_closed_basin() {
     assert!(currents.transport_m3_s.iter().any(|&q| q > 1e6));
 }
 
+#[test]
+fn a_frozen_basin_conserves_its_enthalpy() {
+    // Ticket M4-11, criterion 2: the closed basin of
+    // `the_advection_conserves_heat_in_a_closed_basin` with a random sea of
+    // 250 to 300 K, much of it under ice. The water of a cell colder than
+    // T_fz = 271.35 K lies at T_fz under its ice, so the flux out of such
+    // a cell is `ρ_w c_w Q_e T_fz`, bit for bit, and the flux of each edge
+    // is still the same from both sides: the fluxes of the basin sum to
+    // zero within 10⁻¹² of Σ |flux|. A year of the advection alone (no
+    // sunlight, radiation or diffusion) keeps the basin's enthalpy
+    // Σ a H(T) within 10⁻¹⁰ of the heat of its water Σ a C_ocean T
+    // (the solver's bound), and the currents melt the ice they carry warm
+    // water under: frozen cells downstream of warm water warm.
+    let g = grid_10k();
+    let n = g.len();
+    let (ocean, model, currents) = closed_basin();
+    let offsets = offsets(g);
+    let t_fz = 273.15 - 1.8;
+    let mut rng = Rng::for_stream(1, "test/sea_surface/frozen_basin");
+    let random: Vec<f64> = (0..n)
+        .map(|i| {
+            if ocean[i] {
+                rng.range_f64(250.0, 300.0)
+            } else {
+                280.0
+            }
+        })
+        .collect();
+    let flux = model.advective_heat_flux_w(&random);
+    let (mut sum, mut magnitude, mut frozen_out) = (0.0, 0.0, 0);
+    for i in 0..n {
+        for k in offsets[i]..offsets[i + 1] {
+            let j = g.neighbors(i as u32)[k - offsets[i]] as usize;
+            let back = reverse_entry(g, &offsets, i, j);
+            assert_eq!(flux[back].abs().to_bits(), flux[k].abs().to_bits());
+            sum += flux[k];
+            magnitude += flux[k].abs();
+            // Out of a frozen cell: ρ_w c_w Q_e T_fz, bit for bit.
+            let q = currents.transport_m3_s[k];
+            if q > 0.0 && random[i] < t_fz {
+                frozen_out += 1;
+                assert_eq!(flux[k].to_bits(), (1025.0 * 3990.0 * q * t_fz).to_bits());
+            }
+        }
+    }
+    println!("frozen basin: Σ flux {sum:e} of Σ |flux| {magnitude:e}; {frozen_out} out of ice");
+    assert!(frozen_out > 100);
+    assert!(sum.abs() <= 1e-12 * magnitude);
+    let areas: Vec<f64> = (0..n).map(|i| g.area_sr(i as u32)).collect();
+    let balance = model.balance();
+    let ocean_capacity = balance.params().ocean_heat_capacity_j_m2_k;
+    let enthalpy = |t: &[f64]| -> f64 {
+        let h = balance.enthalpy_j_m2(t);
+        (0..n).filter(|&i| ocean[i]).map(|i| areas[i] * h[i]).sum()
+    };
+    let scale: f64 = (0..n)
+        .filter(|&i| ocean[i])
+        .map(|i| areas[i] * ocean_capacity * random[i])
+        .sum();
+    let start = enthalpy(&random);
+    let mut t = random.clone();
+    let dark = vec![0.0; n];
+    let (mut drift, mut most): (f64, u32) = (0.0, 0);
+    for month in 0..MONTHS {
+        for _ in 0..energy_balance::SUBSTEPS_PER_MONTH {
+            let budget = model.substep(month, &mut t, &dark);
+            assert!(budget.solve.converged() && budget.settled, "{budget:?}");
+            most = most.max(budget.iterations);
+            drift = drift.max((enthalpy(&t) - start).abs() / scale);
+        }
+    }
+    let warmed = (0..n)
+        .filter(|&i| ocean[i] && random[i] < 263.15 && t[i] > random[i] + 1.0)
+        .count();
+    println!(
+        "a year of advection under ice: enthalpy drift {drift:e}, {warmed} frozen cells \
+         warmed, at most {most} iterations"
+    );
+    assert!(drift <= 1e-10);
+    assert!(warmed > 10);
+    assert!(most > 1);
+}
+
+#[test]
+fn a_frozen_cell_takes_no_upwelling() {
+    // Ticket M4-11: the planet of
+    // `upwelling_cools_its_cell_and_returns_the_heat_by_area` (no sunlight,
+    // radiation, diffusion or currents; 1 Sv of upwelling in a neighbour
+    // `c` of the land cell 0), with `c` at 260 K under ice: its water lies
+    // at T_fz, so upwelling takes no heat and returns none, and every cell
+    // keeps its temperature (within 10⁻⁹ K); with `c` at 290 K the
+    // upwelling took heat (that test).
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let n = grid.len();
+    let ocean: Vec<bool> = (0..n).map(|i| i != 0).collect();
+    let earth = PlanetParams::earth();
+    let silent = EnergyBalanceParams {
+        olr_at_freezing_w_m2: 0.0,
+        olr_slope_w_m2_k: 0.0,
+        diffusion_w_m2_k: 0.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let balance = EnergyBalance::new(
+        &silent,
+        &grid,
+        &heights_of(&ocean),
+        0.0,
+        earth.orbital_period_s,
+        &monthly_zenith_cosine(&earth, &grid),
+    );
+    let c = grid.neighbors(0)[0] as usize;
+    let mut upwelling = no_upwelling(n);
+    upwelling[0][c] = 1e6;
+    let entries: usize = (0..n).map(|i| grid.neighbors(i as u32).len()).sum();
+    let model = SeaSurfaceModel::new(
+        balance,
+        &SeaSurfaceParams::earth(),
+        &grid,
+        earth.radius_m,
+        &vec![0.0; entries],
+        upwelling,
+    );
+    let mut t = vec![290.0; n];
+    t[c] = 260.0;
+    let start = t.clone();
+    let budget = model.substep(0, &mut t, &vec![0.0; n]);
+    println!("cell {c} at {:.9} K; budget {budget:?}", t[c]);
+    assert_same(budget.upwelling_w_m2, 0.0);
+    assert!(budget.settled);
+    assert!(t.iter().zip(&start).all(|(a, b)| (a - b).abs() <= 1e-9));
+}
+
+#[test]
+fn without_ice_it_is_m4_05() {
+    // Ticket M4-11: where no cell lies below `T_m` or `T_fz`, every
+    // sub-step takes one solve of the system of ticket M4-05 (the month's
+    // matrix of open water, its multigrid and the return of the upwelled
+    // heat by Sherman–Morrison with the month's `z`; the right-hand side
+    // `a C T / Δt + u T_fz`), bit for bit. The closed basin of
+    // `the_advection_conserves_heat_in_a_closed_basin` (no sunlight,
+    // radiation or diffusion) with 1 Sv of upwelling at one cell and the
+    // thresholds of the ice far below its temperatures (275 to 300 K), a
+    // year from a random sea.
+    let g = grid_10k();
+    let n = g.len();
+    let (ocean, _, currents) = closed_basin();
+    let earth = PlanetParams::earth();
+    let warm = EnergyBalanceParams {
+        olr_at_freezing_w_m2: 0.0,
+        olr_slope_w_m2_k: 0.0,
+        diffusion_w_m2_k: 0.0,
+        melting_temperature_k: 20.0,
+        frozen_temperature_k: 10.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let balance = EnergyBalance::new(
+        &warm,
+        g,
+        &heights_of(&ocean),
+        0.0,
+        earth.orbital_period_s,
+        &monthly_zenith_cosine(&earth, g),
+    );
+    let upwelled = (0..n).find(|&i| ocean[i]).expect("an ocean cell");
+    let mut upwelling = no_upwelling(n);
+    for month in &mut upwelling {
+        month[upwelled] = 1e6;
+    }
+    let params = SeaSurfaceParams {
+        freezing_temperature_k: 5.0,
+        ..SeaSurfaceParams::earth()
+    };
+    let model = SeaSurfaceModel::new(
+        balance,
+        &params,
+        g,
+        earth.radius_m,
+        &currents.transport_m3_s,
+        upwelling,
+    );
+    let mut rng = Rng::for_stream(1, "test/sea_surface/without_ice");
+    let mut t: Vec<f64> = (0..n)
+        .map(|i| {
+            if ocean[i] {
+                rng.range_f64(275.0, 300.0)
+            } else {
+                280.0
+            }
+        })
+        .collect();
+    let dark = vec![0.0; n];
+    let areas = model.balance().areas_sr();
+    let capacity = model.balance().heat_capacity_j_m2_k();
+    let dt = model.balance().substep_s();
+    for month in 0..MONTHS {
+        let u = &model.upwelling_coupling[month];
+        let matrix = model.matrix(&model.step_mass, u);
+        for _ in 0..energy_balance::SUBSTEPS_PER_MONTH {
+            let mut rhs: Vec<f64> = (0..n)
+                .map(|i| areas[i] * (capacity[i] * t[i] / dt) + u[i] * 5.0)
+                .collect();
+            let mut by_hand = t.clone();
+            model.solve_with_return(
+                (&matrix, &model.step_multigrid),
+                &model.step_mass,
+                u,
+                &model.returns[month],
+                &mut rhs,
+                &mut by_hand,
+            );
+            let budget = model.substep(month, &mut t, &dark);
+            assert_eq!(budget.iterations, 1);
+            assert!(budget.settled && budget.solve.converged());
+            for (a, b) in t.iter().zip(&by_hand) {
+                assert_same(*a, *b);
+            }
+        }
+    }
+    assert!(t[upwelled] < 275.0 && t.iter().all(|&x| x > 20.0));
+}
+
+#[test]
+fn currents_melt_the_ice_they_flow_under() {
+    // Ticket M4-11 (review): the water under ice is carried at T_fz in the
+    // sub-step itself. One sub-step on an ocean planet of 2,000 cells
+    // without sunlight, radiation, diffusion or upwelling (A = B = D = 0)
+    // whose only current is a loop of Q = 10⁵ m³/s through three mutually
+    // adjacent cells, i → j → k → i: i open at 290 K, j under full ice at
+    // 250 K, k open at 280 K. With the masses m = a C_ocean / Δt of the
+    // open cells and g = ρ_w c_w Q / R² (W/K per steradian), written out
+    // here, the step is
+    //   k: m_k (T'_k − T_k) = g (T_fz − T'_k)    (k takes j's water at T_fz),
+    //   i: m_i (T'_i − T_i) = g (T'_k − T'_i),
+    //   j: a_j (H(T'_j) − H(T_j)) / Δt = g (T'_i − T_fz),
+    // so T'_k = (m_k T_k + g T_fz) / (m_k + g), T'_i = (m_i T_i + g T'_k) /
+    // (m_i + g), and the ice of j takes the heat of i's water above T_fz,
+    // ΔH_j = Δt g (T'_i − T_fz) / a_j (measured 1.60 × 10⁷ J/m², 1.5 K of
+    // the air's capacity, so j stays under full ice); every other cell
+    // keeps its temperature. Water moved at the cell's temperature instead
+    // would give k water at 250 K (T'_k 0.070 K lower) and take j's heat
+    // out at 250 K.
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let n = grid.len();
+    let ocean = vec![true; n];
+    let earth = PlanetParams::earth();
+    let silent = EnergyBalanceParams {
+        olr_at_freezing_w_m2: 0.0,
+        olr_slope_w_m2_k: 0.0,
+        diffusion_w_m2_k: 0.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let balance = EnergyBalance::new(
+        &silent,
+        &grid,
+        &heights_of(&ocean),
+        0.0,
+        earth.orbital_period_s,
+        &monthly_zenith_cosine(&earth, &grid),
+    );
+    let i = 0_usize;
+    let j = grid.neighbors(0)[0] as usize;
+    let k = grid
+        .neighbors(0)
+        .iter()
+        .map(|&c| c as usize)
+        .find(|&c| c != j && grid.neighbors(j as u32).iter().any(|&d| d as usize == c))
+        .expect("a common neighbour");
+    let offsets = offsets(&grid);
+    let entry = |from: usize, to: usize| reverse_entry(&grid, &offsets, to, from);
+    let q = 1e5;
+    let mut transport = vec![0.0; offsets[n]];
+    for (from, to) in [(i, j), (j, k), (k, i)] {
+        transport[entry(from, to)] = q;
+        transport[entry(to, from)] = -q;
+    }
+    let model = SeaSurfaceModel::new(
+        balance,
+        &SeaSurfaceParams::earth(),
+        &grid,
+        earth.radius_m,
+        &transport,
+        no_upwelling(n),
+    );
+    let r2 = earth.radius_m * earth.radius_m;
+    let g = 1025.0 * 3990.0 * q / r2;
+    let t_fz = 273.15 - 1.8;
+    let dt = earth.orbital_period_s / 48.0;
+    let ocean_capacity = EnergyBalanceParams::earth().ocean_heat_capacity_j_m2_k;
+    let area = |c: usize| grid.area_sr(c as u32);
+    let mass = |c: usize| area(c) * ocean_capacity / dt;
+    let mut t = vec![285.0; n];
+    (t[i], t[j], t[k]) = (290.0, 250.0, 280.0);
+    let start = t.clone();
+    let budget = model.substep(0, &mut t, &vec![0.0; n]);
+    let expected_k = (mass(k) * 280.0 + g * t_fz) / (mass(k) + g);
+    let expected_i = (mass(i) * 290.0 + g * expected_k) / (mass(i) + g);
+    let melted = dt * g * (expected_i - t_fz) / area(j);
+    let p = model.balance().params();
+    let gained = p.ocean_enthalpy_j_m2(t[j]) - p.ocean_enthalpy_j_m2(250.0);
+    let unmasked_k = (mass(k) * 280.0 + g * 250.0) / (mass(k) + g);
+    println!(
+        "i {:.9} K against {expected_i:.9}, k {:.9} K against {expected_k:.9} (at the \
+         cell's temperature {unmasked_k:.9}), j {:.6} K, ΔH_j {gained:e} against {melted:e} \
+         J/m²; budget {budget:?}",
+        t[i], t[k], t[j]
+    );
+    assert!(budget.settled && budget.solve.converged());
+    assert!((t[k] - expected_k).abs() <= 1e-8);
+    assert!((t[i] - expected_i).abs() <= 1e-8);
+    assert!((gained - melted).abs() <= 1e-7 * melted);
+    assert!(t[j] < p.frozen_temperature_k && t[j] > 250.0 + 1.0);
+    assert!(expected_k - unmasked_k > 0.05);
+    for c in (0..n).filter(|&c| c != i && c != j && c != k) {
+        assert!((t[c] - start[c]).abs() <= 1e-9, "cell {c}: {}", t[c]);
+    }
+}
+
 /// The largest `|storage − (absorbed − emitted)|` (W/m²) of a year of
 /// sub-steps of `model` from its warm start, and the most heat upwelling
-/// took in a sub-step; every solve converged.
+/// took in a sub-step; every solve converged and every sub-step settled
+/// (ticket M4-11).
 fn year_budget(model: &SeaSurfaceModel, insolation: &[Vec<f64>; MONTHS]) -> (f64, f64) {
     let mut t = model.warm_start(insolation);
     let (mut worst, mut upwelled): (f64, f64) = (0.0, 0.0);
+    let mut most = 0;
     for (month, ins) in insolation.iter().enumerate() {
         for _ in 0..energy_balance::SUBSTEPS_PER_MONTH {
             let b = model.substep(month, &mut t, ins);
-            assert!(b.solve.converged());
+            assert!(b.solve.converged() && b.settled, "{b:?}");
             worst = worst.max((b.storage_w_m2 - (b.absorbed_w_m2 - b.emitted_w_m2)).abs());
             upwelled = upwelled.max(b.upwelling_w_m2);
+            most = most.max(b.iterations);
         }
     }
+    println!("at most {most} Newton iterations a sub-step");
     (worst, upwelled)
 }
 
@@ -735,17 +1065,40 @@ fn earth_west_coasts_are_colder_and_eastern_high_latitudes_warmer() {
     // of the oceans are warmer by at least 1 K (2.02 and 3.64 K; 3.92 and
     // 5.78 K). The energy balance alone, printed for comparison, has no
     // such contrast (prototype, 40,000 cells: +0.07, +0.17, −0.46, −0.37 K).
+    // Since the sea ice of ticket M4-11 the sea-surface temperature is that
+    // of the water, `max(T, T_fz)`: under ice the sea surface lies at its
+    // freezing point, while the cell's temperature is that of the ice and
+    // the air above it. In 45–65° N on 40,000 cells the eastern sides of
+    // the oceans are then warmer by at least 0.5 K, a limit accepted with
+    // the owner (measured +0.53 K, +0.78 K on the cell's temperature, +1.83 K
+    // before the sea ice; on 10,000 cells +1.95 K): before it the water of
+    // the western sides cooled below its freezing point (an annual mean of
+    // 272.35 K), which the water no longer does, and the summers of the
+    // frozen seas are warmer, so the western sides warmed by 3.6 K
+    // (follow-up M4-12). Measured with the other bounds: 15–30° N −0.89 K,
+    // 15–30° S −1.48 K, 45–65° S +2.47 K (40,000 cells); −0.75, −2.03 and
+    // +3.83 K (10,000 cells).
     let run = earth_reference();
     let sea = earth_sea_reference();
     let grid = &run.world.grid;
     let ocean = sea.model.balance().ocean();
-    let coupled = annual(&sea.temperature.sea_level_k);
-    let alone = annual(&run.temperature.sea_level_k);
+    let t_fz = sea.model.params().freezing_temperature_k;
+    let water = |months: &[Vec<f64>; MONTHS]| -> [Vec<f64>; MONTHS] {
+        core::array::from_fn(|k| {
+            months[k]
+                .iter()
+                .map(|&t| if t < t_fz { t_fz } else { t })
+                .collect()
+        })
+    };
+    let coupled = annual(&water(&sea.temperature.sea_level_k));
+    let alone = annual(&water(&run.temperature.sea_level_k));
     let subtropics = if cfg!(debug_assertions) { 0.2 } else { 0.5 };
+    let north = if cfg!(debug_assertions) { 1.0 } else { 0.5 };
     for (lo, hi, sign, least) in [
         (15.0, 30.0, -1.0, subtropics),
         (-30.0, -15.0, -1.0, subtropics),
-        (45.0, 65.0, 1.0, 1.0),
+        (45.0, 65.0, 1.0, north),
         (-65.0, -45.0, 1.0, 1.0),
     ] {
         let (west_coasts, east_coasts) = coast_means(grid, ocean, &coupled, lo, hi);
@@ -800,7 +1153,8 @@ fn earth_stays_calibrated() {
     // of the two targets and every band within 5 K (ticket M4-10, with the
     // zenith angle law and the A and D fitted again: 287.72 K, −28.75 K,
     // 3.45 K; ticket M4-17: 287.72 K, −28.74 K, 3.51 K; 287.99 K and
-    // −27.97 K before the smoothing). On
+    // −27.97 K before the smoothing; ticket M4-11, with the sea ice and
+    // A and D fitted again: 287.91 K, −28.33 K, 3.29 K). On
     // the 10,000-cell world of debug builds (another world) within 2 K and
     // 0.5 K of the energy balance alone on the same world (prototype of
     // ticket M4-05: 1.3 K and 0.25 K).
@@ -823,6 +1177,73 @@ fn earth_stays_calibrated() {
     }
 }
 
+/// The area-weighted seasonal range (K, warmest less coldest monthly-mean
+/// surface temperature) of the ocean cells poleward of 70° N fully under
+/// ice in their coldest month (at most `T_f` = 263.15 K), of the land
+/// poleward of 70° N, and of the ocean cells poleward of 70° S under ice
+/// likewise (ticket M4-11), with their numbers of cells.
+fn polar_ranges(grid: &SphereGrid, ocean: &[bool], t: &Temperature) -> [(f64, usize); 3] {
+    let mut sums = [[0.0; 2]; 3];
+    let mut counts = [0; 3];
+    for i in 0..grid.len() {
+        let lat = lat_lon_deg(grid, i).0;
+        let (lo, hi) = t
+            .surface_k
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), m| {
+                (lo.min(m[i]), hi.max(m[i]))
+            });
+        let kind = if lat >= 70.0 && ocean[i] && lo <= 263.15 {
+            0
+        } else if lat >= 70.0 && !ocean[i] {
+            1
+        } else if lat <= -70.0 && ocean[i] && lo <= 263.15 {
+            2
+        } else {
+            continue;
+        };
+        let a = grid.area_sr(i as u32);
+        sums[kind][0] += a;
+        sums[kind][1] += a * (hi - lo);
+        counts[kind] += 1;
+    }
+    core::array::from_fn(|k| (sums[k][1] / sums[k][0], counts[k]))
+}
+
+#[test]
+fn frozen_polar_oceans_swing_like_land() {
+    // Ticket M4-11, criterion 1: the coupled state of the sea surface,
+    // winds and currents (the Climate stage's temperatures) on the
+    // Earth-parameter world of seed 1. On the 40,000 cells of the
+    // calibration (release) the ocean poleward of 70° N fully under ice in
+    // its coldest month swings by at least 18 K a year and by at least
+    // 80 % of the land poleward of 70° N, and the frozen ocean poleward of
+    // 70° S by at least 14 K; before the sea ice they swung by 4.5 and
+    // 3.7 K, the land by 9.2 K (8.9 K in the diagnosis of ticket M4-11;
+    // measured 28.35, 22.28 and 29.59 K, and 24.83, 18.97 and 25.95 K on
+    // 10,000 cells). The same on the
+    // 10,000 cells of debug builds (another world). The observed
+    // range over the central Arctic Ocean is about 30–35 K (the figure of
+    // ticket M4-11, to be confirmed against a cited climatology in ticket
+    // M4-28, which takes up the rest of the gap: the single layer's
+    // diffusion and the winter inversion).
+    let run = earth_reference();
+    let coupled = earth_coupled_reference();
+    let grid = &run.world.grid;
+    let [(north, n_north), (land, n_land), (south, n_south)] = polar_ranges(
+        grid,
+        &coupled.sea_surface.ocean,
+        &coupled.sea_surface.temperature,
+    );
+    println!(
+        "frozen ocean north of 70° N {north:.2} K ({n_north} cells), land {land:.2} K \
+         ({n_land}), frozen ocean south of 70° S {south:.2} K ({n_south})"
+    );
+    assert!(north >= 18.0, "{north}");
+    assert!(north >= 0.8 * land, "{north} against {land}");
+    assert!(south >= 14.0, "{south}");
+}
+
 #[test]
 fn earth_converges_to_a_periodic_state() {
     // Criterion 3: periodic within 40 years (prototype: 12 years on 40,000
@@ -839,12 +1260,16 @@ fn earth_converges_to_a_periodic_state() {
 #[test]
 fn the_months_record_the_starts_of_their_sub_steps() {
     // Ticket M4-24 (review): on Earth's sea surface of 10,000 cells, from
-    // its warm start, each month run by hand with `substep` (the starts
-    // copied before each sub-step, the mean summed as `month` sums it)
-    // and again with `month_recording` and `month`: the same starts, means
-    // and ends, bit for bit. Then two years of the driver against the same
-    // two years by hand, the first followed by the balance step on the
-    // hand's starts and its damping: the second year's months bit for bit.
+    // its warm start, each month run by hand sub-step by sub-step (the
+    // starts copied before each sub-step, the mean summed as `month` sums
+    // it; since ticket M4-11 each sub-step but a month's first from the
+    // pieces its predecessor predicts, with the month's last system under
+    // ice) and again with `month_recording` and `month`: the same starts,
+    // means and ends, bit for bit. Then two years of the driver against
+    // the same two years by hand, the first followed by the balance step on
+    // the hand's starts and its damping: the second year's months bit for
+    // bit. Each sub-step by hand settles and its budget closes within
+    // 10⁻⁵ W/m² (review of ticket M4-11).
     let run = earth_10k();
     let model = &earth_sea_10k().model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
@@ -855,9 +1280,21 @@ fn the_months_record_the_starts_of_their_sub_steps() {
         let (mut starts, mut means) = (Vec::new(), Vec::new());
         for (k, q) in insolation.iter().enumerate() {
             let mut sum: Vec<f64> = t.iter().map(|x| 0.5 * x).collect();
+            let matrix = model.matrix(&model.step_mass, &model.upwelling_coupling[k]);
+            let (mut system, mut previous): (_, Option<Vec<f64>>) = (None, None);
             for step in 0..steps {
                 starts.push(t.clone());
-                model.substep(k, &mut t, q);
+                let guess = previous
+                    .as_ref()
+                    .map(|p| energy_balance::extrapolate(p, &t));
+                previous = Some(t.clone());
+                let b = model.step(&matrix, k, &mut t, q, (&mut system, guess.as_deref()));
+                // The budget of the path the months take, with the
+                // predicted pieces and the kept system (review of ticket
+                // M4-11): as `the_budget_closes_in_every_substep`'s.
+                let imbalance = b.storage_w_m2 - (b.absorbed_w_m2 - b.emitted_w_m2);
+                assert!(b.solve.converged() && b.settled, "{b:?}");
+                assert!(imbalance.abs() <= 1e-5, "{imbalance:e}");
                 let weight = if step + 1 == steps { 0.5 } else { 1.0 };
                 for (s, &x) in sum.iter_mut().zip(t.iter()) {
                     *s += weight * x;
@@ -911,7 +1348,11 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
     // surface (the shared run: 40,000 cells in release builds, 10,000 in
     // debug builds) within 3 × 10⁻⁴ K of the same model run to 10⁻⁷ K
     // (measured 2.11 × 10⁻⁴ and 9.97 × 10⁻⁵ K; the annual correction of
-    // ticket M4-02 landed 8.9 × 10⁻⁴ and 3.0 × 10⁻⁴ K away).
+    // ticket M4-02 landed 8.9 × 10⁻⁴ and 3.0 × 10⁻⁴ K away). Since the
+    // sea ice of ticket M4-11, whose ocean cells that freeze over the
+    // balance step holds, within 10⁻³ K (accepted with the owner; measured
+    // 6.80 × 10⁻⁴ K on 40,000 cells, 7.23 × 10⁻⁴ K on 10,000; follow-up
+    // M4-29).
     let sea = earth_sea_reference();
     let grid = &earth_reference().world.grid;
     let insolation = monthly_insolation(&PlanetParams::earth(), grid);
@@ -934,7 +1375,7 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
         converged.years
     );
     assert!(converged.converged);
-    assert!(difference <= 3e-4, "{difference:e}");
+    assert!(difference <= 1e-3, "{difference:e}");
 }
 
 #[test]
@@ -950,6 +1391,14 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
     // Each periodic within 40 years, and 30 more years without the step
     // from the start of the last year move no monthly mean by more than
     // 10⁻² K and end with a change of at most the periodic tolerance.
+    // Since the sea ice of ticket M4-11 (the balance step holding the ocean
+    // cells that freeze over; accepted with the owner, follow-up M4-29) the
+    // energy balance of 8 h at 0.1 bar with obliquity 60° does not settle
+    // on 10,000 cells (`energy_balance` tests,
+    // `slow_planets_reach_a_stable_periodic_state_with_little_heat_transport`),
+    // and that planet is left out there; the others still settle within
+    // the 40 years (measured: Earth at 1,282 W/m² 4 years on 10,000 cells
+    // and on 2,000, 8 h at 60° on 2,000 cells 12).
     let cells = if cfg!(debug_assertions) {
         2_000
     } else {
@@ -986,6 +1435,11 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
         let grid = &world.grid;
         let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
         let temperature = monthly_temperature(params, grid, heights, world.sea_level_m);
+        if *name == "8 h, 0.1 bar, 60°" && *cells == 10_000 {
+            println!("{name} ({cells} cells): the energy balance does not settle");
+            assert!(!temperature.converged);
+            continue;
+        }
         assert!(temperature.converged, "{name}: the energy balance");
         let model = sea_model(params, grid, heights, world.sea_level_m, &temperature);
         let insolation = monthly_insolation(params, grid);
@@ -1246,35 +1700,69 @@ fn a_substep_matches_the_jacobi_solver() {
     // `sparse::bicgstab` that the model used before, its return vector
     // solved the same way: within 10⁻⁵ K (the bound of the energy balance's
     // `a_substep_matches_the_jacobi_solver`); and the multigrid needs fewer
-    // iterations.
+    // iterations. Since ticket M4-11 the southern sea is frozen in July:
+    // the system is that of the step's last Newton iteration, which the
+    // pieces of the enthalpy and the frozen water of its result give (it
+    // settled): the masses of those pieces, the water under the ice at
+    // T_fz for the advection and the upwelling, and on the right the
+    // storage term of the enthalpy linearised in each cell's piece.
     let run = earth_10k();
     let model = &earth_sea_10k().model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let start = earth_sea_10k().temperature.sea_level_k[6].clone();
     let mut multigrid = start.clone();
     let budget = model.substep(6, &mut multigrid, &insolation[6]);
-    // The Jacobi step, as `step` and `solve_with_return` did it.
+    assert!(budget.settled);
     let n = model.len();
-    let p = model.balance().params();
+    let balance = model.balance();
+    let p = balance.params();
     let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
-    let dt = model.balance().substep_s();
-    let areas = model.balance().areas_sr();
-    let capacities = model.balance().heat_capacity_j_m2_k();
-    let u = &model.upwelling_coupling[6];
+    let dt = balance.substep_s();
+    let areas = balance.areas_sr();
     let t_fz = model.params().freezing_temperature_k;
-    let albedos = model.balance().albedos(6, &start);
-    let matrix = model.matrix(&model.step_mass, u);
+    let albedos = balance.albedos(6, &start);
+    let (mut start_pieces, mut pieces) = (Vec::new(), Vec::new());
+    balance.pieces_into(&start, &mut start_pieces);
+    balance.pieces_into(&multigrid, &mut pieces);
+    let frozen: Vec<bool> = (0..n)
+        .map(|i| balance.ocean()[i] && multigrid[i] < t_fz)
+        .collect();
+    let frozen_cells = frozen.iter().filter(|&&f| f).count();
+    let u: Vec<f64> = (0..n)
+        .map(|i| {
+            if frozen[i] {
+                0.0
+            } else {
+                model.upwelling_coupling[6][i]
+            }
+        })
+        .collect();
+    let capacity: Vec<f64> = (0..n).map(|i| balance.capacity_in(i, pieces[i])).collect();
+    let mass: Vec<f64> = (0..n).map(|i| areas[i] * (capacity[i] / dt + b)).collect();
+    let operator = model.operator_with(&frozen);
+    let base = operator.diagonal();
+    let matrix = operator.with_diagonal((0..n).map(|i| base[i] + mass[i] + u[i]).collect());
     let mut z = vec![0.0; n];
     crate::sparse::bicgstab(&matrix, &model.share, 1e-12, SOLVER_MAX_ITERATIONS, &mut z);
-    let mut total = 0.0;
-    for &x in u {
-        total += x;
-    }
+    let total: f64 = u.iter().sum();
+    let (h_start, h_end) = (
+        balance.enthalpy_j_m2(&start),
+        balance.enthalpy_j_m2(&multigrid),
+    );
     let mut rhs = Vec::with_capacity(n);
     for i in 0..n {
         let q = insolation[6][i] * (1.0 - albedos[i]);
+        let c = capacity[i];
+        // H(T') − c T' is the same at every point of the piece.
+        let stored = if pieces[i] == start_pieces[i] {
+            c * start[i]
+        } else {
+            h_start[i] - (h_end[i] - c * multigrid[i])
+        };
         rhs.push(
-            areas[i] * (capacities[i] * start[i] / dt + q - a + b * ZERO_CELSIUS_K) + u[i] * t_fz
+            areas[i] * (stored / dt + q - a + b * ZERO_CELSIUS_K)
+                + u[i] * t_fz
+                + model.frozen_inflow(i, &frozen)
                 - model.share[i] * total * t_fz,
         );
     }
@@ -1289,16 +1777,18 @@ fn a_substep_matches_the_jacobi_solver() {
     let (mut uy, mut denominator) = (0.0, 0.0);
     for i in 0..n {
         uy += u[i] * jacobi[i];
-        denominator += model.step_mass[i] * z[i];
+        denominator += mass[i] * z[i];
     }
     for i in 0..n {
         jacobi[i] += z[i] * (uy / denominator);
     }
     let worst = largest_difference_k(&multigrid, &jacobi);
     println!(
-        "multigrid {} iterations, Jacobi {}; largest difference {worst:e} K",
-        budget.solve.iterations, solve.iterations
+        "{frozen_cells} cells frozen; multigrid {} iterations ({} Newton), Jacobi {}; largest \
+         difference {worst:e} K",
+        budget.solve.iterations, budget.iterations, solve.iterations
     );
+    assert!(frozen_cells > 0);
     assert!(budget.solve.converged() && solve.converged());
     assert!(worst <= 1e-5, "{worst:e}");
     assert!(budget.solve.iterations < solve.iterations);
@@ -1374,4 +1864,8 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// and in ticket M4-25 (the basins' solve preconditioned by the multigrid,
 /// world-breaking; was 0xEEC2_7DC7_6648_0527) after the other tests passed
 /// and the images of out/M4-25 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xB3D1_2ECC_E863_CA4C;
+/// Recorded again in ticket M4-11 (sea ice in the energy balance and the sea
+/// surface, with `A` and `D` fitted again, world-breaking; was
+/// 0xB3D1_2ECC_E863_CA4C) after the other tests passed and the images of
+/// out/M4-11 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xA0EF_2F89_95B9_186C;

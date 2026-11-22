@@ -49,6 +49,16 @@
 //! `the_step_takes_its_sunlight_at_the_sub_steps_mean_temperatures`;
 //! `an_unfinished_run_reports_its_last_year` with the sub-steps recorded.
 //!
+//! Ticket M4-11 (sea ice, hand values): criterion 2,
+//! `energy_is_conserved_in_every_substep`,
+//! `a_cell_alone_freezes_and_melts_with_its_latent_heat`; and
+//! `the_ocean_enthalpy_is_continuous_and_convex`,
+//! `a_planet_without_sea_ice_is_solved_as_before`,
+//! `without_held_takes_the_held_cells_out`,
+//! `the_step_holds_the_cells_whose_year_freezes`,
+//! `new_needs_a_non_negative_latent_heat` (criterion 1 is the sea
+//! surface's `frozen_polar_oceans_swing_like_land`).
+//!
 //! The Earth tests share one run of the Earth-parameter world of seed 1:
 //! on 40,000 cells, the world of the calibration, in release builds (about
 //! 12 s), and on 10,000 cells in debug builds, where the world differs
@@ -62,7 +72,7 @@ use kuniumi_math::units::deg_to_rad;
 use kuniumi_world::{PlanetParams, Settings};
 
 use super::*;
-use crate::stages::climate::insolation::{MonthlyInsolation, Orbit};
+use crate::stages::climate::insolation::{MonthlyInsolation, Orbit, monthly_zenith_cosine};
 use crate::stages::climate::test_worlds::{earth_10k, earth_reference};
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -842,20 +852,335 @@ fn energy_is_conserved_in_every_substep() {
     // radiation emitted, the diffusion moving heat without making it, to
     // within 10⁻⁵ W/m² (the solver's tolerance of 10⁻¹⁰ of the right-hand
     // side, whose largest term is the ocean's C T / Δt ≈ 1.4 × 10⁵ W/m²).
+    // Since ticket M4-11 the storage is that of the enthalpy, the latent
+    // heat of the sea ice included: the year freezes and melts the polar
+    // seas, so sub-steps take more than one Newton iteration, and each
+    // settles (its cells end in the pieces they were solved in).
     let run = earth_10k();
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let mut t = run.model.warm_start(&insolation);
     let mut worst = 0.0_f64;
+    let (mut most, mut iterated) = (0, 0);
     for (k, month) in insolation.iter().enumerate() {
         for _ in 0..SUBSTEPS_PER_MONTH {
             let budget = run.model.substep(k, &mut t, month);
-            assert!(budget.solve.converged(), "{budget:?}");
+            assert!(budget.solve.converged() && budget.settled, "{budget:?}");
             let imbalance = budget.storage_w_m2 - (budget.absorbed_w_m2 - budget.emitted_w_m2);
             worst = worst.max(imbalance.abs());
+            most = most.max(budget.iterations);
+            iterated += usize::from(budget.iterations > 1);
         }
     }
-    println!("largest imbalance {worst:.2e} W/m²");
+    println!(
+        "largest imbalance {worst:.2e} W/m²; {iterated} sub-steps iterated, at most {most} \
+         iterations"
+    );
     assert!(worst <= 1e-5, "{worst}");
+    assert!(iterated > 0);
+}
+
+// ---------------------------------------------------------------------------
+// Sea ice (ticket M4-11).
+
+/// Earth's enthalpy of an ocean cell by hand (ticket M4-11): `C_air` =
+/// 101,325 × 1004 / 9.80665, `C_ocean` = `C_air` + 1025 × 3990 × 75,
+/// `C_ice` = `C_air` + 3.79 × 10⁸ / 10 K, and the enthalpy (J/m², 0 at
+/// 273.15 K) with these slopes from 273.15 K up, from 263.15 K to
+/// 273.15 K and below 263.15 K; with the three slopes.
+fn hand_enthalpy() -> (impl Fn(f64) -> f64, [f64; 3]) {
+    let air = 101_325.0 * 1004.0 / 9.806_65;
+    let ocean = air + 1025.0 * 3990.0 * 75.0;
+    let ice = air + 3.79e8 / 10.0;
+    let enthalpy = move |t: f64| {
+        if t >= 273.15 {
+            ocean * (t - 273.15)
+        } else if t >= 263.15 {
+            -ice * (273.15 - t)
+        } else {
+            -ice * 10.0 - air * (263.15 - t)
+        }
+    };
+    (enthalpy, [air, ice, ocean])
+}
+
+#[test]
+fn the_ocean_enthalpy_is_continuous_and_convex() {
+    // Ticket M4-11, criterion 2. Earth's `C_ice` = 10,373,603.63 +
+    // 37,900,000 = 48,273,603.63 J m⁻² K⁻¹, NMS83's 9.2 × 5.25 × 10⁶ =
+    // 48,300,000 to 0.06 %; the latent heat 3.79 × 10⁸ J/m² is that of
+    // 3.79 × 10⁸ / (917 × 3.34 × 10⁵) = 1.237 m of ice. The enthalpy is
+    // the hand formula, continuous at both kinks and convex:
+    // `C_air < C_ice < C_ocean`.
+    let p = EnergyBalanceParams::earth();
+    let (enthalpy, [air, ice, ocean]) = hand_enthalpy();
+    assert_same(p.sea_ice_latent_heat_j_m2, 3.79e8, "L_ice");
+    assert_near(
+        p.sea_ice_heat_capacity_j_m2_k(),
+        48_273_603.63,
+        0.01,
+        "C_ice",
+    );
+    assert_near(
+        p.sea_ice_heat_capacity_j_m2_k() / (9.2 * 5.25e6),
+        1.0,
+        6e-4,
+        "NMS83's C_i",
+    );
+    assert_near(3.79e8 / (917.0 * 3.34e5), 1.237, 1e-3, "metres of ice");
+    assert!(air < ice && ice < ocean);
+    for t in [
+        200.0, 250.0, 263.15, 263.2, 268.0, 271.35, 273.1, 273.15, 275.0, 300.0,
+    ] {
+        assert_near(
+            p.ocean_enthalpy_j_m2(t),
+            enthalpy(t),
+            1e-6 * ocean,
+            &format!("H({t})"),
+        );
+    }
+    assert_same(p.ocean_enthalpy_j_m2(273.15), 0.0, "H(T_m)");
+    for (t, c) in [
+        (250.0, air),
+        (263.15, ice),
+        (270.0, ice),
+        (273.15, ocean),
+        (290.0, ocean),
+    ] {
+        assert_near(
+            p.ocean_heat_capacity_at_j_m2_k(t),
+            c,
+            1e-6,
+            &format!("C({t})"),
+        );
+    }
+    // Continuous: a nanokelvin either side of each kink.
+    for kink in [263.15, 273.15] {
+        let below = p.ocean_enthalpy_j_m2(kink - 1e-9);
+        let above = p.ocean_enthalpy_j_m2(kink + 1e-9);
+        assert!(
+            (above - below).abs() <= 2e-9 * ocean + 1e-6,
+            "{kink}: {below} {above}"
+        );
+    }
+}
+
+/// The backward-Euler step of an ocean cell alone, without diffusion, by
+/// hand (ticket M4-11): `H(T') + Δt B T' = H(T) + Δt F` with `H` of
+/// [`hand_enthalpy`], `F = Q (1 − α) − A + B T₀`. The left side rises
+/// strictly with `T'` and is linear on each piece, so `T'` lies in the
+/// piece whose linear solution falls inside it.
+fn cell_alone_step(t: f64, forcing_w_m2: f64, b: f64, dt: f64) -> f64 {
+    let (enthalpy, [air, ice, ocean]) = hand_enthalpy();
+    let right = enthalpy(t) + dt * forcing_w_m2;
+    // Each piece: H(x) = c x + h on it, with h from a point of the piece.
+    for (c, at, lo, hi) in [
+        (ocean, 280.0, 273.15, f64::INFINITY),
+        (ice, 268.0, 263.15, 273.15),
+        (air, 250.0, f64::NEG_INFINITY, 263.15),
+    ] {
+        let h = enthalpy(at) - c * at;
+        let x = (right - h) / (c + dt * b);
+        if x >= lo && x < hi {
+            return x;
+        }
+    }
+    unreachable!("the step has a solution in one piece");
+}
+
+#[test]
+fn a_cell_alone_freezes_and_melts_with_its_latent_heat() {
+    // Ticket M4-11, criterion 2: an all-ocean planet without diffusion
+    // (every cell alone, D = 0) and without the zenith angle term of the
+    // albedo, dark for six months and lit by 900 W/m² for six, from 280 K:
+    // each sub-step of each cell is the backward-Euler step of the hand
+    // enthalpy (within 10⁻⁶ K), the albedo at the start of the sub-step
+    // (the ramp from 0.263 at 273.15 K to 0.6 at 263.15 K), and the budget
+    // closes in every sub-step within 10⁻⁶ W/m²: the year freezes the sea
+    // through the ramp, where it gives up its latent heat, cools to the
+    // dark's balance under full ice, and melts again in the light.
+    let grid = SphereGrid::fibonacci(200, 1).expect("grid");
+    let n = grid.len();
+    let params = EnergyBalanceParams {
+        albedo_zenith_slope: 0.0,
+        diffusion_w_m2_k: 0.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let year_s = 3.155_76e7;
+    let model = EnergyBalance::new(
+        &params,
+        &grid,
+        &vec![-10.0; n],
+        0.0,
+        year_s,
+        &reference_zenith(n),
+    );
+    let (a, b) = (params.olr_at_freezing_w_m2, params.olr_slope_w_m2_k);
+    let dt = model.substep_s();
+    let mut t = vec![280.0; n];
+    let mut expected = 280.0;
+    let (mut coldest, mut warmest, mut worst, mut most) = (f64::MAX, f64::MIN, 0.0_f64, 0);
+    for year in 0..2 {
+        for k in 0..MONTHS {
+            let q = if k < 6 { 0.0 } else { 900.0 };
+            for _ in 0..SUBSTEPS_PER_MONTH {
+                let f = params.ice_fraction(expected);
+                let albedo = (1.0 - f) * 0.263 + f * 0.6;
+                let forcing = q * (1.0 - albedo) - a + b * ZERO_CELSIUS_K;
+                expected = cell_alone_step(expected, forcing, b, dt);
+                let budget = model.substep(k, &mut t, &vec![q; n]);
+                assert!(budget.settled && budget.solve.converged(), "{budget:?}");
+                let imbalance = budget.storage_w_m2 - (budget.absorbed_w_m2 - budget.emitted_w_m2);
+                worst = worst.max(imbalance.abs());
+                most = most.max(budget.iterations);
+                let off = t.iter().fold(0.0_f64, |m, &v| m.max((v - expected).abs()));
+                assert!(
+                    off <= 1e-6,
+                    "year {year}, month {k}: {off:e} K from {expected}"
+                );
+                coldest = coldest.min(expected);
+                warmest = warmest.max(expected);
+            }
+        }
+    }
+    println!(
+        "from {coldest:.2} to {warmest:.2} K; largest imbalance {worst:e} W/m²; at most {most} \
+         iterations a sub-step"
+    );
+    assert!(coldest < 263.15 && warmest > 273.15);
+    assert!(worst <= 1e-6, "{worst}");
+    assert!(most > 1);
+}
+
+#[test]
+fn a_planet_without_sea_ice_is_solved_as_before() {
+    // Ticket M4-11: where no ocean cell lies below `T_m`, every sub-step
+    // takes one solve of the system of ticket M4-02 (`C` of open water and
+    // land in the matrix of the model's multigrid, `a (C T / Δt + Q (1 −
+    // α) − A + B T₀)` on the right), bit for bit: Earth's world on 2,000
+    // cells with the thresholds of the ice far below its temperatures, a
+    // year from the warm start.
+    let params = PlanetParams::earth();
+    let settings = Settings {
+        cells: 2_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let warm = EnergyBalanceParams {
+        melting_temperature_k: 20.0,
+        frozen_temperature_k: 10.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let model = EnergyBalance::new(
+        &warm,
+        &world.grid,
+        heights,
+        world.sea_level_m,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(&params, &world.grid),
+    );
+    let insolation = monthly_insolation(&params, &world.grid);
+    let (a, b) = (warm.olr_at_freezing_w_m2, warm.olr_slope_w_m2_k);
+    let dt = model.substep_s();
+    let n = model.len();
+    let mut t = model.warm_start(&insolation);
+    for (k, month) in insolation.iter().enumerate() {
+        for _ in 0..SUBSTEPS_PER_MONTH {
+            let albedos = model.albedos(k, &t);
+            let rhs: Vec<f64> = (0..n)
+                .map(|i| {
+                    let c = model.heat_capacity_j_m2_k()[i];
+                    let q = month[i] * (1.0 - albedos[i]);
+                    model.areas_sr()[i] * (c * t[i] / dt + q - a + b * ZERO_CELSIUS_K)
+                })
+                .collect();
+            let mut by_hand = t.clone();
+            multigrid::conjugate_gradient(
+                model.step_multigrid().matrix(),
+                model.step_multigrid(),
+                &rhs,
+                SOLVER_TOLERANCE,
+                SOLVER_MAX_ITERATIONS,
+                &mut by_hand,
+            );
+            let budget = model.substep(k, &mut t, month);
+            assert_eq!((budget.iterations, budget.settled), (1, true));
+            assert!(
+                t.iter()
+                    .zip(&by_hand)
+                    .all(|(x, y)| x.to_bits() == y.to_bits())
+            );
+        }
+    }
+}
+
+#[test]
+fn without_held_takes_the_held_cells_out() {
+    // Ticket M4-11, by hand: the 3 × 3 matrix [[4, −1, −2], [−1, 5, −3],
+    // [−2, −3, 6]] with cell 1 held keeps every diagonal entry and drops
+    // the entries of row 1 and column 1: [[4, 0, −2], [0, 5, 0],
+    // [−2, 0, 6]], still symmetric.
+    let matrix = SparseMatrix::from_rows(
+        vec![4.0, 5.0, 6.0],
+        &[
+            vec![(1, -1.0), (2, -2.0)],
+            vec![(0, -1.0), (2, -3.0)],
+            vec![(0, -2.0), (1, -3.0)],
+        ],
+    );
+    let held = without_held(&matrix, &[false, true, false]);
+    assert_eq!(held.diagonal(), &[4.0, 5.0, 6.0]);
+    assert_eq!(held.row(0), (&[2_u32][..], &[-2.0][..]));
+    assert_eq!(held.row(1), (&[][..], &[][..]));
+    assert_eq!(held.row(2), (&[0_u32][..], &[-2.0][..]));
+}
+
+#[test]
+fn the_step_holds_the_cells_whose_year_freezes() {
+    // Ticket M4-11: the balance step holds the ocean cells whose sea
+    // freezes over in the year (a sub-step's start or the year's end below
+    // T_f = 263.15 K), whose seasonal cycle depends on its temperature (the
+    // heat capacity of each piece of the enthalpy), so that shifting it is
+    // not the cell's next year: Earth's world of 10,000 cells, a year from
+    // the warm start and its step. The held cells are those by hand, the
+    // polar seas, and keep the year's end bit for bit; the others move with
+    // the step.
+    let run = earth_10k();
+    let model = &run.model;
+    let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
+    let n = model.len();
+    let start = model.warm_start(&insolation);
+    let mut t = start.clone();
+    let mut substeps = vec![Vec::new(); YEAR_SUBSTEPS];
+    for (k, month) in insolation.iter().enumerate() {
+        model.month_recording(
+            k,
+            &mut t,
+            month,
+            &mut substeps[k * SUBSTEPS_PER_MONTH..(k + 1) * SUBSTEPS_PER_MONTH],
+        );
+    }
+    let end = t.clone();
+    let by_hand: Vec<bool> = (0..n)
+        .map(|i| model.ocean()[i] && (end[i] < 263.15 || substeps.iter().any(|s| s[i] < 263.15)))
+        .collect();
+    assert_eq!(model.held_by_ice(&end, &substeps), by_hand);
+    let held = by_hand.iter().filter(|&&h| h).count();
+    let ocean = model.ocean().iter().filter(|&&o| o).count();
+    let annual = model.annual_multigrid();
+    let solves = model.balance(&annual, &start, &mut t, &substeps, &insolation);
+    let moved = (0..n)
+        .filter(|&i| !by_hand[i] && t[i].to_bits() != end[i].to_bits())
+        .count();
+    println!("{held} of {ocean} ocean cells held; {moved} others moved; {solves} solves");
+    assert!(held > 0 && held < ocean);
+    assert!(moved > n / 2);
+    for i in 0..n {
+        if by_hand[i] {
+            assert_eq!(t[i].to_bits(), end[i].to_bits(), "cell {i}");
+        }
+    }
 }
 
 #[test]
@@ -1243,12 +1568,55 @@ fn slow_planets_reach_a_stable_periodic_state_with_little_heat_transport() {
     // Ticket M4-15, criterion 1: 8 h at 0.1 bar (D = D⊕ / 91), the
     // obliquities 45°, 60° and 90°, seed 1: 130, 203 and 119 years on
     // 10,000 cells with the correction of ticket M4-02, 11, 18 and 15
-    // with the balance step in the prototype.
-    for obliquity in [45.0, 60.0, 90.0] {
+    // with the balance step in the prototype; each within 40 years until
+    // the sea ice of ticket M4-11. With it (the balance step holding the
+    // ocean cells that freeze over; accepted with the owner, follow-up
+    // M4-29) 45° and 90° settle within the years measured then on 10,000
+    // cells, 80 and 50 (the bounds), and within 40 on the 2,000 of debug
+    // builds (21, 12 and 16 years); 60° does not settle within MAX_YEARS
+    // on 10,000 cells, its equatorial sea
+    // dipping into the ramp of the ice in some years and not in others,
+    // which the step swings by up to 9 K (its own years settle in 309), and
+    // is checked to stay finite and to report it.
+    let caps: [u32; 3] = if cfg!(debug_assertions) {
+        [40, 40, 40]
+    } else {
+        [80, 0, 50]
+    };
+    for (obliquity, cap) in [45.0, 60.0, 90.0].into_iter().zip(caps) {
         let params = slow_planet(8.0, 1e4, obliquity, 1361.0);
         let name = format!("8 h, 0.1 bar, {obliquity}°");
+        if cap == 0 {
+            assert_unsettled(&name, &params, 1, slow_cells());
+            continue;
+        }
         let years = assert_stable_periodic_state(&name, &params, 1, slow_cells());
-        assert!(years <= 40, "{name}: {years} years");
+        assert!(years <= cap, "{name}: {years} years");
+    }
+}
+
+/// Checks that the energy balance of the planet `params` on the world of
+/// `seed` with `cells` cells does not reach its periodic state within
+/// MAX_YEARS and reports it, its temperatures finite and positive (ticket
+/// M4-11: a planet of the slow-planet tests that the balance step under
+/// sea ice no longer settles; follow-up M4-29).
+fn assert_unsettled(name: &str, params: &PlanetParams, seed: u64, cells: u32) {
+    let settings = Settings {
+        cells,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(params, &settings, seed).expect("a partial world");
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let t = monthly_temperature(params, &world.grid, heights, world.sea_level_m);
+    println!(
+        "{name} ({cells} cells, seed {seed}): not periodic after {} years, change {:.2e} K",
+        t.years, t.change_k
+    );
+    assert!(!t.converged && t.years == MAX_YEARS, "{name}");
+    assert!(t.change_k > PERIODIC_TOLERANCE_K && t.change_k.is_finite());
+    for month in t.sea_level_k.iter().chain(&t.surface_k) {
+        assert!(month.iter().all(|v| v.is_finite() && *v > 0.0), "{name}");
     }
 }
 
@@ -1256,10 +1624,14 @@ fn slow_planets_reach_a_stable_periodic_state_with_little_heat_transport() {
 fn slow_planets_reach_a_stable_periodic_state_at_twelve_hours() {
     // Ticket M4-15, criterion 1: 12 h at 0.3 bar and obliquity 60°, seed 1:
     // 153 years on 10,000 cells with the correction of ticket M4-02, 29
-    // with the balance step in the prototype.
+    // with the balance step in the prototype. Since the sea ice of ticket
+    // M4-11 (the step holding the ocean cells that freeze over; accepted
+    // with the owner, follow-up M4-29) 38 years on 10,000 cells and 50 on
+    // the 2,000 of debug builds, the bound of debug builds raised to them.
     let params = slow_planet(12.0, 3e4, 60.0, 1361.0);
     let years = assert_stable_periodic_state("12 h, 0.3 bar, 60°", &params, 1, slow_cells());
-    assert!(years <= 40, "{years} years");
+    let cap = if cfg!(debug_assertions) { 50 } else { 40 };
+    assert!(years <= cap, "{years} years");
 }
 
 #[test]
@@ -1279,13 +1651,19 @@ fn slow_planets_reach_a_stable_periodic_state_near_a_bifurcation() {
         stellar_flux_w_m2: 1_282.0,
         ..PlanetParams::earth()
     };
+    // Since the sea ice of ticket M4-11 (the step holding the ocean cells
+    // that freeze over; accepted with the owner, follow-up M4-29) the
+    // 24-hour planets take longer: the bound is the years measured then
+    // on 10,000 cells, 48 and 56 (30 before), and 40 on the 2,000 of debug
+    // builds (18 and 15 years); Earth at 1,282 W/m² now takes 4.
     let years = assert_stable_periodic_state("Earth at 1,282 W/m²", &earth, 1, slow_cells());
     assert!(years <= 25, "{years} years");
+    let cap = if cfg!(debug_assertions) { 40 } else { 56 };
     for flux in [1_370.0, 1_375.0] {
         let params = slow_planet(24.0, 0.5 * 101_325.0, 90.0, flux);
         let name = format!("24 h, 0.5 atm, 90°, {flux} W/m²");
         let years = assert_stable_periodic_state(&name, &params, 2, slow_cells());
-        assert!(years <= 30, "{name}: {years} years");
+        assert!(years <= cap, "{name}: {years} years");
     }
 }
 
@@ -1324,7 +1702,8 @@ fn the_step_takes_its_sunlight_at_the_sub_steps_mean_temperatures() {
     // monthly mean, the trapezoidal mean of the ends of its sub-steps
     // (within 10⁻¹² relative: the same sums in another order). On Earth's
     // world of 2,000 cells (seed 1) and on corner 16's of 1,000 (seed 3),
-    // each from its warm start.
+    // each from its warm start. Each sub-step by hand settles and its
+    // budget closes within 10⁻⁵ W/m² (review of ticket M4-11).
     let earth = PlanetParams::earth();
     for (name, params, cells, seed) in [
         ("Earth", earth, 2_000, 1),
@@ -1349,13 +1728,24 @@ fn the_step_takes_its_sunlight_at_the_sub_steps_mean_temperatures() {
         let n = model.len();
         let insolation = monthly_insolation(&params, &world.grid);
         let warm = model.warm_start(&insolation);
-        // The year by hand, sub-step by sub-step.
+        // The year by hand, sub-step by sub-step, each but a month's first
+        // from the pieces its predecessor predicts, with the month's last
+        // hierarchy under ice (ticket M4-11).
         let mut t = warm.clone();
         let mut starts = Vec::new();
         for (k, q) in insolation.iter().enumerate() {
+            let (mut system, mut previous): (_, Option<Vec<f64>>) = (None, None);
             for _ in 0..SUBSTEPS_PER_MONTH {
                 starts.push(t.clone());
-                model.substep(k, &mut t, q);
+                let guess = previous.as_ref().map(|p| extrapolate(p, &t));
+                previous = Some(t.clone());
+                let b = model.substep_from(k, &mut t, q, (&mut system, guess.as_deref()));
+                // The budget of the path the months take, with the
+                // predicted pieces and the kept hierarchy (review of ticket
+                // M4-11): as `energy_is_conserved_in_every_substep`'s.
+                let imbalance = b.storage_w_m2 - (b.absorbed_w_m2 - b.emitted_w_m2);
+                assert!(b.solve.converged() && b.settled, "{name}: {b:?}");
+                assert!(imbalance.abs() <= 1e-5, "{name}: {imbalance:e}");
             }
         }
         // The same year recorded by the months, and its monthly means.
@@ -1462,8 +1852,11 @@ fn a_mountain_in_the_snow_ramp_settles() {
     // temperatures, periodic in 10 years at the state of the years (within
     // 1.1 × 10⁻² K of their 207-year run, no cell's annual mean 1 K apart;
     // a scratch tool of the ticket).
+    // Since the sea ice of ticket M4-11 (the step holding the ocean cells
+    // that freeze over; accepted with the owner, follow-up M4-29) within
+    // the years measured then, 44 (20 before).
     let years = assert_stable_periodic_state("corner 16", &corner_16(), 3, 1_000);
-    assert!(years <= 20, "{years} years");
+    assert!(years <= 44, "{years} years");
 }
 
 #[test]
@@ -1473,7 +1866,10 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
     // 10,000 in debug builds) within 3 × 10⁻⁴ K of the same model run to
     // 10⁻⁷ K (measured 9.84 × 10⁻⁵ and 6.73 × 10⁻⁵ K; the annual
     // correction of ticket M4-02 landed 1.05 × 10⁻³ and 6.9 × 10⁻⁴ K
-    // away).
+    // away). Since the sea ice of ticket M4-11, whose ocean cells that
+    // freeze over the balance step holds, within 10⁻³ K (accepted with the
+    // owner; measured 6.17 × 10⁻⁴ K on 40,000 cells, 5.16 × 10⁻⁴ K on
+    // 10,000; follow-up M4-29).
     let run = earth_reference();
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let converged = run.model.periodic_state_with(&insolation, true, 1e-7, 400);
@@ -1485,7 +1881,7 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
         converged.years
     );
     assert!(converged.converged);
-    assert!(difference <= 3e-4, "{difference:e}");
+    assert!(difference <= 1e-3, "{difference:e}");
 }
 
 #[test]
@@ -1502,7 +1898,11 @@ fn a_planet_near_the_snowball_edge_freezes_over() {
     // in release builds within 10⁻² K of the years without the step, run
     // here to the same tolerance (the convergence errors of the two, each
     // at most 10⁻³ K a year; prototype 2.7 × 10⁻³ K); in debug builds, too
-    // slow for those years, frozen over everywhere.
+    // slow for those years, frozen over everywhere. Since the sea ice of
+    // ticket M4-11 the frozen sea has the small heat capacity of the air and
+    // the planet freezes over within 4 years, with or without
+    // the step (which holds the cells that freeze over), so the years
+    // without it no longer need more than MAX_YEARS.
     let params = PlanetParams {
         stellar_flux_w_m2: 1_296.0,
         ..PlanetParams::earth()
@@ -1548,7 +1948,7 @@ fn a_planet_near_the_snowball_edge_freezes_over() {
             "without the step {} years; largest difference {difference:.2e} K",
             years.years
         );
-        assert!(years.converged && years.years > MAX_YEARS);
+        assert!(years.converged);
         assert!(difference <= 1e-2, "{difference}");
     }
 }
@@ -1557,7 +1957,8 @@ fn a_planet_near_the_snowball_edge_freezes_over() {
 fn a_planet_leaves_an_unstable_periodic_state() {
     // Closed form (ticket M4-15): an all-ocean planet without the
     // zenith-angle term of the albedo under Q = 340 W/m² in every month and
-    // every cell, with Earth's A of ticket M4-10 (202.8 W/m²),
+    // every cell, with Earth's A of ticket M4-10 (202.8 W/m², kept when
+    // ticket M4-11 fitted A again),
     // so that each cell obeys C dT/dt = Q (1 − α(T)) − A − B (T − T₀) and
     // the diffusion does not act. It has three balances: warm,
     // T₀ + (Q (1 − α_ocean) − A) / B = 296.011 K; cold,
@@ -1575,6 +1976,7 @@ fn a_planet_leaves_an_unstable_periodic_state() {
     let n = grid.len();
     let params = EnergyBalanceParams {
         albedo_zenith_slope: 0.0,
+        olr_at_freezing_w_m2: 202.8,
         ..EnergyBalanceParams::earth()
     };
     let model = EnergyBalance::new(
@@ -1729,29 +2131,23 @@ fn an_unfinished_run_reports_its_last_year() {
     }
     // The third year by hand: the same steps from the warm start, each
     // balance step on the temperatures at the start of the year's 48
-    // sub-steps (ticket M4-24), with its damping.
+    // sub-steps (ticket M4-24), with its damping; the months recording
+    // those starts (`month_recording`, whose sub-steps follow the pieces
+    // their predecessors predict, ticket M4-11).
     let annual = model.annual_multigrid();
     let mut t = model.warm_start(&insolation);
     let mut damping = StepDamping::new(t.len());
     let mut third = Vec::new();
     for year in 0..3 {
         let start = t.clone();
-        let mut substeps = Vec::new();
+        let mut substeps = vec![Vec::new(); YEAR_SUBSTEPS];
         let means: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
-            let mut sum: Vec<f64> = t.iter().map(|x| 0.5 * x).collect();
-            for step in 0..SUBSTEPS_PER_MONTH {
-                substeps.push(t.clone());
-                model.substep(k, &mut t, &insolation[k]);
-                let weight = if step + 1 == SUBSTEPS_PER_MONTH {
-                    0.5
-                } else {
-                    1.0
-                };
-                for (s, &x) in sum.iter_mut().zip(t.iter()) {
-                    *s += weight * x;
-                }
-            }
-            sum.iter().map(|s| s / SUBSTEPS_PER_MONTH as f64).collect()
+            model.month_recording(
+                k,
+                &mut t,
+                &insolation[k],
+                &mut substeps[k * SUBSTEPS_PER_MONTH..(k + 1) * SUBSTEPS_PER_MONTH],
+            )
         });
         if year < 2 {
             let end = t.clone();
@@ -1910,6 +2306,24 @@ fn new_needs_one_height_per_cell() {
 }
 
 #[test]
+#[should_panic(expected = "EnergyBalance needs a finite, non-negative latent heat of the sea ice")]
+fn new_needs_a_non_negative_latent_heat() {
+    // Ticket M4-11 (review): a negative `L_ice` would make `C_ice < C_air`,
+    // and the enthalpy would no longer be convex.
+    EnergyBalance::new(
+        &EnergyBalanceParams {
+            sea_ice_latent_heat_j_m2: -1.0,
+            ..EnergyBalanceParams::earth()
+        },
+        &SphereGrid::octahedron(),
+        &[0.0; 6],
+        0.0,
+        3e7,
+        &reference_zenith(6),
+    );
+}
+
+#[test]
 #[should_panic(expected = "EnergyBalance needs finite heights and a finite sea level")]
 fn new_needs_finite_heights() {
     EnergyBalance::new(
@@ -1963,25 +2377,41 @@ fn a_substep_matches_the_jacobi_solver() {
     // smallest row of land. The same for the warm start's first solve, the
     // ice-free annual balance with the matrix `B a + D L` of
     // `diffusion_multigrid`.
+    // Since ticket M4-11 the northern sea is frozen in January: the system
+    // is that of the step's last Newton iteration, which the pieces of the
+    // enthalpy of its result give (it settled), the storage term on the
+    // right linearised in each cell's piece.
     let run = earth_10k();
     let model = &run.model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let start = run.temperature.sea_level_k[0].clone();
     let mut multigrid = start.clone();
     let budget = model.substep(0, &mut multigrid, &insolation[0]);
+    assert!(budget.settled);
     let p = model.params();
     let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
     let dt = model.substep_s();
     let albedos = model.albedos(0, &start);
     let n = model.len();
+    let (mut start_pieces, mut pieces) = (Vec::new(), Vec::new());
+    model.pieces_into(&start, &mut start_pieces);
+    model.pieces_into(&multigrid, &mut pieces);
+    assert!(pieces.iter().any(|&q| q != Piece::Open));
+    let (h_start, h_end) = (model.enthalpy_j_m2(&start), model.enthalpy_j_m2(&multigrid));
     let mut mass = Vec::with_capacity(n);
     let mut rhs = Vec::with_capacity(n);
     for i in 0..n {
-        let c = model.heat_capacity_j_m2_k()[i];
+        let c = model.capacity_in(i, pieces[i]);
         let area = model.areas_sr()[i];
         let q = insolation[0][i] * (1.0 - albedos[i]);
+        // H(T') − c T' is the same at every point of the piece.
+        let stored = if pieces[i] == start_pieces[i] {
+            c * start[i]
+        } else {
+            h_start[i] - (h_end[i] - c * multigrid[i])
+        };
         mass.push(area * (c / dt + b));
-        rhs.push(area * (c * start[i] / dt + q - a + b * ZERO_CELSIUS_K));
+        rhs.push(area * (stored / dt + q - a + b * ZERO_CELSIUS_K));
     }
     let mut jacobi = start.clone();
     let solve = model.laplacian().solve(
@@ -2077,4 +2507,8 @@ fn golden_fingerprint_of_earth_temperature() {
 /// were viewed, and in ticket M4-24 (the balance step's sunlight at the
 /// sub-steps' mean temperatures, world-breaking; was 0xFC6C_0021_4D38_7341)
 /// after the other tests passed and the images of out/M4-24 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x8FFD_9BB9_6E2B_E86F;
+/// Recorded again in ticket M4-11 (sea ice in the energy balance and the sea
+/// surface, with `A` and `D` fitted again, world-breaking; was
+/// 0x8FFD_9BB9_6E2B_E86F) after the other tests passed and the images of
+/// out/M4-11 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x282B_6D68_206F_BDE5;

@@ -115,6 +115,41 @@
 //!   `α_type − 0.12` under an overhead sun to `α_type + 0.218` at a
 //!   grazing one (ocean 0.143 to 0.481), below `α_ice`. Each month's
 //!   ice-free albedo is computed once ([`EnergyBalance::free_albedos`]).
+//! - **Sea ice** (ticket M4-11). The heat stored by an ocean cell is an
+//!   enthalpy `H(T)` (J/m², 0 at `T_m`) of its sea-level temperature, equal
+//!   to its surface temperature, continuous and piecewise linear: its heat
+//!   capacity `dH/dT` is `C_ocean` from `T_m` on (open water), `C_ice` from
+//!   `T_f` to `T_m` (the ramp of the albedo, where ice spreads over the
+//!   cell) and `C_air`, the land's column of air, below `T_f` (full ice,
+//!   which insulates the mixed layer). `C_ice = C_air + L_ice / (T_m − T_f)`
+//!   spreads the latent heat `L_ice` of the ice that covers the cell over
+//!   the ramp ([`EnergyBalanceParams::ocean_enthalpy_j_m2`]). So the cover
+//!   of the albedo and of the capacity are one, and a frozen sea swings
+//!   through the seasons like land, after giving up the latent heat of its
+//!   ice. North, Mengel & Short (1983, "Simple energy balance model
+//!   resolving the seasons and the continents: application to the
+//!   astronomical theory of the ice ages", J. Geophys. Res. 88,
+//!   6576–6586), as D. M. Williams & J. F. Kasting (1997, Appendix D;
+//!   WK97) report them, "chose `C_o = 60 C_l` and `C_i = 9.2 C_l`, where
+//!   the value of `C_o` corresponds to a wind-mixed ocean layer 75 m deep,
+//!   and the value of `C_i` was introduced and adjusted to raise the
+//!   amplitudes of seasonal cycles in the high latitudes", with `C_l` =
+//!   5.25 × 10⁶ J m⁻² K⁻¹; WK97 keep `9.2 C_l` for "thin transient sea-ice
+//!   (263 K < T < 273 K)" and take `2.0 C_l` "over the ice cap". Their
+//!   `C_o` is this model's `C_ocean` (3.15 against 3.171 × 10⁸), their
+//!   `2.0 C_l` the column of air `C_air` (1.05 against 1.037 × 10⁷), and
+//!   `L_ice` = 3.79 × 10⁸ J/m² gives Earth their `C_i`: 4.827 × 10⁷
+//!   J m⁻² K⁻¹, the latent heat of 1.24 m of sea ice (`ρ_i L_f` = 917 ×
+//!   3.34 × 10⁵ J/m³; [`EnergyBalanceParams::SEA_ICE_LATENT_HEAT_J_M2`]).
+//!   On another planet `C_air` follows its pressure and gravity and
+//!   `L_ice` stays, the ocean's: the slopes rise with the temperature
+//!   (`C_air < C_ice < C_ocean`), so `H` is convex. On the Earth-parameter
+//!   world of seed 1 (40,000 cells) the ocean under full ice in its
+//!   coldest month swung by 4.4–4.7 K a year poleward of 70° (the land of
+//!   the same latitudes by 7–9 K, tied by the diffusion to the slow sea
+//!   around it); with the ice, in the Climate stage's coupled state, it
+//!   swings by 28.4 K poleward of 70° N and by 22.3 K poleward of 70° S,
+//!   the land poleward of 70° N by 29.6 K (ticket M4-11).
 //! - **Diffusion.** `D` stands for the heat carried by the atmosphere's
 //!   eddies and by the ocean; the model with the ocean's currents
 //!   ([`super::sea_surface`], ticket M4-05) carries the ocean's share itself
@@ -136,24 +171,56 @@
 //! Each month has [`SUBSTEPS_PER_MONTH`] sub-steps of `Δt = P / 48` (7.6
 //! days for Earth), backward Euler for the storage, the emission and the
 //! diffusion, with the month's albedo at the temperature at the start of
-//! the sub-step, so that each sub-step solves the linear system
+//! the sub-step, so that each sub-step solves
 //!
 //! ```text
-//! a_i (C_i/Δt + B) T'_i + D Σ_j w_ij (T'_i − T'_j) = a_i (C_i T_i/Δt + Q_i (1 − α_i) − A + B T₀)
+//! a_i (H_i(T'_i) − H_i(T_i))/Δt + a_i B T'_i + D Σ_j w_ij (T'_i − T'_j) = a_i (Q_i (1 − α_i) − A + B T₀)
 //! ```
 //!
-//! (`α_i` the albedo of the month), by the conjugate gradient method
-//! preconditioned by the multigrid of [`crate::multigrid`] (ticket M4-09)
-//! to a relative residual of
-//! [`SOLVER_TOLERANCE`] ([`EnergyBalance::substep`]); the global energy
-//! budget of a sub-step then closes to about 10⁻⁶ W/m². The matrix is the
-//! same in every sub-step (the albedo enters only the right-hand side), so
-//! its hierarchy is built once ([`EnergyBalance::new`]). Backward Euler
-//! damps the seasonal
-//! harmonic of land, whose time constant is about a month, by about 3 %
-//! with these sub-steps (by 10 % with steps of a month). The monthly mean
-//! temperature is the trapezoidal mean of the values at the ends of the
-//! sub-steps ([`EnergyBalance::month`]).
+//! (`α_i` the albedo of the month; `H_i(T) = C_i T` on land) by Newton's
+//! method on the pieces of the enthalpy (ticket M4-11): from `T* = T`, each
+//! iteration takes the slope `c_i` of the piece that holds `T*_i` and
+//! solves the linear system
+//!
+//! ```text
+//! a_i (c_i/Δt + B) T'_i + D Σ_j w_ij (T'_i − T'_j) = a_i (s_i/Δt + Q_i (1 − α_i) − A + B T₀)
+//! ```
+//!
+//! with `s_i = c_i T_i` where `T*_i` lies in the piece of `T_i` and
+//! `s_i = c_i T*_i − (H_i(T*_i) − H_i(T_i))` otherwise (the linearisation of
+//! the enthalpy at `T*`, the same in exact arithmetic), until no cell has
+//! left the piece it was solved in, when the step is solved exactly (L.
+//! Brugnano & V. Casulli 2008, "Iterative solution of piecewise linear
+//! systems", SIAM J. Sci. Comput. 30, 463–472, Lemma 3), or after
+//! [`ENTHALPY_ITERATIONS`]. For a system `q(x) + T x = b` with `T` a
+//! Stieltjes matrix (here `a B + D L`) and `q` a non-decreasing piecewise
+//! linear diagonal function, Brugnano & Casulli prove for `q = max{0, x}`
+//! that the iterates decrease from the second on and stop after finitely
+//! many steps (their Theorem 2; "in practice … convergence to the exact
+//! solution can be obtained in just a few iterations", their Remark 2);
+//! the convex `H` is a sum of such terms with non-negative weights. A
+//! sub-step whose cells stay within their pieces takes one solve: where no
+//! ocean cell lies below `T_m` it is the system of ticket M4-02, bit for
+//! bit. Each is solved by the conjugate gradient method preconditioned by
+//! the multigrid of [`crate::multigrid`] (ticket M4-09) to a relative
+//! residual of [`SOLVER_TOLERANCE`] ([`EnergyBalance::substep`]), the
+//! hierarchy of the matrix of open water and land built once
+//! ([`EnergyBalance::new`]); under ice only the diagonal changes, and the
+//! iteration's matrix gets coarse levels of its own on the same aggregates
+//! ([`Multigrid::with_prolongators_of`]), kept for the month's next
+//! sub-steps in the same pieces. Within a month each sub-step but the
+//! first starts its iteration from the pieces of `T + (T − T_before)`, the
+//! end that the sub-step before predicts (at that point, where they differ
+//! from the start's): the same step, in fewer iterations (2.65 a sub-step
+//! instead of 3.16 for the coupled sea surface of Earth's world of 10,000
+//! cells, ticket M4-11). The
+//! storage is accounted as `a (H(T') − H(T))/Δt`, so the global energy
+//! budget of a sub-step, the latent heat included, closes to about
+//! 10⁻⁶ W/m². Backward Euler damps the seasonal harmonic of land, whose
+//! time constant is about a month, by about 3 % with these sub-steps (by
+//! 10 % with steps of a month). The monthly mean temperature is the
+//! trapezoidal mean of the values at the ends of the sub-steps
+//! ([`EnergyBalance::month`]).
 //!
 //! # The periodic state
 //!
@@ -206,6 +273,34 @@
 //! ocean forget its start: planets of 3,650-day years at 8 h, 0.1 bar and
 //! 2,500 W/m² alternated between two years by up to 15 K at the polar sea,
 //! though their own years have a stable periodic state (ticket M4-15).
+//!
+//! **Cells held by the ice** (ticket M4-11). The step keeps each cell's
+//! seasonal cycle and shifts it; under sea ice the seasonal cycle depends
+//! on the temperature (the heat capacity of each piece of the enthalpy:
+//! a sea that freezes over swings by tens of kelvins, an open one by a
+//! few), so a shift is not that cell's next year. On thin, fast planets of
+//! short years (corners 16–19 and 48–51 of the bounds tests: 8-hour days, a
+//! 90-day year, 2,500 W/m², 0.1 bar; 1,000 cells, seed 3) the step moved a
+//! polar sea that was open the year round 25 K down into the ice, and the
+//! next year, frozen, 19 K back up: the years swung by 5 to 99 K for the
+//! 100 years, while the model's own years settle in 73 (corner 16) to 253
+//! (corner 49). Weighing the drift by the year's energy, or leaving such
+//! cells out of the step after it was solved, did not settle them (the
+//! open neighbours were still solved with the frozen cells shifted). So the
+//! step holds the ocean cells whose sea freezes over in the year (the start
+//! of a sub-step or the end of the year below `T_f`, full ice) where they
+//! are, `δ = 0`, and solves the others with them held, their rows and
+//! columns out of the operator (Dirichlet). A held cell reaches its
+//! periodic state by its own years, quickly where full ice leaves it the
+//! small heat capacity of the air; a sea that only enters the ramp is
+//! stepped as before, as land and every planet without sea ice are, bit
+//! for bit. Holding every cell that leaves open water (below `T_m`) held
+//! too the seas that dip into the ramp for a few weeks, which remember
+//! their start for years: corner 49 then took 116 years and corners 48
+//! and 50 57 and 62; holding those below `T_f`,
+//! the eight corners settle, corner 16 in 44 years (10 before the sea ice)
+//! and the others in 8 to 14. Earth's energy balance in 16 years (40,000
+//! cells; 7 before the sea ice).
 //!
 //! The step is solved by the iteration of the warm start,
 //! `δ ← (B a + D L)⁻¹ [a C φ (y − x) / P + a (S(T + δ) − S(T))]` from
@@ -323,6 +418,23 @@
 //!   climate in transition, and the Climate stage reports it as a warning
 //!   (tickets M4-07, M4-16).
 //!
+//! The sea ice of ticket M4-11 adds three, accepted with the owner there
+//! (follow-up ticket M4-29), all from the cells that the step holds
+//! ("Cells held by the ice" above):
+//!
+//! - Earth's periodic state lies 6.2 × 10⁻⁴ K from its state run to
+//!   10⁻⁷ K on 40,000 cells (5.2 × 10⁻⁴ K on 10,000; 9.8 × 10⁻⁵ K before),
+//!   the bound of the tests raised from 3 × 10⁻⁴ to 10⁻³ K (1.5 × 10⁻³ K for
+//!   the coupled loop, [`super::coupling`]).
+//! - The thin, fast planets take longer: on 10,000 cells 8 h at 0.1 bar
+//!   and 45° 80 years and 90° 50 (11 and 15 in the prototype of ticket
+//!   M4-15), 24 h at 0.5 atm and 90° 48 and 56 years at 1,370 and
+//!   1,375 W/m²; corner 16 of the bounds tests 44.
+//! - 8 h at 0.1 bar and 60° on 10,000 cells does not settle within
+//!   [`MAX_YEARS`] (a last change of 8.6 K; its own years settle in 309):
+//!   its equatorial sea dips into the ramp of the ice in some years and not
+//!   in others, and the step swings it by up to 9 K.
+//!
 //! # Earth calibration
 //!
 //! `A` and `D` for Earth are calibrated provisionally, until ticket M4-08
@@ -346,8 +458,15 @@
 //! the `P₂` form, 0.2990 with the law before the fit;
 //! [`EnergyBalanceParams::EARTH_OLR_AT_FREEZING_W_M2`],
 //! [`EnergyBalanceParams::EARTH_DIFFUSION_W_M2_K`]). A change of 1 W/m² in
-//! `A` moves the mean by 0.95 K, of 0.01 in `D` the `P₂` coefficient by
-//! 0.56 K.
+//! `A` moved the mean by 0.95 K, of 0.01 in `D` the `P₂` coefficient by
+//! 0.56 K. With the sea ice (ticket M4-11) the same `A` and `D⊕` give
+//! 289.07 K and −26.36 K: the frozen caps swing through the seasons, their
+//! summers warmer and freer of ice. Fitted again in the same way,
+//! `A` = 204.0 W/m² and `D⊕` = 0.543 W m⁻² K⁻¹ give a `P₂` coefficient of
+//! −28.01 K and a mean surface temperature of 288.01 K, every 10° band
+//! within 3.1 K of the fit; a change of
+//! 1 W/m² in `A` now moves the mean by 0.68 K, of 0.01 in `D` the `P₂`
+//! coefficient by 0.42 K.
 //!
 //! # Limitations
 //!
@@ -370,8 +489,22 @@
 //!   there are no clouds of their own, so a planet of another obliquity or
 //!   rotation keeps Earth's clouds as a function of the sun. The albedo of
 //!   snow and ice does not depend on the zenith angle.
-//! - Sea ice keeps the mixed layer's heat capacity, so a frozen ocean has
-//!   too small a seasonal range.
+//! - Sea ice (ticket M4-11) has no thickness: the latent heat `L_ice` of
+//!   the ramp is fixed, multi-year ice is no thicker, the ice conducts no
+//!   heat from the sea below and does not move. The seasonal range of the
+//!   frozen polar sea, like that of the polar land, stays below the
+//!   observed, about 30–35 K over the central Arctic Ocean (winter monthly
+//!   means of about −30 to −35 °C, summers near 0 °C over melting ice; the
+//!   figure of ticket M4-11, to be confirmed against a cited climatology in
+//!   follow-up ticket M4-28): a single layer with diffusion keeps the
+//!   winter cap warmer (no winter inversion) and nothing holds the summer
+//!   at the melting point. The thermodynamic sea ice of T. J. W.
+//!   Wagner & I. Eisenman (2015, "How climate model complexity influences
+//!   sea ice stability", J. Climate 28, 3998–4014), with the same
+//!   diffusion, gives the pole about 20 K (their Fig. 2). And the ice melts
+//!   away each summer: the northern polar sea of the Earth-parameter world
+//!   is free of ice in September, where the real Arctic keeps its perennial
+//!   ice (follow-up M4-28).
 //! - `D` does not depend on latitude, so the tropics are not as flat as
 //!   the Hadley cells make them (NCC81 p. 97); the ocean's heat transport
 //!   is part of `D` (the model with currents of ticket M4-05 carries it
@@ -384,9 +517,14 @@
 //!   year on 650,000; ticket M4-02). The multigrid's iterations hardly
 //!   depend on the grid: per model year 0.24 s on 10,000 cells, 0.96 s on
 //!   40,000, 4.8 s on 160,000 and 23 s on 650,000 (release; ticket M4-09).
-//!   Earth's periodic state takes 3.1 minutes on 650,000 cells, 7 years and
+//!   Earth's periodic state took 3.1 minutes on 650,000 cells, 7 years and
 //!   their balance steps (4.0 minutes and 11 years with the annual
-//!   correction of ticket M4-02; ticket M4-15).
+//!   correction of ticket M4-02; ticket M4-15). These are the times before
+//!   the sea ice: under ice a sub-step takes several Newton iterations
+//!   (at most 5 on Earth's 10,000 cells, from a year's warm start), each
+//!   solving a matrix of its own, and Earth takes 16 years instead of 7
+//!   (40,000 cells); the Climate stage takes about 6 times as long as
+//!   before (ticket M4-11; [`super`], "Cost"; follow-up M4-29).
 //!
 //! Everything runs sequentially over the cells in index order; the one
 //! transcendental function, the exponential of [`EnergyBalance::memory`],
@@ -400,6 +538,7 @@ use kuniumi_world::PlanetParams;
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use crate::multigrid::{self, Multigrid};
 use crate::operators::{Laplacian, SOLVER_MAX_ITERATIONS, Solve};
+use crate::sparse::SparseMatrix;
 
 /// Sub-steps of each month (module documentation, "Time stepping").
 pub const SUBSTEPS_PER_MONTH: usize = 4;
@@ -446,6 +585,32 @@ pub const STEP_DAMPING_HALVINGS: u32 = 6;
 /// it.
 pub(crate) const BALANCE_SOLVER_TOLERANCE: f64 = 1e-6;
 
+/// The most Newton iterations of a sub-step (module documentation, "Time
+/// stepping"): 50. The iteration stops when no cell has changed the piece
+/// of its enthalpy, at which point the step is solved exactly; for the
+/// energy balance it does so after finitely many iterations (Brugnano &
+/// Casulli 2008), a few in practice.
+pub const ENTHALPY_ITERATIONS: u32 = 50;
+
+/// The hierarchy of the last sub-step's matrix under ice and the pieces it
+/// was made for, which the month's next sub-step takes again where its
+/// cells start in the same pieces ([`EnergyBalance::substep_from`]).
+pub(crate) type IcedHierarchy = Option<(Vec<Piece>, Multigrid)>;
+
+/// The piece of the enthalpy of an ocean cell that holds a temperature
+/// (module documentation, "Sea ice"): each has its own heat capacity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Piece {
+    /// Below `T_f`: full ice, the column of air over it (`C_air`).
+    Frozen,
+    /// From `T_f` to below `T_m`: the ramp, where ice spreads over the cell
+    /// (`C_ice`).
+    Ramp,
+    /// From `T_m` on: open water (`C_ocean`); every land cell (its own
+    /// heat capacity).
+    Open,
+}
+
 /// The parameters of the energy balance, SI (module documentation, "The
 /// model", for the sources). [`EnergyBalanceParams::earth`] gives Earth's,
 /// [`EnergyBalanceParams::for_planet`] those of any planet in the v1
@@ -491,18 +656,25 @@ pub struct EnergyBalanceParams {
     /// `Γ`, the decrease of temperature with height on land (K/m);
     /// 6.5 × 10⁻³ K/m.
     pub lapse_rate_k_m: f64,
+    /// `L_ice`, the latent heat of the sea ice that covers an ocean cell
+    /// across the ramp from `T_m` to `T_f` (J/m², not negative);
+    /// [`SEA_ICE_LATENT_HEAT_J_M2`](Self::SEA_ICE_LATENT_HEAT_J_M2) (module
+    /// documentation, "Sea ice").
+    pub sea_ice_latent_heat_j_m2: f64,
 }
 
 impl EnergyBalanceParams {
-    /// Earth's `A` (W/m²): 202.8, calibrated with the zenith angle law
-    /// (module documentation, "Earth calibration"; 202.7 with the `P₂`
-    /// form). North & Coakley (1979) fitted 203.3 W/m².
-    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 202.8;
+    /// Earth's `A` (W/m²): 204.0, calibrated with the sea ice (module
+    /// documentation, "Earth calibration"; 202.8 with the zenith angle law
+    /// before it, 202.7 with the `P₂` form). North & Coakley (1979) fitted
+    /// 203.3 W/m².
+    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 204.0;
 
-    /// Earth's `D` (W m⁻² K⁻¹): 0.579, calibrated with the zenith angle law
-    /// (module documentation, "Earth calibration"; 0.583 with the `P₂`
-    /// form). Williams & Kasting (1997) used 0.58, NCC81 0.649.
-    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.579;
+    /// Earth's `D` (W m⁻² K⁻¹): 0.543, calibrated with the sea ice (module
+    /// documentation, "Earth calibration"; 0.579 with the zenith angle law
+    /// before it, 0.583 with the `P₂` form). Williams & Kasting (1997) used
+    /// 0.58, NCC81 0.649.
+    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.543;
 
     /// `B` (W m⁻² K⁻¹): North & Coakley (1979), NCC81 p. 93.
     pub const OLR_SLOPE_W_M2_K: f64 = 2.09;
@@ -545,6 +717,14 @@ impl EnergyBalanceParams {
 
     /// `Γ` (K/m): 6.5 K/km.
     pub const LAPSE_RATE_K_M: f64 = 6.5e-3;
+
+    /// `L_ice` (J/m²): 3.79 × 10⁸, which gives Earth's ocean in the ramp
+    /// the heat capacity `C_air + L_ice / (T_m − T_f)` = 4.83 × 10⁷
+    /// J m⁻² K⁻¹, the `C_i = 9.2 C_l` of North, Mengel & Short (1983), with
+    /// `C_l` = 5.25 × 10⁶ J m⁻² K⁻¹ (as Williams & Kasting 1997 report
+    /// them): the latent heat of 1.24 m of sea ice (module documentation,
+    /// "Sea ice").
+    pub const SEA_ICE_LATENT_HEAT_J_M2: f64 = 3.79e8;
 
     /// Earth's parameters: [`for_planet`](Self::for_planet) of
     /// [`PlanetParams::earth`].
@@ -597,6 +777,63 @@ impl EnergyBalanceParams {
             melting_temperature_k: Self::MELTING_TEMPERATURE_K,
             frozen_temperature_k: Self::FROZEN_TEMPERATURE_K,
             lapse_rate_k_m: Self::LAPSE_RATE_K_M,
+            sea_ice_latent_heat_j_m2: Self::SEA_ICE_LATENT_HEAT_J_M2,
+        }
+    }
+
+    /// `C_ice`, the heat capacity of an ocean cell in the ramp of the ice
+    /// (J m⁻² K⁻¹): `C_air + L_ice / (T_m − T_f)`, the column of air and
+    /// the latent heat of the ice spread over the ramp; Earth 4.83 × 10⁷
+    /// (module documentation, "Sea ice").
+    pub fn sea_ice_heat_capacity_j_m2_k(&self) -> f64 {
+        self.land_heat_capacity_j_m2_k
+            + self.sea_ice_latent_heat_j_m2
+                / (self.melting_temperature_k - self.frozen_temperature_k)
+    }
+
+    /// The piece of the enthalpy of an ocean cell that holds the
+    /// temperature `T` (K): open water from `T_m` on, the ramp from `T_f`,
+    /// full ice below.
+    pub(crate) fn ocean_piece(&self, temperature_k: f64) -> Piece {
+        if temperature_k >= self.melting_temperature_k {
+            Piece::Open
+        } else if temperature_k >= self.frozen_temperature_k {
+            Piece::Ramp
+        } else {
+            Piece::Frozen
+        }
+    }
+
+    /// The heat capacity of an ocean cell in the piece `piece`
+    /// (J m⁻² K⁻¹): `C_ocean`, `C_ice` or `C_air`.
+    pub(crate) fn piece_heat_capacity_j_m2_k(&self, piece: Piece) -> f64 {
+        match piece {
+            Piece::Open => self.ocean_heat_capacity_j_m2_k,
+            Piece::Ramp => self.sea_ice_heat_capacity_j_m2_k(),
+            Piece::Frozen => self.land_heat_capacity_j_m2_k,
+        }
+    }
+
+    /// The heat capacity `dH/dT` of an ocean cell at the temperature `T`
+    /// (K), in J m⁻² K⁻¹: `C_ocean` from `T_m` on, `C_ice` from `T_f`,
+    /// `C_air` below (module documentation, "Sea ice").
+    pub fn ocean_heat_capacity_at_j_m2_k(&self, temperature_k: f64) -> f64 {
+        self.piece_heat_capacity_j_m2_k(self.ocean_piece(temperature_k))
+    }
+
+    /// The enthalpy `H(T)` of an ocean cell at the temperature `T` (K), in
+    /// J/m², 0 at `T_m`: continuous and piecewise linear, with the slopes
+    /// of [`ocean_heat_capacity_at_j_m2_k`](Self::ocean_heat_capacity_at_j_m2_k)
+    /// (module documentation, "Sea ice").
+    pub fn ocean_enthalpy_j_m2(&self, temperature_k: f64) -> f64 {
+        let (melting, frozen) = (self.melting_temperature_k, self.frozen_temperature_k);
+        match self.ocean_piece(temperature_k) {
+            Piece::Open => self.ocean_heat_capacity_j_m2_k * (temperature_k - melting),
+            Piece::Ramp => -(self.sea_ice_heat_capacity_j_m2_k() * (melting - temperature_k)),
+            Piece::Frozen => {
+                -(self.sea_ice_heat_capacity_j_m2_k() * (melting - frozen))
+                    - self.land_heat_capacity_j_m2_k * (frozen - temperature_k)
+            }
         }
     }
 
@@ -640,7 +877,7 @@ impl EnergyBalanceParams {
 /// The global energy budget of one sub-step ([`EnergyBalance::substep`]),
 /// each term the mean over the sphere (W/m²). The diffusion moves heat
 /// without creating it, so `storage = absorbed − emitted` up to the
-/// solver's tolerance.
+/// solver's tolerance where the step `settled`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Budget {
     /// Sunlight absorbed, `Q (1 − α)` with the albedo of the step.
@@ -648,10 +885,20 @@ pub struct Budget {
     /// Longwave radiation emitted at the end of the step,
     /// `A + B (T' − T₀)`.
     pub emitted_w_m2: f64,
-    /// Heat stored, `C (T' − T) / Δt`.
+    /// Heat stored, `(H(T') − H(T)) / Δt`: `C (T' − T) / Δt` on land and
+    /// in open water, the latent heat of the sea ice included (module
+    /// documentation, "Sea ice").
     pub storage_w_m2: f64,
-    /// What the solve did.
+    /// What the last solve did.
     pub solve: Solve,
+    /// The Newton iterations of the step, one solve each (module
+    /// documentation, "Time stepping"): 1 where no cell left the piece of
+    /// its enthalpy, as on a planet without sea ice.
+    pub iterations: u32,
+    /// Whether the last iteration left every cell in the piece it was
+    /// solved in, so that the step is exact; otherwise it stopped after
+    /// [`ENTHALPY_ITERATIONS`].
+    pub settled: bool,
 }
 
 /// The periodic state of the energy balance
@@ -694,6 +941,11 @@ pub struct EnergyBalance {
     /// The multigrid of the sub-step's matrix `a (C/Δt + B) + D L`, which
     /// holds the matrix.
     step: Multigrid,
+    /// The diagonal of the sub-step's matrix of each cell were it an ocean
+    /// cell in the ramp of the ice (`C_ice` for `C`) and under full ice
+    /// (`C_air`), as the matrix forms its own (module documentation, "Time
+    /// stepping").
+    ice_diagonals: [Vec<f64>; 2],
     /// `a C φ(B P / C) / P` of each cell, the weight of a year's drift in
     /// the balance step (module documentation, "The periodic state").
     drift_weight: Vec<f64>,
@@ -714,7 +966,9 @@ impl EnergyBalance {
     ///
     /// If `heights_m` or a month of `zenith_cosine` does not hold one value
     /// per cell, if a height or the sea level is not finite, if the year is
-    /// not finite and positive, or if a cosine lies outside `[0, 1]`.
+    /// not finite and positive, if a cosine lies outside `[0, 1]`, or if the
+    /// latent heat of the sea ice is not finite and non-negative (the
+    /// enthalpy would not be convex).
     pub fn new(
         params: &EnergyBalanceParams,
         grid: &SphereGrid,
@@ -738,6 +992,11 @@ impl EnergyBalance {
         assert!(
             orbital_period_s > 0.0 && orbital_period_s.is_finite(),
             "EnergyBalance needs a finite positive year, got {orbital_period_s}"
+        );
+        let latent = params.sea_ice_latent_heat_j_m2;
+        assert!(
+            latent >= 0.0 && latent.is_finite(),
+            "EnergyBalance needs a finite, non-negative latent heat of the sea ice, got {latent}"
         );
         for (k, month) in zenith_cosine.iter().enumerate() {
             assert_eq!(
@@ -786,6 +1045,13 @@ impl EnergyBalance {
             .map(|i| areas_sr[i] * (heat_capacity_j_m2_k[i] / substep_s + b))
             .collect();
         let step = Multigrid::new(laplacian.matrix(&mass, params.diffusion_w_m2_k));
+        let ice_diagonals = [Piece::Ramp, Piece::Frozen].map(|piece| {
+            let c = params.piece_heat_capacity_j_m2_k(piece);
+            let sums = laplacian.weight_sums();
+            (0..n)
+                .map(|i| areas_sr[i] * (c / substep_s + b) + params.diffusion_w_m2_k * sums[i])
+                .collect()
+        });
         let drift_weight = (0..n)
             .map(|i| {
                 let c = heat_capacity_j_m2_k[i];
@@ -801,6 +1067,7 @@ impl EnergyBalance {
             free_albedo,
             elevation_m,
             step,
+            ice_diagonals,
             drift_weight,
             substep_s,
         }
@@ -844,9 +1111,95 @@ impl EnergyBalance {
         &self.ocean
     }
 
-    /// The heat capacity of each cell (J m⁻² K⁻¹).
+    /// The heat capacity of each cell (J m⁻² K⁻¹): that of land, and that
+    /// of open water for the ocean (under sea ice it is smaller,
+    /// [`EnergyBalanceParams::ocean_heat_capacity_at_j_m2_k`]).
     pub fn heat_capacity_j_m2_k(&self) -> &[f64] {
         &self.heat_capacity_j_m2_k
+    }
+
+    /// The heat stored per unit area (J/m², 0 at `T_m`) of each cell at the
+    /// sea-level temperatures `sea_level_k` (K): the enthalpy `H(T)` of an
+    /// ocean cell ([`EnergyBalanceParams::ocean_enthalpy_j_m2`]),
+    /// `C (T − T_m)` of land.
+    ///
+    /// # Panics
+    ///
+    /// If `sea_level_k` does not hold one value per cell.
+    pub fn enthalpy_j_m2(&self, sea_level_k: &[f64]) -> Vec<f64> {
+        assert_eq!(sea_level_k.len(), self.len(), "one temperature per cell");
+        (0..self.len())
+            .map(|i| self.cell_enthalpy_j_m2(i, sea_level_k[i]))
+            .collect()
+    }
+
+    /// The enthalpy (J/m², 0 at `T_m`) of cell `i` at the sea-level
+    /// temperature `T` (K).
+    fn cell_enthalpy_j_m2(&self, i: usize, temperature_k: f64) -> f64 {
+        if self.ocean[i] {
+            self.params.ocean_enthalpy_j_m2(temperature_k)
+        } else {
+            self.heat_capacity_j_m2_k[i] * (temperature_k - self.params.melting_temperature_k)
+        }
+    }
+
+    /// The piece of the enthalpy of each cell at the sea-level
+    /// temperatures `sea_level_k` (K), [`Piece::Open`] for land, into
+    /// `pieces`.
+    pub(crate) fn pieces_into(&self, sea_level_k: &[f64], pieces: &mut Vec<Piece>) {
+        pieces.clear();
+        pieces.extend((0..self.len()).map(|i| {
+            if self.ocean[i] {
+                self.params.ocean_piece(sea_level_k[i])
+            } else {
+                Piece::Open
+            }
+        }));
+    }
+
+    /// The heat capacity (J m⁻² K⁻¹) of cell `i` in the piece `piece`: its
+    /// own on land and in open water.
+    pub(crate) fn capacity_in(&self, i: usize, piece: Piece) -> f64 {
+        if self.ocean[i] && piece != Piece::Open {
+            self.params.piece_heat_capacity_j_m2_k(piece)
+        } else {
+            self.heat_capacity_j_m2_k[i]
+        }
+    }
+
+    /// The storage term of the right-hand side of a Newton iteration of a
+    /// sub-step for cell `i` (J/m², divided by `Δt` there): from the
+    /// sub-step's start `T` in the piece `start`, the linearisation of the
+    /// enthalpy at the iterate `T*` in the piece `piece` with the slope
+    /// `c`, `c T* − (H(T*) − H(T))`; `c T` where both lie in one piece, the
+    /// same in exact arithmetic (module documentation, "Time stepping").
+    pub(crate) fn storage_term(
+        &self,
+        i: usize,
+        (start, start_k): (Piece, f64),
+        (piece, iterate_k): (Piece, f64),
+        c: f64,
+    ) -> f64 {
+        if piece == start {
+            c * start_k
+        } else {
+            c * iterate_k
+                - (self.cell_enthalpy_j_m2(i, iterate_k) - self.cell_enthalpy_j_m2(i, start_k))
+        }
+    }
+
+    /// The heat stored per unit area by cell `i` from `T` to `T'` (J/m²):
+    /// `C (T' − T)` on land and in open water at both ends, the difference
+    /// of the enthalpy otherwise.
+    pub(crate) fn stored_j_m2(&self, i: usize, start_k: f64, end_k: f64) -> f64 {
+        let open = !self.ocean[i]
+            || (self.params.ocean_piece(start_k) == Piece::Open
+                && self.params.ocean_piece(end_k) == Piece::Open);
+        if open {
+            self.heat_capacity_j_m2_k[i] * (end_k - start_k)
+        } else {
+            self.cell_enthalpy_j_m2(i, end_k) - self.cell_enthalpy_j_m2(i, start_k)
+        }
     }
 
     /// The length of a sub-step (s): the year over 48.
@@ -1026,6 +1379,23 @@ impl EnergyBalance {
         temperature_k: &mut [f64],
         insolation_w_m2: &[f64],
     ) -> Budget {
+        self.substep_from(month, temperature_k, insolation_w_m2, (&mut None, None))
+    }
+
+    /// [`substep`](Self::substep), its Newton iteration started from the
+    /// pieces of `guess` (K, sea level, one per cell; module documentation,
+    /// "Time stepping") where they differ from those of the start, at
+    /// `guess` itself; from the start's otherwise, as `substep`; and the
+    /// hierarchy of a matrix under ice taken from `system` where it was
+    /// made for the same pieces (and kept there). The step it solves is
+    /// the same: only the iterations to it differ.
+    pub(crate) fn substep_from(
+        &self,
+        month: usize,
+        temperature_k: &mut [f64],
+        insolation_w_m2: &[f64],
+        (system, guess): (&mut IcedHierarchy, Option<&[f64]>),
+    ) -> Budget {
         let n = self.len();
         assert!(month < MONTHS, "a month is 0 to 11, got {month}");
         assert_eq!(temperature_k.len(), n, "one temperature per cell");
@@ -1034,30 +1404,69 @@ impl EnergyBalance {
         let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
         let dt = self.substep_s;
         let albedos = self.albedos(month, temperature_k);
-        let mut rhs = Vec::with_capacity(n);
         let mut absorbed = Vec::with_capacity(n);
         for i in 0..n {
-            let c = self.heat_capacity_j_m2_k[i];
-            let q = insolation_w_m2[i] * (1.0 - albedos[i]);
-            rhs.push(self.areas_sr[i] * (c * temperature_k[i] / dt + q - a + b * ZERO_CELSIUS_K));
-            absorbed.push(q);
+            absorbed.push(insolation_w_m2[i] * (1.0 - albedos[i]));
         }
         let before = temperature_k.to_vec();
-        let solve = multigrid::conjugate_gradient(
-            self.step.matrix(),
-            &self.step,
-            &rhs,
-            SOLVER_TOLERANCE,
-            SOLVER_MAX_ITERATIONS,
-            temperature_k,
-        );
+        let mut start = Vec::with_capacity(n);
+        self.pieces_into(&before, &mut start);
+        let mut pieces = start.clone();
+        let mut next = Vec::with_capacity(n);
+        if let Some(guess) = guess {
+            assert_eq!(guess.len(), n, "one guess per cell");
+            self.pieces_into(guess, &mut next);
+            if next != start {
+                core::mem::swap(&mut pieces, &mut next);
+                temperature_k.copy_from_slice(guess);
+            }
+        }
+        let mut rhs = vec![0.0; n];
+        let mut iterations = 0;
+        let (solve, settled) = loop {
+            iterations += 1;
+            for i in 0..n {
+                let c = self.capacity_in(i, pieces[i]);
+                let stored =
+                    self.storage_term(i, (start[i], before[i]), (pieces[i], temperature_k[i]), c);
+                rhs[i] = self.areas_sr[i] * (stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K);
+            }
+            let hierarchy = if pieces.iter().all(|&p| p == Piece::Open) {
+                &self.step
+            } else {
+                if system.as_ref().is_none_or(|(made, _)| *made != pieces) {
+                    let matrix = self.step.matrix().with_diagonal(self.diagonal_in(&pieces));
+                    *system = Some((
+                        pieces.clone(),
+                        Multigrid::with_prolongators_of(matrix, &self.step),
+                    ));
+                }
+                &system.as_ref().expect("the system was just made").1
+            };
+            let solve = multigrid::conjugate_gradient(
+                hierarchy.matrix(),
+                hierarchy,
+                &rhs,
+                SOLVER_TOLERANCE,
+                SOLVER_MAX_ITERATIONS,
+                temperature_k,
+            );
+            self.pieces_into(temperature_k, &mut next);
+            if next == pieces {
+                break (solve, true);
+            }
+            if iterations >= ENTHALPY_ITERATIONS {
+                break (solve, false);
+            }
+            core::mem::swap(&mut pieces, &mut next);
+        };
         let (mut area, mut gained, mut emitted, mut stored) = (0.0, 0.0, 0.0, 0.0);
         for i in 0..n {
             let s = self.areas_sr[i];
             area += s;
             gained += s * absorbed[i];
             emitted += s * (a + b * (temperature_k[i] - ZERO_CELSIUS_K));
-            stored += s * self.heat_capacity_j_m2_k[i] * (temperature_k[i] - before[i]) / dt;
+            stored += s * self.stored_j_m2(i, before[i], temperature_k[i]) / dt;
         }
         debug_assert!(
             temperature_k.iter().all(|t| t.is_finite()),
@@ -1068,7 +1477,25 @@ impl EnergyBalance {
             emitted_w_m2: emitted / area,
             storage_w_m2: stored / area,
             solve,
+            iterations,
+            settled,
         }
+    }
+
+    /// The diagonal of the sub-step's matrix with the cells in the pieces
+    /// `pieces`: the matrix's own (of open water and land) where a cell is
+    /// [`Piece::Open`], that with `C_ice` or `C_air` in the mass where it
+    /// is in the ramp or under full ice (module documentation, "Time
+    /// stepping").
+    fn diagonal_in(&self, pieces: &[Piece]) -> Vec<f64> {
+        let own = self.step.matrix().diagonal();
+        (0..self.len())
+            .map(|i| match pieces[i] {
+                Piece::Open => own[i],
+                Piece::Ramp => self.ice_diagonals[0][i],
+                Piece::Frozen => self.ice_diagonals[1][i],
+            })
+            .collect()
     }
 
     /// Month `month` (0 to 11) of [`SUBSTEPS_PER_MONTH`] sub-steps from the
@@ -1100,12 +1527,24 @@ impl EnergyBalance {
     ) -> Vec<f64> {
         check_starts(starts);
         let mut sum: Vec<f64> = temperature_k.iter().map(|t| 0.5 * t).collect();
+        // The start of the sub-step before, whose change predicts the
+        // pieces of the next sub-step's end.
+        let mut previous: Option<Vec<f64>> = None;
+        // The hierarchy of the last matrix under ice.
+        let mut system = None;
         for step in 0..SUBSTEPS_PER_MONTH {
             if let Some(start) = starts.get_mut(step) {
                 start.clear();
                 start.extend_from_slice(temperature_k);
             }
-            self.substep(month, temperature_k, insolation_w_m2);
+            let guess = previous.as_ref().map(|p| extrapolate(p, temperature_k));
+            previous = Some(temperature_k.to_vec());
+            self.substep_from(
+                month,
+                temperature_k,
+                insolation_w_m2,
+                (&mut system, guess.as_deref()),
+            );
             let weight = if step + 1 == SUBSTEPS_PER_MONTH {
                 0.5
             } else {
@@ -1154,20 +1593,11 @@ impl EnergyBalance {
     ) -> u32 {
         balance_step(
             self,
+            (annual, true),
             start,
             temperature_k,
             substeps,
             insolation_w_m2,
-            |rhs: &[f64], values: &mut [f64]| {
-                multigrid::conjugate_gradient(
-                    annual.matrix(),
-                    annual,
-                    rhs,
-                    BALANCE_SOLVER_TOLERANCE,
-                    SOLVER_MAX_ITERATIONS,
-                    values,
-                );
-            },
         )
     }
 
@@ -1177,6 +1607,18 @@ impl EnergyBalance {
     pub(crate) fn drift(&self, start: &[f64], temperature_k: &[f64]) -> Vec<f64> {
         (0..self.len())
             .map(|i| self.drift_weight[i] * (temperature_k[i] - start[i]))
+            .collect()
+    }
+
+    /// Whether the balance step holds each cell where it is (module
+    /// documentation, "The periodic state"; ticket M4-11): an ocean cell
+    /// whose sea freezes over in the year, the start of one of its
+    /// sub-steps `substeps` (K, sea level; the [`YEAR_SUBSTEPS`] of the
+    /// year) or the year's end `end` below `T_f`.
+    pub(crate) fn held_by_ice(&self, end: &[f64], substeps: &[Vec<f64>]) -> Vec<bool> {
+        let frozen = self.params.frozen_temperature_k;
+        (0..self.len())
+            .map(|i| self.ocean[i] && (end[i] < frozen || substeps.iter().any(|t| t[i] < frozen)))
             .collect()
     }
 
@@ -1242,25 +1684,43 @@ impl EnergyBalance {
 /// energy balance `balance` after a year from `start` to `temperature_k`,
 /// in place, whose sub-steps started at the sea-level temperatures
 /// `substeps` ([`YEAR_SUBSTEPS`] in order) under `insolation_w_m2`: from
-/// `δ = 0`, `δ ← K⁻¹ [w (y − x) + a (S(T + δ) − S(T))]` with
-/// `solve(rhs, values)` solving `K values = rhs` from `values` (`K` the
-/// annual operator of the model, `B a + D L` for the energy balance), until
-/// no cell's `δ` changes by more than [`BALANCE_TOLERANCE_K`] or after
-/// [`BALANCE_ITERATIONS`] solves; then `temperature_k += δ`. Returns the
-/// solves made (0 where the year did not drift).
+/// `δ = 0`, `δ ← K⁻¹ [w (y − x) + a (S(T + δ) − S(T))]` with `K` the
+/// matrix of the multigrid `annual` (the annual operator of the model,
+/// `B a + D L` for the energy balance), solved by the conjugate gradient
+/// method if `symmetric` and BiCGSTAB otherwise, both preconditioned by
+/// `annual`, until no cell's `δ` changes by more than
+/// [`BALANCE_TOLERANCE_K`] or after [`BALANCE_ITERATIONS`] solves; then
+/// `temperature_k += δ`. The ocean cells whose sea freezes over in the
+/// year, below `T_f` ([`EnergyBalance::held_by_ice`]), are held: `δ = 0`
+/// there, the others solved with them held (their rows and columns taken
+/// out of `K`, which still preconditions through `annual`).
+/// Returns the solves made (0 where nothing drifted).
 pub(crate) fn balance_step(
     balance: &EnergyBalance,
+    (annual, symmetric): (&Multigrid, bool),
     start: &[f64],
     temperature_k: &mut [f64],
     substeps: &[Vec<f64>],
     insolation_w_m2: &[Vec<f64>; MONTHS],
-    mut solve: impl FnMut(&[f64], &mut [f64]),
 ) -> u32 {
     let n = balance.len();
-    let drift = balance.drift(start, temperature_k);
+    let held = balance.held_by_ice(temperature_k, substeps);
+    let mut drift = balance.drift(start, temperature_k);
+    for (r, &h) in drift.iter_mut().zip(&held) {
+        if h {
+            *r = 0.0;
+        }
+    }
     if drift.iter().all(|&r| r == 0.0) {
         return 0;
     }
+    let held_matrix;
+    let matrix = if held.iter().any(|&h| h) {
+        held_matrix = without_held(annual.matrix(), &held);
+        &held_matrix
+    } else {
+        annual.matrix()
+    };
     let areas = balance.areas_sr();
     let mut delta = vec![0.0; n];
     let end = temperature_k.to_vec();
@@ -1271,11 +1731,38 @@ pub(crate) fn balance_step(
         if solves > 0 {
             let absorbed = balance.annual_absorbed_w_m2(substeps, &end, &delta, insolation_w_m2);
             for i in 0..n {
-                rhs[i] = drift[i] + areas[i] * (absorbed[i] - base[i]);
+                rhs[i] = if held[i] {
+                    0.0
+                } else {
+                    drift[i] + areas[i] * (absorbed[i] - base[i])
+                };
             }
         }
         let before = delta.clone();
-        solve(&rhs, &mut delta);
+        if symmetric {
+            multigrid::conjugate_gradient(
+                matrix,
+                annual,
+                &rhs,
+                BALANCE_SOLVER_TOLERANCE,
+                SOLVER_MAX_ITERATIONS,
+                &mut delta,
+            );
+        } else {
+            multigrid::bicgstab(
+                matrix,
+                annual,
+                &rhs,
+                BALANCE_SOLVER_TOLERANCE,
+                SOLVER_MAX_ITERATIONS,
+                &mut delta,
+            );
+        }
+        for (d, &h) in delta.iter_mut().zip(&held) {
+            if h {
+                *d = 0.0;
+            }
+        }
         solves += 1;
         if largest_difference_k(&before, &delta) <= BALANCE_TOLERANCE_K {
             break;
@@ -1286,6 +1773,28 @@ pub(crate) fn balance_step(
     }
     debug_assert!(temperature_k.iter().all(|t| t.is_finite()));
     solves
+}
+
+/// `matrix` with the rows and columns of the cells `held` taken out but
+/// for their diagonal: the system of the cells that are not held, those
+/// held at 0 (Dirichlet), and for a held cell `δ_i = rhs_i / K_ii`
+/// (`rhs_i` = 0 in the balance step). Symmetric where `matrix` is.
+pub(crate) fn without_held(matrix: &SparseMatrix, held: &[bool]) -> SparseMatrix {
+    let rows: Vec<Vec<(u32, f64)>> = (0..matrix.len())
+        .map(|i| {
+            let (columns, values) = matrix.row(i);
+            if held[i] {
+                return Vec::new();
+            }
+            columns
+                .iter()
+                .zip(values)
+                .filter(|&(&j, _)| !held[j as usize])
+                .map(|(&j, &v)| (j, v))
+                .collect()
+        })
+        .collect();
+    SparseMatrix::from_rows(matrix.diagonal().to_vec(), &rows)
 }
 
 /// A model of the seasons that [`periodic_run`] runs to a periodic state:
@@ -1505,6 +2014,14 @@ impl StepDamping {
         }
         self.drift_k = Some(drift);
     }
+}
+
+/// `T + (T − T_before)` of each cell: the end of a sub-step from `now` if
+/// it changes as the sub-step before, from `before` to `now`, did; the
+/// guess of the pieces of the next sub-step's Newton iteration (module
+/// documentation, "Time stepping").
+pub(crate) fn extrapolate(before: &[f64], now: &[f64]) -> Vec<f64> {
+    before.iter().zip(now).map(|(b, t)| t + (t - b)).collect()
 }
 
 /// The largest `|b − a|` over every month and cell, in order.

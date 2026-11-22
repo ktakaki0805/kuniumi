@@ -61,7 +61,9 @@ reach its periodic state). The Climate stage adds the monthly and
 annual-mean temperature and precipitation (`temperature_m01` …
 `temperature_m12`, `temperature_annual`, `precipitation_m01` …
 `precipitation_m12`, `precipitation_annual`), the annual-mean wind and the
-ocean currents, in about 11 minutes at 650,000 cells; erosion still runs
+ocean currents, in about 1 minute at 10,000 cells, 4 minutes at 40,000 and
+19 minutes at 160,000 (release; an estimated 1.5 to 2 hours at 650,000,
+see `docs/design-ja.md`, and follow-up ticket M4-29); erosion still runs
 under a uniform rain of 1 m/yr, and its default 1,000 steps take about two
 minutes. While later stages are missing it then exits with code 2, naming
 the first of them. The directory can be read back into the same world

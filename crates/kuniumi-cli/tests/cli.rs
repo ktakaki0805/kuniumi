@@ -560,7 +560,11 @@ fn generate_writes_a_world_that_reads_back() {
 /// unchanged by it. And again by ticket M4-25 (the basins' solve of the
 /// currents preconditioned by the multigrid, world-breaking) after the tests
 /// of `stages::climate` passed and the images of `out/M4-25` were looked
-/// at; the 16 others are unchanged by it.
+/// at; the 16 others are unchanged by it. And again by ticket M4-11 (sea
+/// ice in the energy balance and the sea surface, with `A` and `D` fitted
+/// again, world-breaking) after the tests of `stages::climate` passed and
+/// the images of `out/M4-11` were looked at; the 16 others are unchanged
+/// by it.
 const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("cell_area", 0x3293_5063_C4BF_C82D),
     ("neighbor_count", 0xBCFA_B43E_DA1C_53F6),
@@ -575,36 +579,36 @@ const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("uplift_rate", 0x05E7_9013_D625_1ECB),
     ("trench", 0xA2D4_773C_1D13_3C93),
     ("surface_height", 0xDB1E_0D68_718E_F38C),
-    ("temperature_annual", 0x651D_8A5E_8E32_63E0),
-    ("temperature_m01", 0x5F0F_DA5A_8A6F_93A5),
-    ("temperature_m02", 0x2568_A841_36AD_A0B2),
-    ("temperature_m03", 0x8ACA_FA21_B843_6F39),
-    ("temperature_m04", 0x96AF_1832_5EDF_D225),
-    ("temperature_m05", 0x103B_71C0_CF81_C83E),
-    ("temperature_m06", 0x0BE1_86F3_B46F_5BF0),
-    ("temperature_m07", 0x1E30_2DF8_E6A1_0DE8),
-    ("temperature_m08", 0x529D_26ED_A6BD_5959),
-    ("temperature_m09", 0x965C_63C1_2E00_EF67),
-    ("temperature_m10", 0x0BD9_FD30_9019_A931),
-    ("temperature_m11", 0xED88_6781_F76E_715D),
-    ("temperature_m12", 0xDC10_6E6E_4617_AC19),
-    ("precipitation_annual", 0x9F47_30CC_77D7_241E),
-    ("precipitation_m01", 0xC0F9_2957_2C56_CFD0),
-    ("precipitation_m02", 0x7BAD_67CE_1011_BC2C),
-    ("precipitation_m03", 0x92A9_CAEF_22E6_D8A7),
-    ("precipitation_m04", 0x752C_3B62_EF16_D786),
-    ("precipitation_m05", 0xCAEA_40F7_C590_2CBB),
-    ("precipitation_m06", 0x0C29_2B3E_DAFA_778A),
-    ("precipitation_m07", 0xFCF3_55FD_0B53_C183),
-    ("precipitation_m08", 0xFB46_9861_4C31_F801),
-    ("precipitation_m09", 0xA75B_C624_DA33_CD4C),
-    ("precipitation_m10", 0x3D38_13F8_D86C_9DEA),
-    ("precipitation_m11", 0x8D50_1DBC_E87C_2258),
-    ("precipitation_m12", 0xAF13_6F86_3587_0294),
-    ("wind_east", 0xD6CA_670F_B910_A808),
-    ("wind_north", 0xC3AD_01FC_DFE9_2D64),
-    ("current_east", 0x894E_1BA9_73C0_1150),
-    ("current_north", 0xBCD1_01A9_F4DC_0DFC),
+    ("temperature_annual", 0x5861_2C5C_0969_689B),
+    ("temperature_m01", 0xCC18_D07B_0BA8_B1C5),
+    ("temperature_m02", 0x204B_3F6D_73FD_7BFE),
+    ("temperature_m03", 0xCD67_EF9B_2C8A_C62F),
+    ("temperature_m04", 0x6133_F5F5_0D95_4327),
+    ("temperature_m05", 0x335E_B22A_0E32_4A0B),
+    ("temperature_m06", 0x94B2_D07A_450C_03E2),
+    ("temperature_m07", 0x917C_B4CF_2D8C_5C46),
+    ("temperature_m08", 0x54B6_8DCB_C0EC_F04C),
+    ("temperature_m09", 0x8CC5_6E4C_C03E_9F5B),
+    ("temperature_m10", 0x32D2_7C36_AB9E_95F8),
+    ("temperature_m11", 0xD7F3_83B3_EE94_8CA4),
+    ("temperature_m12", 0x3CBC_3DDC_DB05_94AE),
+    ("precipitation_annual", 0x1C20_545C_CEED_C874),
+    ("precipitation_m01", 0x0DB7_BC58_54DE_CFE2),
+    ("precipitation_m02", 0x56D9_2B69_BF70_C4BD),
+    ("precipitation_m03", 0x6734_4EFE_59A8_4F12),
+    ("precipitation_m04", 0x5019_3D00_B63C_BBE8),
+    ("precipitation_m05", 0x40A2_C1EF_1318_CF26),
+    ("precipitation_m06", 0xCDF2_C457_4247_3092),
+    ("precipitation_m07", 0x392B_4D0D_7316_2E0C),
+    ("precipitation_m08", 0x07FD_6030_37EA_A11D),
+    ("precipitation_m09", 0xCA45_5ECA_5D01_1260),
+    ("precipitation_m10", 0xAE9B_D7EB_09C5_4885),
+    ("precipitation_m11", 0x9F84_411E_9DE2_BC87),
+    ("precipitation_m12", 0xE43B_1097_6EE5_61B3),
+    ("wind_east", 0x6E00_824F_7FB7_7804),
+    ("wind_north", 0x611A_1328_36B9_8259),
+    ("current_east", 0xAFD1_710E_AB16_F734),
+    ("current_north", 0xE124_6B8B_44C9_3AFA),
     ("drainage_area", 0x74B7_97DE_863F_9C2A),
     ("discharge", 0x714B_06C0_204A_48F6),
     ("depression_depth", 0x2128_8731_7CB9_00EB),
@@ -988,27 +992,32 @@ fn generate_reads_the_planet_file_and_the_command_line_overrides_cells() {
 
 #[test]
 fn generate_prints_the_warnings_of_the_stages() {
-    // Corner 64 of the bounds tests in kuniumi-sim (1,500 km, the gravity
-    // of the smallest bulk density, 8-hour days, a 90-day year, 400 W/m², no
-    // water, 10 bar; `lib.rs`, `bound_planets`) at seed 1: its sea surface
-    // coupled with its winds and currents is not periodic after its 100
-    // years on 1,000 cells, a monthly mean changing by about 2.0 K in the
-    // last year (its thermal equator held at −1° all year, the equatorial
-    // upwelling of ticket M4-20; the coupling module, "Convergence"), while
-    // its energy balance and its moisture settle. Since the circulation's
-    // temperatures are bounded at the critical temperature of water (ticket
-    // M4-26) every planet of the bounds tests settles at seed 3, among them
-    // the two that this test took before: Earth at e = 0.99 with the
-    // perihelion at 270° (from ticket M4-23; its monthly winds reached
-    // about 700 m/s) and, before ticket M4-23, a dry planet whose moisture
-    // did not settle (13,000 km, 11 m/s², 240 h, 90 days, e = 0.5,
-    // obliquity 90°, 2,500 W/m², no water, 0.1 bar; tickets M4-22 and
-    // M4-23). One erosion step: the climate does not depend on erosion.
+    // Corner 89 of the bounds tests in kuniumi-sim (13,000 km, the gravity
+    // of the smallest bulk density, 8-hour days, a 10-year orbit,
+    // 2,500 W/m², no water, 10 bar; `lib.rs`, `bound_planets`) at seed 1:
+    // its sea surface coupled with its winds and currents is not periodic
+    // after its 100 years on 1,000 cells, a monthly mean changing by about
+    // 1.3 × 10⁻² K in the last year, while its energy balance and its
+    // moisture settle. Until the sea ice of ticket M4-11, which with the
+    // `A` and `D` fitted again changes every climate, this test took corner
+    // 64 (1,500 km, 400 W/m², 10 bar), whose thermal equator was held at
+    // −1° all year (the equatorial upwelling of ticket M4-20; the coupling
+    // module, "Convergence") and which now settles; of the bounds tests'
+    // planets at seed 1 only corners 16 and 89 do not. Since the
+    // circulation's temperatures are bounded at the critical temperature
+    // of water (ticket M4-26) every planet of the bounds tests settles at
+    // seed 3, among them the two that this test took before corner 64:
+    // Earth at e = 0.99 with the perihelion at 270° (from ticket M4-23; its
+    // monthly winds reached about 700 m/s) and, before ticket M4-23, a dry
+    // planet whose moisture did not settle (13,000 km, 11 m/s², 240 h, 90
+    // days, e = 0.5, obliquity 90°, 2,500 W/m², no water, 0.1 bar; tickets
+    // M4-22 and M4-23). One erosion step: the climate does not depend on
+    // erosion.
     let planet = settings_file(
         "generate_warnings_planet",
-        "[planet]\nradius_m = 1500000.0\nsurface_gravity_m_s2 = 1.2580759108725192\n\
-         rotation_period_s = 28800.0\norbital_period_s = 7776000.0\n\
-         stellar_flux_w_m2 = 400.0\nocean_volume_m3 = 0.0\nsurface_pressure_pa = 1000000.0\n\
+        "[planet]\nradius_m = 13000000.0\nsurface_gravity_m_s2 = 10.90332456089517\n\
+         rotation_period_s = 28800.0\norbital_period_s = 315360000.0\n\
+         stellar_flux_w_m2 = 2500.0\nocean_volume_m3 = 0.0\nsurface_pressure_pa = 1000000.0\n\
          [generation.erosion]\nsteps = 1\n",
     );
     let dir = scratch("generate_warnings");

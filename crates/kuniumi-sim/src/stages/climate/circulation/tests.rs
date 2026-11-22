@@ -1498,7 +1498,11 @@ fn circulation_fingerprint(c: &Circulation) -> u64 {
 /// sunlight at the sub-steps' mean temperatures, world-breaking; was
 /// 0x0812_F5E2_4A6D_4F1C) after the other tests passed and the images of
 /// out/M4-24 were viewed.
-const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x5BCE_AC57_B859_C399;
+/// Recorded again in ticket M4-11 (sea ice in the energy balance and the sea
+/// surface, with `A` and `D` fitted again, world-breaking; was
+/// 0x5BCE_AC57_B859_C399) after the other tests passed and the images of
+/// out/M4-11 were viewed.
+const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0xB25F_4E51_2224_BAC0;
 
 // ---------------------------------------------------------------------------
 // Golden fingerprint.
@@ -1534,4 +1538,8 @@ fn golden_fingerprint_of_earth_circulation() {
 /// were viewed, and in ticket M4-24 (the balance step's sunlight at the
 /// sub-steps' mean temperatures, world-breaking; was 0xD7D2_9D99_F54A_59B3)
 /// after the other tests passed and the images of out/M4-24 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xC953_0269_3247_BAEA;
+/// Recorded again in ticket M4-11 (sea ice in the energy balance and the sea
+/// surface, with `A` and `D` fitted again, world-breaking; was
+/// 0xC953_0269_3247_BAEA) after the other tests passed and the images of
+/// out/M4-11 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x49C7_1EBB_8B4A_CAE8;

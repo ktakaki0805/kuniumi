@@ -593,6 +593,17 @@ mod tests {
     /// years' own state (ticket M4-24; `energy_balance`, "The sub-steps'
     /// temperatures"). With the `P₂` form of the albedo it settled in 10
     /// years.
+    ///
+    /// The sea ice of ticket M4-11 keeps every list empty, measured again
+    /// by a scratch tool of the ticket (which ran the energy balance and the
+    /// coupled sea surface of every planet and read their flags): with the
+    /// balance step weighing the drift of a freezing sea by its energy,
+    /// corners 16–19 and 48–51 (8-hour days, a 90-day year, 2,500 W/m²,
+    /// 0.1 bar) did not settle, the step throwing polar seas between open
+    /// water and full ice from one year to the next (5 to 99 K a year); with
+    /// the cells that freeze over held out of the step every planet settles
+    /// (corner 16 in 44 years, 17–19 in 8 or 9 and 48–51 in 12 to 14;
+    /// `energy_balance`, "The periodic state").
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

@@ -23,6 +23,14 @@ In:
   of the Earth-parameter world are only 0.8–1.3 K colder than the east coasts
   (observed 4–8 K), and the cooling of a coastal cell shows as broad cool
   water (M4-05, Limitations).
+- Found in M4-11 (accepted by the owner as a limit there): with the sea ice
+  the water under ice stays at its freezing point (271.35 K) and the
+  summers of the frozen seas are warmer, so in 45–65° N on the 40,000
+  cells of the Earth-parameter world the eastern sides of the oceans are
+  only 0.53 K warmer than the western sides (1.83 K before M4-11, when the
+  western sides' water cooled below its freezing point; 45–65° S 2.47 K);
+  M4-05's bound of 1 K there was lowered to 0.5 K. A mixed layer with
+  sharp fronts may restore the contrast of the subpolar gyres.
 - A mixed-layer temperature of its own under the atmosphere's, coupled by an
   air–sea heat flux, advected by the currents and cooled by upwelling, with
   the atmosphere diffusing only its own temperature; energy conserved.
@@ -43,7 +51,8 @@ source, the heat capacities of the two layers, the recalibration of `A` and
 
 - [ ] Earth: the subtropical west coasts colder than the east coasts by a
       documented margin closer to the observed 4–8 K; the criteria of M4-02
-      and M4-05 still met.
+      and M4-05 still met, the 45–65° N contrast on 40,000 cells back to at
+      least 1 K (lowered to 0.5 K in M4-11).
 - [ ] Energy conserved per sub-step.
 - [ ] `mise run ci` passes.
 

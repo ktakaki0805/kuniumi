@@ -634,6 +634,16 @@ section: every change after which an existing seed produces a different world
   rows sum to at least zero stay such M-matrices, whose Gauss–Seidel sweeps
   converge however strongly an advection dominates. And
   `ocean::UNSMOOTHED_MAX_ITERATIONS`, 500 (M4-27).
+- Sea ice in the energy balance (`energy_balance`, "Sea ice"; M4-11):
+  `EnergyBalanceParams::sea_ice_latent_heat_j_m2` and
+  `SEA_ICE_LATENT_HEAT_J_M2` (3.79 × 10⁸ J/m², the latent heat of 1.24 m of
+  sea ice), `sea_ice_heat_capacity_j_m2_k` (`C_air + L_ice / 10 K`, Earth
+  4.83 × 10⁷ J m⁻² K⁻¹, the `9.2 C_l` of North, Mengel & Short 1983),
+  `ocean_heat_capacity_at_j_m2_k` and `ocean_enthalpy_j_m2`, the enthalpy
+  of an ocean cell; `EnergyBalance::enthalpy_j_m2`;
+  `energy_balance::ENTHALPY_ITERATIONS` (50); `Budget::iterations` and
+  `Budget::settled`, `SeaSurfaceBudget::iterations` and
+  `SeaSurfaceBudget::settled`, the Newton iterations of a sub-step.
 
 ### Changed
 
@@ -1136,6 +1146,37 @@ section: every change after which an existing seed produces a different world
   year's basin by the first or second solve and settle in the same years
   without warnings, up to 45 % faster. Earth's basins and every basin of
   the bounds tests are still solved by the first, bit for bit (M4-27).
+- A frozen ocean insulates its mixed layer (`energy_balance`, "Sea ice";
+  `sea_surface`, "Sea ice"; M4-11): the heat stored by an ocean cell is an
+  enthalpy of its temperature, with the heat capacity of open water from
+  273.15 K up, the column of air and the latent heat of the ice over the ramp
+  of the ice's albedo (to 263.15 K), and the column of air under full ice;
+  each sub-step is solved by Newton's method on the pieces of the enthalpy
+  (Brugnano & Casulli 2008), exactly, so the global budget, the latent heat
+  included, closes in every sub-step. The currents and the coastal upwelling
+  carry the water under the ice at the freezing point, 271.35 K (no upwelling
+  under ice; the currents' heat melts it). The balance step holds the ocean
+  cells whose year reaches full ice and solves the others with them held. On
+  the Earth-parameter world of seed 1 (40,000 cells) the ocean poleward of 70°
+  N under full ice in its coldest month swings by 28.4 K a year instead of
+  4.5, the land there by 29.6 K instead of 9.2, the frozen ocean poleward of
+  70° S by 22.3 K instead of 3.7 (observed over the central Arctic Ocean about
+  30–35 K; follow-up M4-28). Earth's `A` and `D⊕` fitted again on the same
+  world and to the same targets: the energy balance alone 204.0 W/m² and 0.543
+  W m⁻² K⁻¹ (202.8 and 0.579 before; 288.01 K, `P₂` −28.01 K, every band
+  within 3.2 K), the sea surface with currents 204.1 and 0.486 (202.8 and
+  0.502; its coupled state 287.97 K, `P₂` −28.03 K, every band within 3.6 K).
+  Earth's energy balance is periodic in 16 years instead of 7 and its coupled
+  loop in 17 instead of 12 (40,000 cells), and the Climate stage takes about 6
+  times as long (release: 10,000 cells 8.6 → 54 s, 40,000 cells 40 → 237 s,
+  160,000 cells 215 → 1,124 s). Accepted as limits with the owner (follow-up
+  M4-29): Earth's periodic states lie within 10⁻³ K of their states run to
+  10⁻⁷ K (3 × 10⁻⁴ K before) and its coupled state within 1.5 × 10⁻³ K of its
+  fixed point (10⁻³ K), the slow planets of M4-15 take up to 80 years instead
+  of 40 on 10,000 cells, 8 h at 0.1 bar and 60° on 10,000 cells no longer
+  settles within its 100 years, and in 45–65° N the eastern sides of the
+  oceans are 0.53 K warmer than the western sides instead of 1.83 K (40,000
+  cells; M4-05's bound lowered from 1 K to 0.5 K, follow-up M4-12) (M4-11).
 
 ### Removed
 
@@ -1263,6 +1304,16 @@ section: every change after which an existing seed produces a different world
   4.8 × 10⁻⁶ after its 20,000 iterations (296 s) (M4-27).
 
 ### World-breaking
+
+- M4-11: every world whose ocean cools below 273.15 K changes (sea ice in
+  the energy balance and the sea surface, with `A` and `D⊕` of both fitted
+  again), and through `A` and `D⊕` every other world with an ocean or
+  land: the climate's temperatures, winds, currents and precipitation.
+  The golden values of the energy balance, the circulation, the currents,
+  the sea surface, the moisture, the coupled loops, the Climate stage and
+  the CLI's world's 30 climate fields are recorded again; the
+  insolation's, the other fields, the sea level and the erosion's are
+  unchanged.
 
 - M4-27: the currents of every basin that the smoothed aggregation does not
   solve within 100 iterations change within the solver's tolerance, and

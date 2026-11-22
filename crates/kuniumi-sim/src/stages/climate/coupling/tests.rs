@@ -219,7 +219,11 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
          returned ones",
         t.years, coupled.sea_surface.temperature.years
     );
-    assert!(difference <= 1e-3);
+    // Since the sea ice of ticket M4-11, whose ocean cells that freeze over
+    // the balance step holds, within 1.5 × 10⁻³ K (accepted with the owner;
+    // measured 1.18 × 10⁻³ K on 40,000 cells, 5.63 × 10⁻⁴ K on 10,000;
+    // follow-up M4-29).
+    assert!(difference <= 1.5e-3);
     assert!(winds <= 2e-3);
     assert!(current_difference <= 1e-5);
     assert!(upwelling_difference <= 1e-5);
@@ -243,24 +247,27 @@ fn largest_relative_difference(a: &[f64], b: &[f64]) -> f64 {
 
 #[test]
 fn earth_is_calibrated_with_its_coupled_climate() {
-    // Criterion 3. Release builds, the 40,000-cell world of the
-    // calibrations: the targets of ticket M4-05 (a mean surface temperature
-    // of 288.0 ± 0.3 K, a `P₂` coefficient of −28.0 ± 0.5 K, every 10° band
-    // within 5 K of North & Coakley's fit) and of ticket M4-06 (a global
-    // precipitation of 1.0 ± 0.1 m/yr and 25 ± 3 kg/m² of precipitable
-    // water), with their parameters unchanged (measured: 288.011 K,
-    // −27.954 K, the worst band 4.66 K, 1.090 m/yr, 24.9 kg/m²; with the
-    // thermal equator of ticket M4-03, before ticket M4-21: 288.016 K,
-    // −27.939 K, 4.68 K, 1.090 m/yr). Since the zenith angle law of the
-    // albedo (ticket M4-10), with A and D fitted again on this state:
-    // 287.991 K, −27.973 K, 4.44 K, 1.096 m/yr, 24.9 kg/m² (with the A and
-    // D before, 288.284 K, −27.562 K and 5.10 K). Debug builds, the
-    // 10,000-cell world (another world, as M4-05's and M4-06's tests):
-    // within 2 K and 0.5 K of the energy balance alone, 0.8–1.1 m/yr and
-    // 20–28 kg/m² (measured: 288.92 K and −24.66 K against 288.70 K and
-    // −25.83 K, 0.956 m/yr, 23.9 kg/m²; before ticket M4-10 289.03 K
-    // and −24.51 K against 288.70 K and −25.80 K, 0.963 m/yr, 24.0 kg/m²;
-    // before ticket M4-21 289.02 K, −24.54 K, 0.958 m/yr, 23.9 kg/m²).
+    // Criterion 3. Release builds, the 40,000-cell world of the calibrations:
+    // the targets of ticket M4-05 (a mean surface temperature of 288.0 ± 0.3
+    // K, a `P₂` coefficient of −28.0 ± 0.5 K, every 10° band within 5 K of
+    // North & Coakley's fit) and of ticket M4-06 (a global precipitation of
+    // 1.0 ± 0.1 m/yr and 25 ± 3 kg/m² of precipitable water), with their
+    // parameters unchanged (measured: 288.011 K, −27.954 K, the worst band
+    // 4.66 K, 1.090 m/yr, 24.9 kg/m²; with the thermal equator of ticket
+    // M4-03, before ticket M4-21: 288.016 K, −27.939 K, 4.68 K, 1.090 m/yr).
+    // Since the zenith angle law of the albedo (ticket M4-10), with A and D
+    // fitted again on this state: 287.991 K, −27.973 K, 4.44 K, 1.096 m/yr,
+    // 24.9 kg/m² (with the A and D before, 288.284 K, −27.562 K and 5.10 K).
+    // Since the sea ice of ticket M4-11, with A and D fitted again on this
+    // state: 287.971 K, −28.031 K, 3.59 K, 1.092 m/yr, 25.0 kg/m² (with the A
+    // and D before, 288.97 K and −26.97 K). Debug builds, the 10,000-cell
+    // world (another world, as M4-05's and M4-06's tests): within 2 K and 0.5
+    // K of the energy balance alone, 0.8–1.1 m/yr and 20–28 kg/m² (measured
+    // since ticket M4-11: 288.29 K and −25.50 K against 288.28 K and −26.41 K,
+    // 0.928 m/yr, 23.2 kg/m²; before it 288.92 K and −24.66 K against 288.70 K
+    // and −25.83 K, 0.956 m/yr, 23.9 kg/m²; before ticket M4-10 289.03 K and
+    // −24.51 K against 288.70 K and −25.80 K, 0.963 m/yr, 24.0 kg/m²; before
+    // ticket M4-21 289.02 K, −24.54 K, 0.958 m/yr, 23.9 kg/m²).
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();
@@ -374,17 +381,20 @@ fn earth_s_loop_is_never_relaxed() {
     }
 }
 
-/// Corner 72 of the bounds tests of `lib.rs`: the lower bounds of the
-/// v1 range but the longest orbit (10 years) and the densest atmosphere
-/// (10 bar), with the gravity moved just inside the bulk density range as
-/// there (1 m/s² at 1,500 km becomes 1.26 m/s², 3,000 kg/m³).
-fn corner_72() -> PlanetParams {
+/// Corner 80 of the bounds tests of `lib.rs`: the lower bounds of the
+/// v1 range (no ocean, 8-hour days, a 90-day year) but the strongest
+/// sunlight (2,500 W/m²) and the densest atmosphere (10 bar), with the
+/// gravity moved just inside the bulk density range as there (1 m/s² at
+/// 1,500 km becomes 1.26 m/s², 3,000 kg/m³). Until the sea ice of ticket
+/// M4-11 these tests used corner 72 (the longest orbit and the weakest
+/// sunlight instead), whose loop now settles without relaxing (8 years).
+fn corner_80() -> PlanetParams {
     let mut p = PlanetParams {
         radius_m: PlanetParams::MIN_RADIUS_M,
         surface_gravity_m_s2: PlanetParams::MIN_SURFACE_GRAVITY_M_S2,
         rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
-        orbital_period_s: PlanetParams::MAX_ORBITAL_PERIOD_S,
-        stellar_flux_w_m2: PlanetParams::MIN_STELLAR_FLUX_W_M2,
+        orbital_period_s: PlanetParams::MIN_ORBITAL_PERIOD_S,
+        stellar_flux_w_m2: PlanetParams::MAX_STELLAR_FLUX_W_M2,
         ocean_volume_m3: 0.0,
         surface_pressure_pa: PlanetParams::MAX_SURFACE_PRESSURE_PA,
         ..PlanetParams::earth()
@@ -396,20 +406,20 @@ fn corner_72() -> PlanetParams {
     p
 }
 
-/// Corner 72's world on the 1,000 cells of the bounds tests (seed 3)
+/// Corner 80's world on the 1,000 cells of the bounds tests (seed 3)
 /// through the Crust stage, its energy balance and its coupled state.
-struct Corner72 {
+struct Corner80 {
     params: PlanetParams,
     world: World,
     start: Temperature,
     coupled: Coupled,
 }
 
-/// The run of [`Corner72`], once.
-fn corner_72_run() -> &'static Corner72 {
-    static RUN: OnceLock<Corner72> = OnceLock::new();
+/// The run of [`Corner80`], once.
+fn corner_80_run() -> &'static Corner80 {
+    static RUN: OnceLock<Corner80> = OnceLock::new();
     RUN.get_or_init(|| {
-        let params = corner_72();
+        let params = corner_80();
         let settings = Settings {
             cells: 1_000,
             allow_partial: true,
@@ -419,7 +429,7 @@ fn corner_72_run() -> &'static Corner72 {
         let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
         let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
         let coupled = coupled_sea_surface(&params, &world.grid, h, world.sea_level_m, &start);
-        Corner72 {
+        Corner80 {
             params,
             world,
             start,
@@ -431,9 +441,9 @@ fn corner_72_run() -> &'static Corner72 {
 #[test]
 fn golden_fingerprint_of_a_relaxed_loop() {
     // Ticket M4-20. Every other golden value is Earth's, whose loop is
-    // never relaxed: this one covers the relaxed loop. Corner 72 on the
-    // 1,000 cells of the bounds tests (seed 3), relaxed from year 5 and
-    // settled in 35 years (34 before ticket M4-21): FNV-1a over the bits
+    // never relaxed: this one covers the relaxed loop. Corner 80 on the
+    // 1,000 cells of the bounds tests (seed 3), relaxed from year 7 and
+    // settled in 40 years (corner 72 until ticket M4-11): FNV-1a over the bits
     // of the twelve monthly sea-level and surface temperatures, the twelve
     // monthly winds towards the east and the north, the transports of the
     // currents and the twelve monthly upwellings (f64, little-endian, cells
@@ -444,7 +454,7 @@ fn golden_fingerprint_of_a_relaxed_loop() {
     // and again when the thermal equator became the warm centre (ticket
     // M4-21, after the other tests passed and the maps of out/M4-21 were
     // viewed).
-    let c = &corner_72_run().coupled;
+    let c = &corner_80_run().coupled;
     let t = &c.sea_surface.temperature;
     let bytes: Vec<u8> = t
         .sea_level_k
@@ -470,22 +480,27 @@ fn golden_fingerprint_of_a_relaxed_loop() {
 /// and in ticket M4-25 (the basins' solve preconditioned by the multigrid,
 /// world-breaking; was 0x262C_EAC2_9E36_16D2) after the other tests passed
 /// and the images of out/M4-25 were viewed.
-const RELAXED_GOLDEN_FINGERPRINT: u64 = 0x3936_5387_E62D_E8FC;
+/// Recorded again in ticket M4-11 (sea ice in the energy balance and the sea
+/// surface, with `A` and `D` fitted again, and corner 80 instead of corner
+/// 72, whose loop no longer relaxes; world-breaking; was
+/// 0x3936_5387_E62D_E8FC) after the other tests passed and the images of
+/// out/M4-11 were viewed.
+const RELAXED_GOLDEN_FINGERPRINT: u64 = 0xBAB3_0F89_800D_7E2E;
 
 #[test]
 fn an_oscillating_loop_settles_relaxed() {
-    // Ticket M4-20. Corner 72 on the 1,000 cells of the bounds tests (seed
-    // 3): without the relaxation the loop swings between two years for
-    // its 100 years (the residual 57.5 K at a coastal cell 0.7° from the
-    // equator in both of its last years, the prototype of ticket M4-20; a
-    // last change of 59.7 K with the thermal equator of ticket M4-21);
-    // relaxed once it oscillates (from year 5) it settles (measured 35
-    // years, 34 before ticket M4-21, as in the prototypes), to a fixed
-    // point of the same loop: the loop run on to 10⁻⁵ K (49 years) stays
-    // within 10⁻³ K of it (measured 2.9 × 10⁻⁴ K), and the winds of the
-    // returned temperatures are near the returned winds, which are those of
-    // the drive within the tolerance of the returned temperatures.
-    let run = corner_72_run();
+    // Ticket M4-20. Corner 80 on the 1,000 cells of the bounds tests (seed
+    // 3; corner 72 until the sea ice of ticket M4-11, after which it
+    // settles without relaxing): without the relaxation the loop swings
+    // for its 100 years (a last change of 38.1 K; corner 72's swung between
+    // two years, its residual 57.5 K at a coastal cell 0.7° from the
+    // equator in both of its last years, the prototype of ticket M4-20);
+    // relaxed once it oscillates (from year 7) it settles (measured 40
+    // years), to a fixed point of the same loop: the loop run on to 10⁻⁵ K
+    // stays within 10⁻³ K of it, and the winds of the returned
+    // temperatures are near the returned winds, which are those of the
+    // drive within the tolerance of the returned temperatures.
+    let run = corner_80_run();
     let (params, grid) = (&run.params, &run.world.grid);
     let h = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
     let z = run.world.sea_level_m;
@@ -497,21 +512,21 @@ fn an_oscillating_loop_settles_relaxed() {
     );
     assert!(t.converged);
     assert!(t.change_k <= PERIODIC_TOLERANCE_K);
-    // The trigger fires at the end of year 4 (the residual grows from 39.0
-    // to 50.5 K and has reversed), so year 5 is the first relaxed one; the
-    // years and the first relaxed year are exact, as the loop is
-    // deterministic (the prototype gave the same).
-    assert_eq!(coupled.relaxed_from_year, Some(5));
-    assert_eq!(t.years, 35);
+    // The trigger fires at the end of year 6 (the largest residual, the
+    // change from the year before until the loop is relaxed, has fallen
+    // from 104.9 K in year 3 to 68.5 K in year 5 and grows to 79.0 K in
+    // year 6; scratch runs stopped after each year), so year 7 is the first
+    // relaxed one; the years and the first relaxed year are exact, as the
+    // loop is deterministic.
+    assert_eq!(coupled.relaxed_from_year, Some(7));
+    assert_eq!(t.years, 40);
     // The last change reported is the larger of the year's change from the
-    // year before (the change of year 35 from year 34, 1.2 × 10⁻⁴ K, from a
-    // scratch run of the loop stopped after 34 years) and its residual from
+    // year before (the change of year 40 from year 39, 8.7 × 10⁻⁵ K, from a
+    // scratch run of the loop stopped after 39 years) and its residual from
     // the drive: the residual, exactly (review of ticket M4-20; recorded
-    // again in tickets M4-21 and M4-10, in ticket M4-24, whose balance
-    // step takes its sunlight at the sub-steps' mean temperatures:
-    // 8.144889403922662e-4 K before, and in ticket M4-25, whose currents
-    // are solved with the multigrid: 8.14488922316059e-4 K before).
-    assert_eq!(t.change_k.to_bits(), 8.14488922799228e-4_f64.to_bits());
+    // again in tickets M4-21, M4-10, M4-24 and M4-25 for corner 72, and for
+    // corner 80 in ticket M4-11).
+    assert_eq!(t.change_k.to_bits(), 9.498772292886315e-4_f64.to_bits());
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
         assert!(month.iter().all(|v| v.is_finite() && *v > 0.0));
     }
@@ -709,4 +724,8 @@ fn golden_fingerprint_of_the_hottest_orbit() {
 }
 
 /// The fingerprint of `golden_fingerprint_of_the_hottest_orbit`.
-const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x1E27_B0E4_F580_3F1D;
+/// Recorded again in ticket M4-11 (sea ice in the energy balance and the sea
+/// surface, with `A` and `D` fitted again, world-breaking; was
+/// 0x1E27_B0E4_F580_3F1D) after the other tests passed and the images of
+/// out/M4-11 were viewed.
+const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x12DF_A2E9_42C8_BC81;
