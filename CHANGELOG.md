@@ -644,6 +644,17 @@ section: every change after which an existing seed produces a different world
   `energy_balance::ENTHALPY_ITERATIONS` (50); `Budget::iterations` and
   `Budget::settled`, `SeaSurfaceBudget::iterations` and
   `SeaSurfaceBudget::settled`, the Newton iterations of a sub-step.
+- The sea's ice ramp and the winter inversion (`energy_balance`, "Sea ice"
+  and "The winter inversion"; M4-28):
+  `EnergyBalanceParams::sea_water_freezing_temperature_k` and
+  `SEA_WATER_FREEZING_TEMPERATURE_K` (271.35 K, the freezing point of
+  sea water of ticket M4-05, which `SeaSurfaceParams::FREEZING_TEMPERATURE_K`
+  now names), `EnergyBalanceParams::inversion_transport_factor` and
+  `INVERSION_TRANSPORT_FACTOR` (0.5, fitted; no published value),
+  `EnergyBalanceParams::inversion_factor`; and
+  `Laplacian::matrix_with_factors`, the matrix `M + c L` with each edge's
+  weight scaled by the harmonic mean of its two cells' factors, symmetric
+  bit for bit.
 
 ### Changed
 
@@ -1177,6 +1188,44 @@ section: every change after which an existing seed produces a different world
   settles within its 100 years, and in 45–65° N the eastern sides of the
   oceans are 0.53 K warmer than the western sides instead of 1.83 K (40,000
   cells; M4-05's bound lowered from 1 K to 0.5 K, follow-up M4-12) (M4-11).
+- The polar winter (`energy_balance`, "Sea ice" and "The winter
+  inversion"; `sea_surface`; M4-28): the sea's ice spreads between the
+  freezing point of sea water, 271.35 K, and 273.15 K, for its albedo and
+  for the latent heat of its enthalpy (Wagner & Eisenman 2015), instead of
+  over the 10 K of land's snow, so that a melting sea stays near 0 °C under
+  the ice left; and over snow and ice in the dark the atmosphere's
+  diffusion across an edge is scaled by the harmonic mean of the two
+  cells' shares `1 − (1 − g) f w` (`f` the cover, `w` the share of the
+  emission that the sun does not supply, `g` = 0.5), the winter inversion
+  that keeps the transport aloft. `EnergyBalanceParams::ice_fraction` takes
+  whether the cell is ocean; `EnergyBalance::new` panics if the ramp's
+  heat capacity exceeds open water's (a non-convex enthalpy) or the share
+  is not in (0, 1], and `SeaSurfaceModel::new` if the energy balance's
+  freezing point of sea water is not the water's. On the Earth-parameter world of seed 1
+  (40,000 cells, the coupled state) the frozen ocean poleward of 70° N
+  swings by 33.0 K a year instead of 28.4 (observed at the drifting
+  stations NP-7 and NP-8 of the central Arctic Ocean about 33–34 K), its
+  coldest month −32.9 °C instead of −27.3, its warmest +0.1 °C instead of
+  +1.1, and a patch of ice about 10° across survives September near the
+  pole; the land poleward of 70° N swings by 34.9 K, the frozen ocean
+  poleward of 70° S by 25.6 K. Earth's `A` and `D⊕` fitted again on the
+  same world and to the same targets: the energy balance alone 202.8 W/m²
+  and 0.612 W m⁻² K⁻¹ (204.0 and 0.543 before; 288.01 K, `P₂` −28.00 K,
+  every band within 3.7 K), the sea surface with currents 203.0 and 0.549
+  (204.1 and 0.486; its coupled state 287.98 K, `P₂` −28.00 K, every band
+  within 4.1 K, 1.08 m/yr of precipitation). The balance step still holds
+  the cells whose year reaches 263.15 K. Earth's energy balance is
+  periodic in 20 years instead of 16 and its coupled loop in 22 instead of
+  17 (40,000 cells); the Climate stage takes 1.4 to 1.6 times as long
+  (release: 10,000 cells 55 → 79 s, 40,000 cells 242 → 326 s, 160,000
+  cells 1,124 → 1,785 s). Accepted as limits with the owner (follow-up
+  M4-29), bounds of other
+  tickets' tests raised: 12 h at 0.3 bar and 60° (M4-15) 57 years on
+  10,000 cells against 40 (bound 60), the thermal equator within 1.02° of
+  the warmest latitude (M4-21; bound 1.1°), Earth's periodic states from
+  their states run to 10⁻⁷ K 9.1 × 10⁻⁴ K (energy balance) and 1.09 ×
+  10⁻³ K (sea surface) on 40,000 cells, 1.19 × 10⁻³ and 1.50 × 10⁻³ K on
+  10,000 (M4-11; bound 2 × 10⁻³ K instead of 10⁻³ K) (M4-28).
 
 ### Removed
 
@@ -1304,6 +1353,16 @@ section: every change after which an existing seed produces a different world
   4.8 × 10⁻⁶ after its 20,000 iterations (296 s) (M4-27).
 
 ### World-breaking
+
+- M4-28: every world with sea ice or with snow or ice in the dark changes
+  (the sea's ramp from its freezing point and the winter inversion), and
+  through `A` and `D⊕` of both models, fitted again, every other world with
+  an ocean or land: the climate's temperatures, winds, currents and
+  precipitation. The golden values of the energy balance, the circulation,
+  the currents, the sea surface, the moisture, the coupled loops, the
+  Climate stage and the CLI's world's 30 climate fields are recorded again;
+  the insolation's, the other fields, the sea level and the erosion's are
+  unchanged.
 
 - M4-11: every world whose ocean cools below 273.15 K changes (sea ice in
   the energy balance and the sea surface, with `A` and `D⊕` of both fitted

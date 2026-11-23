@@ -113,8 +113,10 @@ fn largest_wind_difference(a: &Circulation, b: &Circulation) -> f64 {
 #[test]
 fn earth_reaches_its_coupled_periodic_state() {
     // Criterion 1: periodic to 10⁻³ K within 25 years (measured: 12 years
-    // on 40,000 cells, 11 on 10,000; the sea surface alone takes 7), every
-    // value finite, the temperatures positive, the currents 0 on land.
+    // on 40,000 cells, 11 on 10,000; the sea surface alone takes 7; since
+    // the sea ice of ticket M4-11 17 and 16, since the sea's ramp and the
+    // winter inversion of ticket M4-28 22 on 40,000 cells), every value
+    // finite, the temperatures positive, the currents 0 on land.
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let t = &coupled.sea_surface.temperature;
@@ -381,17 +383,20 @@ fn earth_s_loop_is_never_relaxed() {
     }
 }
 
-/// Corner 80 of the bounds tests of `lib.rs`: the lower bounds of the
-/// v1 range (no ocean, 8-hour days, a 90-day year) but the strongest
-/// sunlight (2,500 W/m²) and the densest atmosphere (10 bar), with the
-/// gravity moved just inside the bulk density range as there (1 m/s² at
-/// 1,500 km becomes 1.26 m/s², 3,000 kg/m³). Until the sea ice of ticket
-/// M4-11 these tests used corner 72 (the longest orbit and the weakest
-/// sunlight instead), whose loop now settles without relaxing (8 years).
-fn corner_80() -> PlanetParams {
-    let mut p = PlanetParams {
-        radius_m: PlanetParams::MIN_RADIUS_M,
-        surface_gravity_m_s2: PlanetParams::MIN_SURFACE_GRAVITY_M_S2,
+/// Corner 83 of the bounds tests of `lib.rs`: the largest radius
+/// (13,000 km) and gravity (40 m/s², a bulk density of 11,000 kg/m³,
+/// inside the range), 8-hour days, a 90-day year, the strongest sunlight
+/// (2,500 W/m²), no ocean and the densest atmosphere (10 bar). Until the
+/// sea's ramp and the winter inversion of ticket M4-28, whose `A` and `D`
+/// fitted again change every climate, these tests used corner 80 (1,500
+/// km and the gravity of the smallest bulk density instead), whose loop
+/// now settles without relaxing (26 years); and until the sea ice of
+/// ticket M4-11 corner 72 (the longest orbit and the weakest sunlight
+/// instead), whose loop settles without relaxing since then (8 years).
+fn corner_83() -> PlanetParams {
+    let p = PlanetParams {
+        radius_m: PlanetParams::MAX_RADIUS_M,
+        surface_gravity_m_s2: PlanetParams::MAX_SURFACE_GRAVITY_M_S2,
         rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
         orbital_period_s: PlanetParams::MIN_ORBITAL_PERIOD_S,
         stellar_flux_w_m2: PlanetParams::MAX_STELLAR_FLUX_W_M2,
@@ -400,26 +405,28 @@ fn corner_80() -> PlanetParams {
         ..PlanetParams::earth()
     };
     let density = p.bulk_density_kg_m3();
-    assert!(density < PlanetParams::MIN_BULK_DENSITY_KG_M3);
-    p.surface_gravity_m_s2 *= PlanetParams::MIN_BULK_DENSITY_KG_M3 / density * (1.0 + 1e-12);
+    assert!(
+        (PlanetParams::MIN_BULK_DENSITY_KG_M3..=PlanetParams::MAX_BULK_DENSITY_KG_M3)
+            .contains(&density)
+    );
     assert_eq!(p.validate(), Ok(()));
     p
 }
 
-/// Corner 80's world on the 1,000 cells of the bounds tests (seed 3)
+/// Corner 83's world on the 1,000 cells of the bounds tests (seed 3)
 /// through the Crust stage, its energy balance and its coupled state.
-struct Corner80 {
+struct Corner83 {
     params: PlanetParams,
     world: World,
     start: Temperature,
     coupled: Coupled,
 }
 
-/// The run of [`Corner80`], once.
-fn corner_80_run() -> &'static Corner80 {
-    static RUN: OnceLock<Corner80> = OnceLock::new();
+/// The run of [`Corner83`], once.
+fn corner_83_run() -> &'static Corner83 {
+    static RUN: OnceLock<Corner83> = OnceLock::new();
     RUN.get_or_init(|| {
-        let params = corner_80();
+        let params = corner_83();
         let settings = Settings {
             cells: 1_000,
             allow_partial: true,
@@ -429,7 +436,7 @@ fn corner_80_run() -> &'static Corner80 {
         let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
         let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
         let coupled = coupled_sea_surface(&params, &world.grid, h, world.sea_level_m, &start);
-        Corner80 {
+        Corner83 {
             params,
             world,
             start,
@@ -441,9 +448,10 @@ fn corner_80_run() -> &'static Corner80 {
 #[test]
 fn golden_fingerprint_of_a_relaxed_loop() {
     // Ticket M4-20. Every other golden value is Earth's, whose loop is
-    // never relaxed: this one covers the relaxed loop. Corner 80 on the
-    // 1,000 cells of the bounds tests (seed 3), relaxed from year 7 and
-    // settled in 40 years (corner 72 until ticket M4-11): FNV-1a over the bits
+    // never relaxed: this one covers the relaxed loop. Corner 83 on the
+    // 1,000 cells of the bounds tests (seed 3), relaxed from year 4 and
+    // settled in 45 years (corner 72 until ticket M4-11, corner 80 until
+    // ticket M4-28): FNV-1a over the bits
     // of the twelve monthly sea-level and surface temperatures, the twelve
     // monthly winds towards the east and the north, the transports of the
     // currents and the twelve monthly upwellings (f64, little-endian, cells
@@ -454,7 +462,7 @@ fn golden_fingerprint_of_a_relaxed_loop() {
     // and again when the thermal equator became the warm centre (ticket
     // M4-21, after the other tests passed and the maps of out/M4-21 were
     // viewed).
-    let c = &corner_80_run().coupled;
+    let c = &corner_83_run().coupled;
     let t = &c.sea_surface.temperature;
     let bytes: Vec<u8> = t
         .sea_level_k
@@ -485,22 +493,29 @@ fn golden_fingerprint_of_a_relaxed_loop() {
 /// 72, whose loop no longer relaxes; world-breaking; was
 /// 0x3936_5387_E62D_E8FC) after the other tests passed and the images of
 /// out/M4-11 were viewed.
-const RELAXED_GOLDEN_FINGERPRINT: u64 = 0xBAB3_0F89_800D_7E2E;
+/// Recorded again in ticket M4-28 (the sea's ramp from its freezing point
+/// and the winter inversion, with `A` and `D` fitted again, and corner 83
+/// instead of corner 80, whose loop no longer relaxes; world-breaking; was
+/// 0xBAB3_0F89_800D_7E2E) after the other tests passed and the images of
+/// out/M4-28 were viewed.
+const RELAXED_GOLDEN_FINGERPRINT: u64 = 0xA706_6AB4_9175_D551;
 
 #[test]
 fn an_oscillating_loop_settles_relaxed() {
-    // Ticket M4-20. Corner 80 on the 1,000 cells of the bounds tests (seed
-    // 3; corner 72 until the sea ice of ticket M4-11, after which it
-    // settles without relaxing): without the relaxation the loop swings
-    // for its 100 years (a last change of 38.1 K; corner 72's swung between
+    // Ticket M4-20. Corner 83 on the 1,000 cells of the bounds tests (seed
+    // 3; corner 72 until the sea ice of ticket M4-11 and corner 80 until
+    // the sea's ramp and the winter inversion of ticket M4-28, after which
+    // each settles without relaxing): without the relaxation the loop
+    // swings for its 100 years (a last change of 17.2 K; corner 80's of
+    // 38.1 K; corner 72's swung between
     // two years, its residual 57.5 K at a coastal cell 0.7° from the
     // equator in both of its last years, the prototype of ticket M4-20);
-    // relaxed once it oscillates (from year 7) it settles (measured 40
+    // relaxed once it oscillates (from year 4) it settles (measured 45
     // years), to a fixed point of the same loop: the loop run on to 10⁻⁵ K
     // stays within 10⁻³ K of it, and the winds of the returned
     // temperatures are near the returned winds, which are those of the
     // drive within the tolerance of the returned temperatures.
-    let run = corner_80_run();
+    let run = corner_83_run();
     let (params, grid) = (&run.params, &run.world.grid);
     let h = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
     let z = run.world.sea_level_m;
@@ -512,21 +527,22 @@ fn an_oscillating_loop_settles_relaxed() {
     );
     assert!(t.converged);
     assert!(t.change_k <= PERIODIC_TOLERANCE_K);
-    // The trigger fires at the end of year 6 (the largest residual, the
-    // change from the year before until the loop is relaxed, has fallen
-    // from 104.9 K in year 3 to 68.5 K in year 5 and grows to 79.0 K in
-    // year 6; scratch runs stopped after each year), so year 7 is the first
+    // The trigger fires at the end of year 3 (the largest residual, the
+    // change from the year before until the loop is relaxed, grows from
+    // 18.23 K in year 2 to 18.88 K in year 3, reversing; scratch runs of
+    // ticket M4-28 stopped after each year), so year 4 is the first
     // relaxed one; the years and the first relaxed year are exact, as the
     // loop is deterministic.
-    assert_eq!(coupled.relaxed_from_year, Some(7));
-    assert_eq!(t.years, 40);
+    assert_eq!(coupled.relaxed_from_year, Some(4));
+    assert_eq!(t.years, 45);
     // The last change reported is the larger of the year's change from the
-    // year before (the change of year 40 from year 39, 8.7 × 10⁻⁵ K, from a
-    // scratch run of the loop stopped after 39 years) and its residual from
+    // year before (the change of year 45 from year 44, 1.9 × 10⁻⁴ K, from a
+    // scratch run of the loop stopped after 44 years; for corner 80 that of
+    // year 40 from year 39, 8.7 × 10⁻⁵ K) and its residual from
     // the drive: the residual, exactly (review of ticket M4-20; recorded
-    // again in tickets M4-21, M4-10, M4-24 and M4-25 for corner 72, and for
-    // corner 80 in ticket M4-11).
-    assert_eq!(t.change_k.to_bits(), 9.498772292886315e-4_f64.to_bits());
+    // again in tickets M4-21, M4-10, M4-24 and M4-25 for corner 72, for
+    // corner 80 in ticket M4-11, and for corner 83 in ticket M4-28).
+    assert_eq!(t.change_k.to_bits(), 8.480549026330664e-4_f64.to_bits());
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
         assert!(month.iter().all(|v| v.is_finite() && *v > 0.0));
     }
@@ -657,10 +673,14 @@ fn the_hottest_orbit_settles_with_the_bounded_circulation() {
     // years (105 K after 400); with the circulation's temperatures bounded
     // at the critical temperature of water it settles without relaxing
     // (measured by the prototype of ticket M4-26, a copy of the loop with
-    // the bound: 18 years, as here; the years and the absence of
-    // relaxation are exact, as the loop is deterministic). Its months keep
-    // their temperatures beyond the bound, and its winds are those of an
-    // atmosphere at most at the bound (measured 497.6 m/s at most).
+    // the bound: 18 years; the years and the first relaxed year are exact,
+    // as the loop is deterministic). Since the `A` and `D` of ticket M4-28
+    // its loop relaxes once and settles in 38 years: the largest residual
+    // falls from 1,216 K in year 2 to 1.36 K in year 9 and grows to 2.43 K
+    // in year 10, reversing (scratch runs stopped after each year), so year
+    // 11 is the first relaxed one. Its months keep their temperatures
+    // beyond the bound, and its winds are those of an atmosphere at most
+    // at the bound (measured 497.6 m/s at most, 533.0 since ticket M4-28).
     let (_, coupled) = hottest_orbit_run();
     let t = &coupled.sea_surface.temperature;
     let warmest = t
@@ -684,8 +704,8 @@ fn the_hottest_orbit_settles_with_the_bounded_circulation() {
     );
     assert!(t.converged);
     assert!(t.change_k <= PERIODIC_TOLERANCE_K);
-    assert_eq!(t.years, 18);
-    assert_eq!(coupled.relaxed_from_year, None);
+    assert_eq!(t.years, 38);
+    assert_eq!(coupled.relaxed_from_year, Some(11));
     assert!(warmest > 10_000.0);
     assert!(strongest < 1_000.0);
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
@@ -728,4 +748,8 @@ fn golden_fingerprint_of_the_hottest_orbit() {
 /// surface, with `A` and `D` fitted again, world-breaking; was
 /// 0x1E27_B0E4_F580_3F1D) after the other tests passed and the images of
 /// out/M4-11 were viewed.
-const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x12DF_A2E9_42C8_BC81;
+/// Recorded again in ticket M4-28 (the sea's ramp from its freezing point
+/// and the winter inversion, with `A` and `D` fitted again; world-breaking;
+/// was 0x12DF_A2E9_42C8_BC81) after the other tests passed and the images
+/// of out/M4-28 were viewed.
+const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x254F_6239_41DC_C0C4;

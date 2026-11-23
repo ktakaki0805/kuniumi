@@ -85,10 +85,13 @@
 //!   Earth-parameter world of seed 1 would be a sink of 2.4 W/m² averaged
 //!   over the planet, which would cool its mean by 0.8 K (ticket M4-05,
 //!   prototype).
-//! - **Sea ice** (ticket M4-11). The heat stored by an ocean cell is the
-//!   enthalpy `H(T)` of the energy balance ([`super::energy_balance`], "Sea
-//!   ice"): the heat capacity of open water from `T_m` on, the latent heat
-//!   of the ice over the ramp to `T_f`, the column of air under full ice.
+//! - **Sea ice** (tickets M4-11 and M4-28). The heat stored by an ocean
+//!   cell is the enthalpy `H(T)` of the energy balance
+//!   ([`super::energy_balance`], "Sea ice"): the heat capacity of open
+//!   water from `T_m` on, the latent heat of the ice over the sea's ramp
+//!   to its freezing point `T_fz` (the energy balance's
+//!   [`EnergyBalanceParams::SEA_WATER_FREEZING_TEMPERATURE_K`], the same
+//!   as the water's here), the column of air under full ice.
 //!   The water the currents carry and upwelling brings up is the mixed
 //!   layer's, at `θ(T) = max(T, T_fz)`: a cell colder than `T_fz` holds
 //!   water at its freezing point under its ice. So the advective flux of
@@ -97,6 +100,12 @@
 //!   (nothing under ice), and the heat the currents bring into a frozen
 //!   cell, `Σ_in ρ_w c_w |Q_e| (θ_up − T_fz)`, melts its ice. The ice does
 //!   not move.
+//! - **The winter inversion** (ticket M4-28). The atmosphere's diffusion
+//!   takes the shares of the energy balance ([`super::energy_balance`],
+//!   "The winter inversion"): across each edge `D w_ij h_ij`, with `h_ij`
+//!   the harmonic mean of the two cells' shares at the start of the
+//!   sub-step, less than 1 over snow and ice in the dark. The advection is
+//!   the ocean's and keeps its fluxes.
 //!
 //! # Time stepping
 //!
@@ -106,11 +115,12 @@
 //! operator splitting ([`SeaSurfaceModel::substep`]):
 //!
 //! ```text
-//! [a_i (C_i/Δt + B) + Σ_{e out} q_e + u_i] T'_i + D Σ_j w_ij (T'_i − T'_j) − Σ_{e in} |q_e| T'_j
+//! [a_i (C_i/Δt + B) + Σ_{e out} q_e + u_i] T'_i + D Σ_j w_ij h_ij (T'_i − T'_j) − Σ_{e in} |q_e| T'_j
 //!     = a_i (C_i T_i/Δt + Q_i (1 − α_i) − A + B T₀) + u_i T_fz + s_i Σ_k u_k (T'_k − T_fz)
 //! ```
 //!
-//! with `q_e = ρ_w c_w Q_e / R²`. Without the return the matrix is a
+//! with `q_e = ρ_w c_w Q_e / R²` (and `h_ij` the shares of the winter
+//! inversion, below, 1 without snow or ice in the dark). Without the return the matrix is a
 //! non-symmetric M-matrix (the upwind fluxes), the same in every sub-step
 //! of a month: it is solved by BiCGSTAB preconditioned by the multigrid of
 //! [`crate::multigrid`] ([`crate::multigrid::bicgstab`], ticket M4-09) to
@@ -158,7 +168,11 @@
 //! first starts from the pieces its predecessor predicts, as the energy
 //! balance's. On Earth's world of 10,000 cells the coupled sea surface
 //! takes 2.65 iterations a sub-step, each solve 5.1 iterations of
-//! BiCGSTAB and each `z` 8.8 (ticket M4-11).
+//! BiCGSTAB and each `z` 8.8 (ticket M4-11). Under the winter inversion
+//! (ticket M4-28) the diffusion's entries change too
+//! (`operator_with`, with the shares): each iteration builds its matrix,
+//! coarse levels and `z` again, and no system is kept for the next
+//! sub-step.
 //!
 //! # The periodic state
 //!
@@ -182,7 +196,10 @@
 //! whose frozen cells the balance step holds, in 17 years on 40,000 cells
 //! (15 on 10,000), 6.80 × 10⁻⁴ K from its state converged to 10⁻⁷ K
 //! (7.23 × 10⁻⁴ K on 10,000); Earth at 1,282 W/m² in 4 (ticket M4-11,
-//! accepted with the owner; follow-up M4-29).
+//! accepted with the owner; follow-up M4-29). With the sea's ramp from its
+//! freezing point and the winter inversion of ticket M4-28, in 21 years on
+//! 40,000 cells, 1.09 × 10⁻³ K from its state converged to 10⁻⁷ K
+//! (1.50 × 10⁻³ K on 10,000).
 //!
 //! # Calibration
 //!
@@ -222,8 +239,13 @@
 //! (with the winds and currents of the energy balance alone 287.91 K,
 //! −28.33 K and 3.29 K). A change of 1 W/m² in `A` now moves the mean by
 //! 0.67 K (0.95 K without the ice), of 0.01 in `D` the `P₂` coefficient by
-//! 0.40 K. Provisional until ticket M4-08 calibrates on Earth's
-//! topography.
+//! 0.40 K. With the sea's ramp from its freezing point and the winter
+//! inversion (ticket M4-28) `A` and `D` were fitted again in the same way
+//! on the coupled state (prototype of the ticket, from 202.9 W/m² and
+//! 0.555 W m⁻² K⁻¹): `A` = 203.0 W/m² and `D⊕` = 0.549 W m⁻² K⁻¹ give
+//! 287.98 K, −28.00 K and every band within 4.1 K (with the winds and
+//! currents of the energy balance alone 287.90 K, −28.37 K and 4.14 K).
+//! Provisional until ticket M4-08 calibrates on Earth's topography.
 //!
 //! # Limitations
 //!
@@ -317,20 +339,26 @@ impl SeaSurfaceParams {
     /// F. J. Millero 1978), `−0.0575 S + 1.710523 × 10⁻³ S^1.5
     /// − 2.154996 × 10⁻⁴ S²` °C at the surface, that of a salinity of about
     /// 33, the fresher surface water of the polar seas where sea water
-    /// freezes (−1.92 °C at the mean ocean's 35).
-    pub const FREEZING_TEMPERATURE_K: f64 = ZERO_CELSIUS_K - 1.8;
+    /// freezes (−1.92 °C at the mean ocean's 35). The energy balance's
+    /// [`EnergyBalanceParams::SEA_WATER_FREEZING_TEMPERATURE_K`], below
+    /// which the sea is under full ice (ticket M4-28).
+    pub const FREEZING_TEMPERATURE_K: f64 = EnergyBalanceParams::SEA_WATER_FREEZING_TEMPERATURE_K;
 
-    /// Earth's `A` (W/m²) for the energy balance with currents: 204.1,
-    /// fitted with the sea ice (module documentation, "Calibration"; 202.8
-    /// with the zenith angle law of the albedo before it, 202.6 with the
-    /// `P₂` form); the energy balance alone has 204.0.
-    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 204.1;
+    /// Earth's `A` (W/m²) for the energy balance with currents: 203.0,
+    /// fitted with the sea's ramp from its freezing point and the winter
+    /// inversion (module documentation, "Calibration"; ticket M4-28; 204.1
+    /// with the sea ice of ticket M4-11 before them, 202.8 with the zenith
+    /// angle law of the albedo before that, 202.6 with the `P₂` form); the
+    /// energy balance alone has 202.8.
+    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 203.0;
 
-    /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.486,
-    /// fitted with the sea ice (module documentation, "Calibration"; 0.502
-    /// with the zenith angle law before it, 0.508 with the `P₂` form); the
-    /// energy balance alone has 0.543.
-    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.486;
+    /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.549,
+    /// fitted with the sea's ramp from its freezing point and the winter
+    /// inversion (module documentation, "Calibration"; ticket M4-28; 0.486
+    /// with the sea ice of ticket M4-11 before them, 0.502 with the zenith
+    /// angle law before that, 0.508 with the `P₂` form); the energy balance
+    /// alone has 0.612.
+    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.549;
 
     /// The parameters (the same for every planet).
     pub fn earth() -> Self {
@@ -526,15 +554,18 @@ pub struct SeaSurfaceBudget {
 }
 
 /// The system of a sub-step of the sea surface with some cells under ice
-/// (module documentation, "Time stepping"): the pieces of the enthalpy and
-/// the frozen water it was made for, its matrix, masses and the return's
-/// `z = A⁻¹ s`. A month's sub-steps keep the last one, which the next
-/// sub-step's first iteration takes again where its cells start in the
-/// same pieces (the same system, bit for bit, without its solves).
+/// or under the winter inversion (module documentation, "Time stepping"):
+/// the pieces of the enthalpy and the frozen water it was made for,
+/// whether its diffusion was decoupled, its matrix, masses and the
+/// return's `z = A⁻¹ s`. A month's sub-steps keep the last one, which the
+/// next sub-step's first iteration takes again where its cells start in
+/// the same pieces and no cell is decoupled (the same system, bit for bit,
+/// without its solves).
 #[derive(Clone, Debug)]
 struct IcedSystem {
     pieces: Vec<Piece>,
     frozen: Vec<bool>,
+    decoupled: bool,
     multigrid: Multigrid,
     mass: Vec<f64>,
     z: Vec<f64>,
@@ -593,7 +624,10 @@ impl SeaSurfaceModel {
     /// # Panics
     ///
     /// If a parameter is out of range or the radius not finite and
-    /// positive; if the energy balance is not of `grid`; if the transports
+    /// positive; if the energy balance is not of `grid`, or its freezing
+    /// point of sea water (where its sea is under full ice) is not the
+    /// water's `T_fz` here, bit for bit (a cell's piece of the enthalpy and
+    /// the state of its water would disagree; ticket M4-28); if the transports
     /// do not hold one finite value per CSR entry, are not antisymmetric
     /// (`Q_ji = −Q_ij`) or are not zero at an edge of a land cell; if a
     /// month's upwelling does not hold one finite, non-negative value per
@@ -621,6 +655,14 @@ impl SeaSurfaceModel {
             n,
             "the sea surface needs the energy balance of its grid: {} cells for {n}",
             balance.len()
+        );
+        let freezing = balance.params().sea_water_freezing_temperature_k;
+        assert_eq!(
+            freezing.to_bits(),
+            params.freezing_temperature_k.to_bits(),
+            "the sea surface needs the energy balance's freezing point of sea water, got {freezing} \
+             K for the water's {} K",
+            params.freezing_temperature_k
         );
         let mut offsets = Vec::with_capacity(n + 1);
         let mut neighbors = Vec::new();
@@ -841,10 +883,14 @@ impl SeaSurfaceModel {
     /// `T_fz` under their ice) taken out of the matrix: their outflow off
     /// their diagonal and their inflow into their neighbours off the
     /// neighbours' rows (the constant `q_e T_fz` goes to the right-hand
-    /// side, [`Self::frozen_inflow`]). The same arithmetic as
-    /// [`Self::new`] for every other entry, so with no cell frozen it is
-    /// the operator, bit for bit.
-    fn operator_with(&self, frozen: &[bool]) -> SparseMatrix {
+    /// side, [`Self::frozen_inflow`]); and, with `factors`, the diffusion
+    /// of each edge multiplied by the harmonic mean of its two cells'
+    /// shares of the transport under the winter inversion (ticket M4-28,
+    /// as [`crate::operators::Laplacian::matrix_with_factors`]), the
+    /// advection unchanged. The same arithmetic as [`Self::new`] for every
+    /// other entry, so with no cell frozen and no factors it is the
+    /// operator, bit for bit.
+    fn operator_with(&self, frozen: &[bool], factors: Option<&[f64]>) -> SparseMatrix {
         let n = self.len();
         let d = self.balance.params().diffusion_w_m2_k;
         let laplacian = self.balance.laplacian();
@@ -857,8 +903,15 @@ impl SeaSurfaceModel {
             for (s, k) in (self.offsets[i] as usize..self.offsets[i + 1] as usize).enumerate() {
                 let q = self.advection[k];
                 let j = self.neighbors[k];
-                sum += d * w[s];
-                let mut off = -(d * w[s]);
+                let conductance = match factors {
+                    None => d * w[s],
+                    Some(g) => {
+                        let (gi, gj) = (g[i], g[j as usize]);
+                        d * w[s] * (2.0 * gi * gj / (gi + gj))
+                    }
+                };
+                sum += conductance;
+                let mut off = -conductance;
                 if q > 0.0 {
                     if !frozen[i] {
                         sum += q;
@@ -1039,6 +1092,7 @@ impl SeaSurfaceModel {
             absorbed.push(insolation_w_m2[i] * (1.0 - albedos[i]));
         }
         let before = temperature_k.to_vec();
+        let factors = balance.inversion_factors(&before, &absorbed);
         let frozen_into = |t: &[f64], out: &mut Vec<bool>| {
             out.clear();
             out.extend((0..n).map(|i| ocean[i] && t[i] < t_fz));
@@ -1064,7 +1118,8 @@ impl SeaSurfaceModel {
         let (solve, settled) = loop {
             iterations += 1;
             let any_frozen = frozen.iter().any(|&f| f);
-            let plain = !any_frozen && pieces.iter().all(|&q| q == Piece::Open);
+            let plain =
+                factors.is_none() && !any_frozen && pieces.iter().all(|&q| q == Piece::Open);
             for i in 0..n {
                 couplings[i] = if frozen[i] { 0.0 } else { u[i] };
                 let c = balance.capacity_in(i, pieces[i]);
@@ -1090,16 +1145,17 @@ impl SeaSurfaceModel {
                     temperature_k,
                 )
             } else {
-                let reuse = system
-                    .as_ref()
-                    .is_some_and(|s| s.pieces == pieces && s.frozen == frozen);
+                let reuse = factors.is_none()
+                    && system
+                        .as_ref()
+                        .is_some_and(|s| !s.decoupled && s.pieces == pieces && s.frozen == frozen);
                 if !reuse {
                     let mass: Vec<f64> = (0..n)
                         .map(|i| areas[i] * (balance.capacity_in(i, pieces[i]) / dt + b))
                         .collect();
                     let masked;
-                    let operator = if any_frozen {
-                        masked = self.operator_with(&frozen);
+                    let operator = if any_frozen || factors.is_some() {
+                        masked = self.operator_with(&frozen, factors.as_deref());
                         &masked
                     } else {
                         &self.operator
@@ -1116,6 +1172,7 @@ impl SeaSurfaceModel {
                     *system = Some(IcedSystem {
                         pieces: pieces.clone(),
                         frozen: frozen.clone(),
+                        decoupled: factors.is_some(),
                         multigrid,
                         mass,
                         z,
@@ -1278,7 +1335,8 @@ impl SeaSurfaceModel {
         for _ in 0..WARM_START_ITERATIONS {
             let surface = self.balance.surface_temperature_k(&temperature_k);
             for i in 0..n {
-                let absorbed = free_w_m2[i] - p.ice_fraction(surface[i]) * lost_w_m2[i];
+                let absorbed = free_w_m2[i]
+                    - p.ice_fraction(self.balance.ocean()[i], surface[i]) * lost_w_m2[i];
                 rhs[i] = areas[i] * (absorbed - a + b * ZERO_CELSIUS_K) + u[i] * t_fz;
             }
             let before = temperature_k.clone();

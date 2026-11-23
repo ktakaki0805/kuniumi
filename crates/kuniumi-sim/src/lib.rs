@@ -604,6 +604,14 @@ mod tests {
     /// the cells that freeze over held out of the step every planet settles
     /// (corner 16 in 44 years, 17–19 in 8 or 9 and 48–51 in 12 to 14;
     /// `energy_balance`, "The periodic state").
+    ///
+    /// The sea's ramp from its freezing point and the winter inversion of
+    /// ticket M4-28, with `A` and `D` fitted again, keep every list empty,
+    /// measured again by a scratch tool of the ticket (the energy balance
+    /// and the coupled sea surface of Earth and the 128 corners at seeds 1
+    /// to 3, their flags read; the bounds tests pass): at seed 3 every
+    /// energy balance settles within 50 years (corner 96; corner 16 in 12)
+    /// and every coupled loop within its 100, 18 corners relaxed.
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

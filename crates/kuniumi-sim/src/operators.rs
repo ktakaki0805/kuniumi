@@ -584,6 +584,76 @@ impl Laplacian {
         SparseMatrix::from_rows(diagonal, &rows)
     }
 
+    /// The matrix `M + c L_h` of [`matrix`](Self::matrix) with the weight
+    /// of each edge `(i, j)` multiplied by `h_ij = 2 g_i g_j / (g_i + g_j)`,
+    /// the harmonic mean of the two cells' `factors` (two conductances in
+    /// series, each cell's half of the edge scaled by its own factor):
+    /// the diagonal `mass[i] + Σ_j coupling w_ij h_ij` (summed in neighbour
+    /// order) and the entries `−coupling w_ij h_ij` off it, sorted by
+    /// column. Symmetric bit for bit (`h_ij` and `w_ij` are the same bits
+    /// from either side), so the flux across an edge is the same from both
+    /// sides and `L_h` moves heat without making it (the winter inversion
+    /// of ticket M4-28, `stages::climate::energy_balance`). Where
+    /// every factor is 1 it is [`matrix`](Self::matrix), bit for bit.
+    ///
+    /// # Panics
+    ///
+    /// As [`matrix`](Self::matrix), and if `factors` does not hold one
+    /// value per cell in `(0, 1]`.
+    pub fn matrix_with_factors(
+        &self,
+        mass: &[f64],
+        coupling: f64,
+        factors: &[f64],
+    ) -> SparseMatrix {
+        let n = self.len();
+        assert_eq!(
+            factors.len(),
+            n,
+            "matrix_with_factors needs one factor per cell: {} factors for {n} cells",
+            factors.len()
+        );
+        // Written so that NaN fails.
+        assert!(
+            factors.iter().all(|&g| g > 0.0 && g <= 1.0),
+            "matrix_with_factors needs factors in (0, 1]"
+        );
+        // In (0, 1], so at least 1 is exactly 1.
+        if factors.iter().all(|&g| g >= 1.0) {
+            return self.matrix(mass, coupling);
+        }
+        assert_eq!(
+            mass.len(),
+            n,
+            "matrix needs one mass per cell: {} masses for {n} cells",
+            mass.len()
+        );
+        assert!(
+            coupling.is_finite(),
+            "matrix needs a finite coupling, got {coupling}"
+        );
+        let mut diagonal = Vec::with_capacity(n);
+        let rows: Vec<Vec<(u32, f64)>> = (0..n)
+            .map(|i| {
+                let mut sum = 0.0;
+                let mut row: Vec<(u32, f64)> = self
+                    .range(i)
+                    .map(|k| {
+                        let j = self.neighbors[k];
+                        let (gi, gj) = (factors[i], factors[j as usize]);
+                        let conductance = coupling * self.weights[k] * (2.0 * gi * gj / (gi + gj));
+                        sum += conductance;
+                        (j, -conductance)
+                    })
+                    .collect();
+                diagonal.push(mass[i] + sum);
+                row.sort_unstable_by_key(|e| e.0);
+                row
+            })
+            .collect();
+        SparseMatrix::from_rows(diagonal, &rows)
+    }
+
     /// The preconditioned conjugate gradient method of
     /// [`implicit_step`](Self::implicit_step) and [`solve`](Self::solve)
     /// on `cells` (in their order) for `A = diag(mass) + coupling L`,

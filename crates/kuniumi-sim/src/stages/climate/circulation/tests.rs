@@ -642,7 +642,12 @@ fn earth_s_thermal_equator_is_near_its_warmest_latitude() {
     // one warm region a month, takes a thermal equator within 1° of the
     // warmest latitude of the same fit (the thermal equator of ticket
     // M4-03). Measured by the ticket's prototype: within 0.085° on 40,000
-    // cells and 0.61° on 10,000 (seed 1).
+    // cells and 0.61° on 10,000 (seed 1). Since ticket M4-28 (the sea's
+    // ramp from its freezing point, the winter inversion, and `A` and `D`
+    // fitted again) within 1.02° on 40,000 cells, in June (the thermal
+    // equator at 0.145° N, the warmest latitude at 0.875° S), when the warm
+    // region crosses the equator; the bound raised to 1.1° (accepted with
+    // the owner).
     let (run, circulation) = earth_reference_circulation();
     let grid = &run.world.grid;
     let mut largest = 0.0_f64;
@@ -659,7 +664,7 @@ fn earth_s_thermal_equator_is_near_its_warmest_latitude() {
         largest = largest.max((equator - warmest).abs() / DEG);
     }
     println!("largest difference {largest:.3}°");
-    assert!(largest <= 1.0, "{largest}°");
+    assert!(largest <= 1.1, "{largest}°");
 }
 
 #[test]
@@ -1502,7 +1507,11 @@ fn circulation_fingerprint(c: &Circulation) -> u64 {
 /// surface, with `A` and `D` fitted again, world-breaking; was
 /// 0x5BCE_AC57_B859_C399) after the other tests passed and the images of
 /// out/M4-11 were viewed.
-const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0xB25F_4E51_2224_BAC0;
+/// Recorded again in ticket M4-28 (the sea's ramp from its freezing point
+/// and the winter inversion, with `A` and `D` fitted again; world-breaking;
+/// was 0xB25F_4E51_2224_BAC0) after the other tests passed and the images
+/// of out/M4-28 were viewed.
+const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0xC899_A70F_CBCD_3C57;
 
 // ---------------------------------------------------------------------------
 // Golden fingerprint.
@@ -1542,4 +1551,8 @@ fn golden_fingerprint_of_earth_circulation() {
 /// surface, with `A` and `D` fitted again, world-breaking; was
 /// 0xC953_0269_3247_BAEA) after the other tests passed and the images of
 /// out/M4-11 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x49C7_1EBB_8B4A_CAE8;
+/// Recorded again in ticket M4-28 (the sea's ramp from its freezing point
+/// and the winter inversion, with `A` and `D` fitted again; world-breaking;
+/// was 0x49C7_1EBB_8B4A_CAE8) after the other tests passed and the images
+/// of out/M4-28 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x38BF_AD31_7965_D049;

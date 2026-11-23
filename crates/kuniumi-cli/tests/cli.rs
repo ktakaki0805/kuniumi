@@ -564,7 +564,10 @@ fn generate_writes_a_world_that_reads_back() {
 /// ice in the energy balance and the sea surface, with `A` and `D` fitted
 /// again, world-breaking) after the tests of `stages::climate` passed and
 /// the images of `out/M4-11` were looked at; the 16 others are unchanged
-/// by it.
+/// by it. And again by ticket M4-28 (the sea's ramp from its freezing
+/// point and the winter inversion, with `A` and `D` fitted again,
+/// world-breaking) after the tests of `stages::climate` passed and the
+/// images of `out/M4-28` were looked at; the 16 others are unchanged by it.
 const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("cell_area", 0x3293_5063_C4BF_C82D),
     ("neighbor_count", 0xBCFA_B43E_DA1C_53F6),
@@ -579,36 +582,36 @@ const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("uplift_rate", 0x05E7_9013_D625_1ECB),
     ("trench", 0xA2D4_773C_1D13_3C93),
     ("surface_height", 0xDB1E_0D68_718E_F38C),
-    ("temperature_annual", 0x5861_2C5C_0969_689B),
-    ("temperature_m01", 0xCC18_D07B_0BA8_B1C5),
-    ("temperature_m02", 0x204B_3F6D_73FD_7BFE),
-    ("temperature_m03", 0xCD67_EF9B_2C8A_C62F),
-    ("temperature_m04", 0x6133_F5F5_0D95_4327),
-    ("temperature_m05", 0x335E_B22A_0E32_4A0B),
-    ("temperature_m06", 0x94B2_D07A_450C_03E2),
-    ("temperature_m07", 0x917C_B4CF_2D8C_5C46),
-    ("temperature_m08", 0x54B6_8DCB_C0EC_F04C),
-    ("temperature_m09", 0x8CC5_6E4C_C03E_9F5B),
-    ("temperature_m10", 0x32D2_7C36_AB9E_95F8),
-    ("temperature_m11", 0xD7F3_83B3_EE94_8CA4),
-    ("temperature_m12", 0x3CBC_3DDC_DB05_94AE),
-    ("precipitation_annual", 0x1C20_545C_CEED_C874),
-    ("precipitation_m01", 0x0DB7_BC58_54DE_CFE2),
-    ("precipitation_m02", 0x56D9_2B69_BF70_C4BD),
-    ("precipitation_m03", 0x6734_4EFE_59A8_4F12),
-    ("precipitation_m04", 0x5019_3D00_B63C_BBE8),
-    ("precipitation_m05", 0x40A2_C1EF_1318_CF26),
-    ("precipitation_m06", 0xCDF2_C457_4247_3092),
-    ("precipitation_m07", 0x392B_4D0D_7316_2E0C),
-    ("precipitation_m08", 0x07FD_6030_37EA_A11D),
-    ("precipitation_m09", 0xCA45_5ECA_5D01_1260),
-    ("precipitation_m10", 0xAE9B_D7EB_09C5_4885),
-    ("precipitation_m11", 0x9F84_411E_9DE2_BC87),
-    ("precipitation_m12", 0xE43B_1097_6EE5_61B3),
-    ("wind_east", 0x6E00_824F_7FB7_7804),
-    ("wind_north", 0x611A_1328_36B9_8259),
-    ("current_east", 0xAFD1_710E_AB16_F734),
-    ("current_north", 0xE124_6B8B_44C9_3AFA),
+    ("temperature_annual", 0x9097_3F71_01BF_EDD7),
+    ("temperature_m01", 0x0316_7CF4_6B44_7EF9),
+    ("temperature_m02", 0x5813_F3E2_8DC1_58B7),
+    ("temperature_m03", 0x0966_8D96_69AA_EB55),
+    ("temperature_m04", 0xA394_2C1D_11CD_DCA9),
+    ("temperature_m05", 0xF311_CFC9_70E5_49B3),
+    ("temperature_m06", 0xD680_B79C_D520_D1B3),
+    ("temperature_m07", 0xD51E_3784_3ABA_D1BB),
+    ("temperature_m08", 0x0649_CEC3_AABA_7B6B),
+    ("temperature_m09", 0x16D1_DB7D_39B7_32C2),
+    ("temperature_m10", 0xFBE1_6D8B_5B6C_1052),
+    ("temperature_m11", 0x5EF5_D0B4_2ADC_B692),
+    ("temperature_m12", 0xB3FD_DAB3_01BE_A4B7),
+    ("precipitation_annual", 0x0226_2B2C_B0B6_1860),
+    ("precipitation_m01", 0x8575_8865_8CFB_7756),
+    ("precipitation_m02", 0xDD31_0DA2_CD38_FE15),
+    ("precipitation_m03", 0x80C8_9C9A_5512_DD34),
+    ("precipitation_m04", 0xF1E4_D30C_CDA1_4983),
+    ("precipitation_m05", 0xE0CC_9FB9_1FBF_31E1),
+    ("precipitation_m06", 0x0D22_9365_F275_6ED1),
+    ("precipitation_m07", 0xBF04_7803_8A0B_9E41),
+    ("precipitation_m08", 0x1701_4684_EE53_3C35),
+    ("precipitation_m09", 0xF19B_245D_3FEC_A438),
+    ("precipitation_m10", 0x9292_CA63_C3F6_42EB),
+    ("precipitation_m11", 0xD58B_B8FE_3E91_5603),
+    ("precipitation_m12", 0xBFC2_CAAC_209C_5CF0),
+    ("wind_east", 0xFF40_2EE8_2537_EDFD),
+    ("wind_north", 0x3150_B7A5_C73B_402E),
+    ("current_east", 0xAB55_E60A_F41F_8B1E),
+    ("current_north", 0x8C66_4B8F_A8BF_CD94),
     ("drainage_area", 0x74B7_97DE_863F_9C2A),
     ("discharge", 0x714B_06C0_204A_48F6),
     ("depression_depth", 0x2128_8731_7CB9_00EB),
@@ -992,13 +995,20 @@ fn generate_reads_the_planet_file_and_the_command_line_overrides_cells() {
 
 #[test]
 fn generate_prints_the_warnings_of_the_stages() {
-    // Corner 89 of the bounds tests in kuniumi-sim (13,000 km, the gravity
-    // of the smallest bulk density, 8-hour days, a 10-year orbit,
-    // 2,500 W/m², no water, 10 bar; `lib.rs`, `bound_planets`) at seed 1:
+    // Corner 16 of the bounds tests in kuniumi-sim (1,500 km, the gravity
+    // of the smallest bulk density, 8-hour days, a 90-day orbit,
+    // 2,500 W/m², no water, 0.1 bar; `lib.rs`, `bound_planets`) at seed 1:
     // its sea surface coupled with its winds and currents is not periodic
-    // after its 100 years on 1,000 cells, a monthly mean changing by about
-    // 1.3 × 10⁻² K in the last year, while its energy balance and its
-    // moisture settle. Until the sea ice of ticket M4-11, which with the
+    // after its 100 years on 1,000 cells (relaxed from year 5), a monthly
+    // mean changing by about 1.3 × 10⁻³ K in the last year, while its
+    // energy balance and its moisture settle. Of the bounds tests' planets
+    // at seed 1 only corner 16 does not since the sea's ramp and the winter
+    // inversion of ticket M4-28, which with the `A` and `D` fitted again
+    // change every climate; until then this test took corner 89 (13,000
+    // km, the gravity of the smallest bulk density, 8-hour days, a 10-year
+    // orbit, 2,500 W/m², no water, 10 bar), whose loop changed by about
+    // 1.3 × 10⁻² K in its last year and now settles. Until the sea ice of
+    // ticket M4-11, which with the
     // `A` and `D` fitted again changes every climate, this test took corner
     // 64 (1,500 km, 400 W/m², 10 bar), whose thermal equator was held at
     // −1° all year (the equatorial upwelling of ticket M4-20; the coupling
@@ -1015,9 +1025,9 @@ fn generate_prints_the_warnings_of_the_stages() {
     // erosion.
     let planet = settings_file(
         "generate_warnings_planet",
-        "[planet]\nradius_m = 13000000.0\nsurface_gravity_m_s2 = 10.90332456089517\n\
-         rotation_period_s = 28800.0\norbital_period_s = 315360000.0\n\
-         stellar_flux_w_m2 = 2500.0\nocean_volume_m3 = 0.0\nsurface_pressure_pa = 1000000.0\n\
+        "[planet]\nradius_m = 1500000.0\nsurface_gravity_m_s2 = 1.2580759108725192\n\
+         rotation_period_s = 28800.0\norbital_period_s = 7776000.0\n\
+         stellar_flux_w_m2 = 2500.0\nocean_volume_m3 = 0.0\nsurface_pressure_pa = 10000.0\n\
          [generation.erosion]\nsteps = 1\n",
     );
     let dir = scratch("generate_warnings");

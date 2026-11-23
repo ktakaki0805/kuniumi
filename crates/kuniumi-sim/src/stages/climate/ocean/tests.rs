@@ -1532,4 +1532,8 @@ fn golden_fingerprint_of_earth_currents() {
 /// surface, with `A` and `D` fitted again, world-breaking; was
 /// 0xF1E6_5EA6_B904_400D) after the other tests passed and the images of
 /// out/M4-11 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xF663_B95C_1923_9E17;
+/// Recorded again in ticket M4-28 (the sea's ramp from its freezing point
+/// and the winter inversion, with `A` and `D` fitted again; world-breaking;
+/// was 0xF663_B95C_1923_9E17) after the other tests passed and the images
+/// of out/M4-28 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x9AF0_B7F6_3A23_CD00;

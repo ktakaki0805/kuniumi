@@ -2,7 +2,7 @@
 
 - Status: draft
 - Milestone: M4
-- Depends on: M4-11
+- Depends on: M4-11, M4-28
 - Crates: kuniumi-sim (stages/climate: energy_balance, sea_surface, coupling)
 - Design: 気候モデル / 計算の流れ
 - Decisions: none
@@ -41,6 +41,20 @@ In:
   sea ice (10,000 cells 8.6 → 54 s, 40,000 cells 40 → 237 s): more years,
   2.65 Newton iterations a sub-step, and under ice a new matrix, its coarse
   levels and the return's `z` (another solve) in each.
+- Found in M4-28 (accepted by the owner as limits there): with the sea's
+  ice ramp from its freezing point (1.8 K instead of 10 K) and the winter
+  inversion's decoupled diffusion, Earth's periodic states lie up to
+  9.1 × 10⁻⁴ K (energy balance) and 1.09 × 10⁻³ K (sea surface) from their
+  states run to 10⁻⁷ K on 40,000 cells, 1.19 × 10⁻³ and 1.50 × 10⁻³ K on
+  10,000 (the tests' bound raised from 10⁻³ to 2 × 10⁻³ K); 12 h at 0.3 bar
+  and 60° takes 57 years on 10,000 cells (its bound raised from 40 to 60;
+  its own years without the step 91 instead of 62); Earth's energy balance
+  takes 20 years and the coupled loop 22 (40,000 cells), and the Climate
+  stage 1.35 to 1.59 times as long again (40,000 cells 242 → 326 s). The
+  balance step still holds the cells below `T_f` (263.15 K): holding those
+  below the sea's new full-ice point made the thin, fast planets slower
+  (M4-28, Result). Rebuilding each sub-step's decoupled matrix and its
+  coarse levels is part of the cost.
 
 Out:
 - The physics of the sea ice (M4-11, M4-28).
@@ -57,7 +71,8 @@ without `z` where the matrix changes little.
 ## Acceptance criteria
 
 - [ ] Earth's periodic state within 3 × 10⁻⁴ K of its converged state
-      again (both models), the coupled loop within 10⁻³ K.
+      again (both models), the coupled loop within 10⁻³ K (2 × 10⁻³ K
+      since M4-28).
 - [ ] The slow planets of M4-15 within their bounds before M4-11, the
       planet of 8 h, 0.1 bar and 60° settled.
 - [ ] The Climate stage's cost at most about twice that of M4-10.

@@ -191,6 +191,92 @@ fn laplacian_by_hand() {
 }
 
 #[test]
+fn factored_matrix_by_hand() {
+    // Ticket M4-28: the octahedron (every weight w = acos(1/3) / (π/2)),
+    // masses 1..6, coupling 2, factors 1, 0.5, 1, 1, 0.25, 1 on +X, −X,
+    // +Y, −Y, +Z, −Z. Cell +X (factor 1) has the neighbours +Y (1),
+    // +Z (0.25), −Y (1), −Z (1): the harmonic means 1, 2 × 0.25 / 1.25 =
+    // 0.4, 1, 1, so the entries −2w × (1, 0.4, 1, 1) and the diagonal
+    // 1 + 2w × 3.4. Cell +Z (0.25) has +X (1), +Y (1), −X (0.5), −Y (1):
+    // 0.4, 0.4, 2 × 0.125 / 0.75 = 1/3, 0.4, the diagonal 5 + 2w × (1.2 +
+    // 1/3). The opposite cells (+X, −X) are not neighbours.
+    let g = SphereGrid::octahedron();
+    let lap = Laplacian::new(&g);
+    let w = 1.230_959_417_340_774_7 / (PI / 2.0);
+    let mass = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let factors = [1.0, 0.5, 1.0, 1.0, 0.25, 1.0];
+    let m = lap.matrix_with_factors(&mass, 2.0, &factors);
+    let entry = |i: usize, j: u32| {
+        let (columns, values) = m.row(i);
+        columns.iter().position(|&c| c == j).map(|k| values[k])
+    };
+    let near = |x: f64, y: f64| (x - y).abs() <= 1e-14 * y.abs();
+    assert!(near(m.diagonal()[0], 1.0 + 2.0 * w * 3.4));
+    assert!(near(m.diagonal()[4], 5.0 + 2.0 * w * (1.2 + 1.0 / 3.0)));
+    assert!(near(entry(0, 4).expect("+X, +Z"), -2.0 * w * 0.4));
+    assert!(near(entry(0, 2).expect("+X, +Y"), -2.0 * w));
+    assert!(near(entry(4, 1).expect("+Z, −X"), -2.0 * w / 3.0));
+    assert_eq!(entry(0, 1), None);
+    // Symmetric bit for bit, and each row of c L_h sums to zero within
+    // rounding: the flux across an edge is the same from both sides.
+    for (i, &own) in mass.iter().enumerate() {
+        let (columns, values) = m.row(i);
+        let mut sum = m.diagonal()[i] - own;
+        for (&j, &v) in columns.iter().zip(values) {
+            assert_eq!(
+                entry(j as usize, i as u32).map(f64::to_bits),
+                Some(v.to_bits())
+            );
+            sum += v;
+        }
+        assert!(sum.abs() <= 1e-14, "row {i}: {sum}");
+    }
+    // All ones: `matrix`, bit for bit.
+    assert_eq!(
+        lap.matrix_with_factors(&mass, 2.0, &[1.0; 6]),
+        lap.matrix(&mass, 2.0)
+    );
+}
+
+#[test]
+fn a_factored_matrix_is_symmetric_on_a_grid() {
+    // Ticket M4-28: on the 10,000-cell grid with factors from 0.05 to 1
+    // (a hash of the cell), the entries of the factored matrix are
+    // symmetric bit for bit and each row of c L_h sums to zero within
+    // 10⁻¹² of its diagonal.
+    let g = grid();
+    let lap = laplacian();
+    let n = g.len();
+    let factors: Vec<f64> = (0..n)
+        .map(|i| 0.05 + 0.95 * (fnv1a64(&(i as u64).to_le_bytes()) % 1000) as f64 / 999.0)
+        .collect();
+    let mass = vec![0.0; n];
+    let m = lap.matrix_with_factors(&mass, 0.7, &factors);
+    for i in 0..n {
+        let (columns, values) = m.row(i);
+        let mut sum = m.diagonal()[i];
+        for (&j, &v) in columns.iter().zip(values) {
+            let (back_columns, back_values) = m.row(j as usize);
+            let k = back_columns
+                .iter()
+                .position(|&c| c as usize == i)
+                .expect("symmetric");
+            assert_eq!(back_values[k].to_bits(), v.to_bits(), "{i}, {j}");
+            sum += v;
+        }
+        assert!(sum.abs() <= 1e-12 * m.diagonal()[i], "row {i}: {sum}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "factors in (0, 1]")]
+fn factored_matrix_needs_positive_factors() {
+    let g = SphereGrid::octahedron();
+    let lap = Laplacian::new(&g);
+    let _ = lap.matrix_with_factors(&[1.0; 6], 1.0, &[1.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+}
+
+#[test]
 fn weights_are_symmetric() {
     let g = grid();
     let lap = laplacian();

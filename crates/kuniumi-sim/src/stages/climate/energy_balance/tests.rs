@@ -57,7 +57,8 @@
 //! `without_held_takes_the_held_cells_out`,
 //! `the_step_holds_the_cells_whose_year_freezes`,
 //! `new_needs_a_non_negative_latent_heat` (criterion 1 is the sea
-//! surface's `frozen_polar_oceans_swing_like_land`).
+//! surface's `frozen_polar_oceans_swing_like_land`, since ticket M4-28
+//! `the_frozen_polar_ocean_swings_as_observed`).
 //!
 //! The Earth tests share one run of the Earth-parameter world of seed 1:
 //! on 40,000 cells, the world of the calibration, in release builds (about
@@ -107,6 +108,7 @@ fn linear_params() -> EnergyBalanceParams {
         albedo_zenith_slope: 0.0,
         melting_temperature_k: 20.0,
         frozen_temperature_k: 10.0,
+        sea_water_freezing_temperature_k: 15.0,
         ..EnergyBalanceParams::earth()
     }
 }
@@ -273,13 +275,14 @@ fn the_parameters_scale_with_the_planet() {
 #[test]
 fn snow_and_ice_ramp_the_albedo() {
     let p = EnergyBalanceParams::earth();
-    // The ramp: none at and above 273.15 K, all at and below 263.15 K.
-    assert_eq!(p.ice_fraction(273.15).to_bits(), 0.0_f64.to_bits());
-    assert_eq!(p.ice_fraction(300.0).to_bits(), 0.0_f64.to_bits());
-    assert_same(p.ice_fraction(263.15), 1.0, "f at 263.15 K");
-    assert_same(p.ice_fraction(150.0), 1.0, "f at 150 K");
-    assert_near(p.ice_fraction(268.15), 0.5, 1e-12, "half way");
-    assert_near(p.ice_fraction(270.65), 0.25, 1e-12, "a quarter");
+    // The ramp of land's snow: none at and above 273.15 K, all at and
+    // below 263.15 K.
+    assert_eq!(p.ice_fraction(false, 273.15).to_bits(), 0.0_f64.to_bits());
+    assert_eq!(p.ice_fraction(false, 300.0).to_bits(), 0.0_f64.to_bits());
+    assert_same(p.ice_fraction(false, 263.15), 1.0, "f at 263.15 K");
+    assert_same(p.ice_fraction(false, 150.0), 1.0, "f at 150 K");
+    assert_near(p.ice_fraction(false, 268.15), 0.5, 1e-12, "half way");
+    assert_near(p.ice_fraction(false, 270.65), 0.25, 1e-12, "a quarter");
     // Ice-free (ticket M4-10): α_type + 0.338 (0.644 − μ̄), exactly α_type
     // at μ̄ = μ_r; under an overhead sun (μ̄ = 1) 0.263 − 0.120328; without
     // light (μ̄ = 0) 0.263 + 0.217672 and 0.363 + 0.217672; at the
@@ -303,22 +306,109 @@ fn snow_and_ice_ramp_the_albedo() {
         "π/4",
     );
     // Exactly the ice-free value without ice, exactly α_ice under full
-    // cover, the mean half way.
-    for (ocean, s) in [(true, 0.0), (false, 0.5), (true, 0.9)] {
+    // cover (from 263.15 K on land, from the sea's freezing point 271.35 K
+    // at sea, ticket M4-28: 273.15 − 1.8, a rounding below the literal
+    // 271.35), the mean half way (268.15 K and 272.25 K).
+    let freezing = p.sea_water_freezing_temperature_k;
+    for (ocean, s, full, half) in [
+        (true, 0.0, freezing, 272.25),
+        (false, 0.5, 263.15, 268.15),
+        (true, 0.9, freezing, 272.25),
+    ] {
         assert_same(
             p.albedo(ocean, s, 273.15),
             p.free_albedo(ocean, s),
             "no ice",
         );
-        assert_same(p.albedo(ocean, s, 263.15), 0.6, "full cover");
+        assert_same(p.albedo(ocean, s, full), 0.6, "full cover");
         assert_same(p.albedo(ocean, s, 100.0), 0.6, "far below");
         assert_near(
-            p.albedo(ocean, s, 268.15),
+            p.albedo(ocean, s, half),
             0.5 * (p.free_albedo(ocean, s) + 0.6),
             1e-12,
             "half covered",
         );
     }
+}
+
+#[test]
+fn the_sea_freezes_between_its_freezing_and_melting_points() {
+    // Ticket M4-28 (Wagner & Eisenman 2015: the sea freezes once its water
+    // reaches its freezing point, and its melting ice stays at the melting
+    // point): the sea's cover ramps from none at 273.15 K to full at the
+    // freezing point of sea water, 273.15 − 1.8 = 271.35 K, the same as
+    // the water under the ice of the model with currents (ticket M4-05);
+    // land's snow keeps NCC81's ramp to 263.15 K, so at 272.25 K the sea
+    // is half covered and land 0.9 / 10 = 0.09.
+    let p = EnergyBalanceParams::earth();
+    assert_near(p.sea_water_freezing_temperature_k, 271.35, 1e-12, "T_fz");
+    assert_same(
+        p.sea_water_freezing_temperature_k,
+        crate::stages::climate::sea_surface::SeaSurfaceParams::FREEZING_TEMPERATURE_K,
+        "the sea surface's T_fz",
+    );
+    assert_eq!(p.ice_fraction(true, 273.15).to_bits(), 0.0_f64.to_bits());
+    let freezing = p.sea_water_freezing_temperature_k;
+    assert_same(p.ice_fraction(true, freezing), 1.0, "full at T_fz");
+    assert_same(p.ice_fraction(true, 265.0), 1.0, "below T_fz");
+    assert_near(p.ice_fraction(true, 272.25), 0.5, 1e-12, "the sea half way");
+    assert_near(p.ice_fraction(true, 272.7), 0.25, 1e-12, "a quarter");
+    assert_near(p.ice_fraction(false, 272.25), 0.09, 1e-12, "land");
+}
+
+#[test]
+fn the_inversion_factor_follows_dark_snow_and_ice() {
+    // Ticket M4-28, hand values of g_i = 1 − (1 − g) f w with g = 0.5,
+    // w = clamp(1 − S / E, 0, 1): under full cover in the polar night
+    // (S = 0) 0.5; without cover, or where the sun supplies the whole
+    // emission (S ≥ E), exactly 1; at half cover with half the emission
+    // supplied 1 − 0.5 × 0.5 × 0.5 = 0.875; a quarter cover in the dark
+    // 0.875 too; an emission that is not positive (a cell far below
+    // −97 °C) takes no darkness, 1.
+    let p = EnergyBalanceParams::earth();
+    assert_same(p.inversion_transport_factor, 0.5, "g");
+    assert_same(p.inversion_factor(1.0, 0.0, 150.0), 0.5, "dark, full cover");
+    assert_eq!(
+        p.inversion_factor(0.0, 0.0, 150.0).to_bits(),
+        1.0_f64.to_bits()
+    );
+    assert_eq!(
+        p.inversion_factor(1.0, 200.0, 150.0).to_bits(),
+        1.0_f64.to_bits()
+    );
+    assert_eq!(
+        p.inversion_factor(1.0, 150.0, 150.0).to_bits(),
+        1.0_f64.to_bits()
+    );
+    assert_near(
+        p.inversion_factor(0.5, 75.0, 150.0),
+        0.875,
+        1e-15,
+        "half, half",
+    );
+    assert_near(
+        p.inversion_factor(0.25, 0.0, 150.0),
+        0.875,
+        1e-15,
+        "a quarter, dark",
+    );
+    assert_eq!(
+        p.inversion_factor(1.0, 0.0, -5.0).to_bits(),
+        1.0_f64.to_bits()
+    );
+    assert_eq!(
+        p.inversion_factor(1.0, 0.0, 0.0).to_bits(),
+        1.0_f64.to_bits()
+    );
+    // With g = 1 the transport is whole everywhere.
+    let whole = EnergyBalanceParams {
+        inversion_transport_factor: 1.0,
+        ..p
+    };
+    assert_eq!(
+        whole.inversion_factor(1.0, 0.0, 150.0).to_bits(),
+        1.0_f64.to_bits()
+    );
 }
 
 #[test]
@@ -359,7 +449,8 @@ fn snow_follows_the_surface_temperature() {
     // On the octahedron, a land cell 2,000 m above the sea at a sea-level
     // temperature of 280 K has a surface at 280 − 6.5e-3 × 2000 = 267 K,
     // so (273.15 − 267) / 10 = 0.615 of it is under snow; an ocean cell at
-    // 280 K has none, one at 268.15 K is half covered.
+    // 280 K has none, one at 272.25 K is half covered (the sea's ramp from
+    // 271.35 K, ticket M4-28).
     let grid = SphereGrid::octahedron();
     let heights = [2000.0, -10.0, -10.0, 0.5, 0.5, 0.5];
     let model = EnergyBalance::new(
@@ -371,7 +462,7 @@ fn snow_follows_the_surface_temperature() {
         &reference_zenith(6),
     );
     let p = EnergyBalanceParams::earth();
-    let sea = [280.0, 280.0, 268.15, 300.0, 300.0, 300.0];
+    let sea = [280.0, 280.0, 272.25, 300.0, 300.0, 300.0];
     let albedos = model.albedos(0, &sea);
     let s = [EnergyBalanceParams::REFERENCE_ZENITH_COSINE; 6];
     assert_same(albedos[1], 0.263, "an ice-free ocean at μ_r");
@@ -387,7 +478,7 @@ fn snow_follows_the_surface_temperature() {
         albedos[2],
         0.5 * (p.free_albedo(true, s[2]) + 0.6),
         1e-12,
-        "ocean at 268.15 K",
+        "ocean at 272.25 K",
     );
 }
 
@@ -856,13 +947,21 @@ fn energy_is_conserved_in_every_substep() {
     // heat of the sea ice included: the year freezes and melts the polar
     // seas, so sub-steps take more than one Newton iteration, and each
     // settles (its cells end in the pieces they were solved in).
+    // Since ticket M4-28 the diffusion of dark cells under snow and ice is
+    // decoupled in most sub-steps (the matrix of each made again), and
+    // still moves heat without making it.
     let run = earth_10k();
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let mut t = run.model.warm_start(&insolation);
     let mut worst = 0.0_f64;
-    let (mut most, mut iterated) = (0, 0);
+    let (mut most, mut iterated, mut decoupled) = (0, 0, 0);
     for (k, month) in insolation.iter().enumerate() {
         for _ in 0..SUBSTEPS_PER_MONTH {
+            let albedos = run.model.albedos(k, &t);
+            let absorbed: Vec<f64> = (0..t.len())
+                .map(|i| month[i] * (1.0 - albedos[i]))
+                .collect();
+            decoupled += usize::from(run.model.inversion_factors(&t, &absorbed).is_some());
             let budget = run.model.substep(k, &mut t, month);
             assert!(budget.solve.converged() && budget.settled, "{budget:?}");
             let imbalance = budget.storage_w_m2 - (budget.absorbed_w_m2 - budget.emitted_w_m2);
@@ -873,31 +972,32 @@ fn energy_is_conserved_in_every_substep() {
     }
     println!(
         "largest imbalance {worst:.2e} W/m²; {iterated} sub-steps iterated, at most {most} \
-         iterations"
+         iterations; {decoupled} decoupled"
     );
     assert!(worst <= 1e-5, "{worst}");
     assert!(iterated > 0);
+    assert!(decoupled > YEAR_SUBSTEPS / 2, "{decoupled}");
 }
 
 // ---------------------------------------------------------------------------
 // Sea ice (ticket M4-11).
 
-/// Earth's enthalpy of an ocean cell by hand (ticket M4-11): `C_air` =
-/// 101,325 × 1004 / 9.80665, `C_ocean` = `C_air` + 1025 × 3990 × 75,
-/// `C_ice` = `C_air` + 3.79 × 10⁸ / 10 K, and the enthalpy (J/m², 0 at
-/// 273.15 K) with these slopes from 273.15 K up, from 263.15 K to
-/// 273.15 K and below 263.15 K; with the three slopes.
+/// Earth's enthalpy of an ocean cell by hand (tickets M4-11 and M4-28):
+/// `C_air` = 101,325 × 1004 / 9.80665, `C_ocean` = `C_air` + 1025 × 3990
+/// × 75, `C_ice` = `C_air` + 3.79 × 10⁸ / 1.8 K, and the enthalpy (J/m², 0
+/// at 273.15 K) with these slopes from 273.15 K up, from 271.35 K to
+/// 273.15 K and below 271.35 K; with the three slopes.
 fn hand_enthalpy() -> (impl Fn(f64) -> f64, [f64; 3]) {
     let air = 101_325.0 * 1004.0 / 9.806_65;
     let ocean = air + 1025.0 * 3990.0 * 75.0;
-    let ice = air + 3.79e8 / 10.0;
+    let ice = air + 3.79e8 / 1.8;
     let enthalpy = move |t: f64| {
         if t >= 273.15 {
             ocean * (t - 273.15)
-        } else if t >= 263.15 {
+        } else if t >= 271.35 {
             -ice * (273.15 - t)
         } else {
-            -ice * 10.0 - air * (263.15 - t)
+            -ice * 1.8 - air * (271.35 - t)
         }
     };
     (enthalpy, [air, ice, ocean])
@@ -905,31 +1005,26 @@ fn hand_enthalpy() -> (impl Fn(f64) -> f64, [f64; 3]) {
 
 #[test]
 fn the_ocean_enthalpy_is_continuous_and_convex() {
-    // Ticket M4-11, criterion 2. Earth's `C_ice` = 10,373,603.63 +
-    // 37,900,000 = 48,273,603.63 J m⁻² K⁻¹, NMS83's 9.2 × 5.25 × 10⁶ =
-    // 48,300,000 to 0.06 %; the latent heat 3.79 × 10⁸ J/m² is that of
-    // 3.79 × 10⁸ / (917 × 3.34 × 10⁵) = 1.237 m of ice. The enthalpy is
-    // the hand formula, continuous at both kinks and convex:
-    // `C_air < C_ice < C_ocean`.
+    // Ticket M4-11, criterion 2, with the sea's ramp of ticket M4-28 (from
+    // the freezing point of sea water, 271.35 K). Earth's `C_ice` =
+    // 10,373,603.63 + 3.79 × 10⁸ / 1.8 = 220,929,159.18 J m⁻² K⁻¹ (with
+    // the ramp of 10 K of ticket M4-11 it was NMS83's 9.2 × 5.25 × 10⁶);
+    // the latent heat 3.79 × 10⁸ J/m² is that of 3.79 × 10⁸ / (917 ×
+    // 3.34 × 10⁵) = 1.237 m of ice. The enthalpy is the hand formula,
+    // continuous at both kinks and convex: `C_air < C_ice < C_ocean`.
     let p = EnergyBalanceParams::earth();
     let (enthalpy, [air, ice, ocean]) = hand_enthalpy();
     assert_same(p.sea_ice_latent_heat_j_m2, 3.79e8, "L_ice");
     assert_near(
         p.sea_ice_heat_capacity_j_m2_k(),
-        48_273_603.63,
+        220_929_159.18,
         0.01,
         "C_ice",
-    );
-    assert_near(
-        p.sea_ice_heat_capacity_j_m2_k() / (9.2 * 5.25e6),
-        1.0,
-        6e-4,
-        "NMS83's C_i",
     );
     assert_near(3.79e8 / (917.0 * 3.34e5), 1.237, 1e-3, "metres of ice");
     assert!(air < ice && ice < ocean);
     for t in [
-        200.0, 250.0, 263.15, 263.2, 268.0, 271.35, 273.1, 273.15, 275.0, 300.0,
+        200.0, 250.0, 263.15, 268.0, 271.3, 271.35, 271.4, 272.0, 273.1, 273.15, 275.0, 300.0,
     ] {
         assert_near(
             p.ocean_enthalpy_j_m2(t),
@@ -941,20 +1036,21 @@ fn the_ocean_enthalpy_is_continuous_and_convex() {
     assert_same(p.ocean_enthalpy_j_m2(273.15), 0.0, "H(T_m)");
     for (t, c) in [
         (250.0, air),
-        (263.15, ice),
-        (270.0, ice),
+        (270.0, air),
+        (271.35, ice),
+        (272.5, ice),
         (273.15, ocean),
         (290.0, ocean),
     ] {
         assert_near(
             p.ocean_heat_capacity_at_j_m2_k(t),
             c,
-            1e-6,
+            1e-12 * c,
             &format!("C({t})"),
         );
     }
     // Continuous: a nanokelvin either side of each kink.
-    for kink in [263.15, 273.15] {
+    for kink in [271.35, 273.15] {
         let below = p.ocean_enthalpy_j_m2(kink - 1e-9);
         let above = p.ocean_enthalpy_j_m2(kink + 1e-9);
         assert!(
@@ -975,8 +1071,8 @@ fn cell_alone_step(t: f64, forcing_w_m2: f64, b: f64, dt: f64) -> f64 {
     // Each piece: H(x) = c x + h on it, with h from a point of the piece.
     for (c, at, lo, hi) in [
         (ocean, 280.0, 273.15, f64::INFINITY),
-        (ice, 268.0, 263.15, 273.15),
-        (air, 250.0, f64::NEG_INFINITY, 263.15),
+        (ice, 272.0, 271.35, 273.15),
+        (air, 250.0, f64::NEG_INFINITY, 271.35),
     ] {
         let h = enthalpy(at) - c * at;
         let x = (right - h) / (c + dt * b);
@@ -994,7 +1090,8 @@ fn a_cell_alone_freezes_and_melts_with_its_latent_heat() {
     // albedo, dark for six months and lit by 900 W/m² for six, from 280 K:
     // each sub-step of each cell is the backward-Euler step of the hand
     // enthalpy (within 10⁻⁶ K), the albedo at the start of the sub-step
-    // (the ramp from 0.263 at 273.15 K to 0.6 at 263.15 K), and the budget
+    // (the ramp from 0.263 at 273.15 K to 0.6 at 271.35 K since ticket
+    // M4-28; the inversion's decoupling acts on no diffusion), and the budget
     // closes in every sub-step within 10⁻⁶ W/m²: the year freezes the sea
     // through the ramp, where it gives up its latent heat, cools to the
     // dark's balance under full ice, and melts again in the light.
@@ -1023,7 +1120,7 @@ fn a_cell_alone_freezes_and_melts_with_its_latent_heat() {
         for k in 0..MONTHS {
             let q = if k < 6 { 0.0 } else { 900.0 };
             for _ in 0..SUBSTEPS_PER_MONTH {
-                let f = params.ice_fraction(expected);
+                let f = params.ice_fraction(true, expected);
                 let albedo = (1.0 - f) * 0.263 + f * 0.6;
                 let forcing = q * (1.0 - albedo) - a + b * ZERO_CELSIUS_K;
                 expected = cell_alone_step(expected, forcing, b, dt);
@@ -1046,7 +1143,7 @@ fn a_cell_alone_freezes_and_melts_with_its_latent_heat() {
         "from {coldest:.2} to {warmest:.2} K; largest imbalance {worst:e} W/m²; at most {most} \
          iterations a sub-step"
     );
-    assert!(coldest < 263.15 && warmest > 273.15);
+    assert!(coldest < 271.35 && warmest > 273.15);
     assert!(worst <= 1e-6, "{worst}");
     assert!(most > 1);
 }
@@ -1070,6 +1167,7 @@ fn a_planet_without_sea_ice_is_solved_as_before() {
     let warm = EnergyBalanceParams {
         melting_temperature_k: 20.0,
         frozen_temperature_k: 10.0,
+        sea_water_freezing_temperature_k: 15.0,
         ..EnergyBalanceParams::earth()
     };
     let model = EnergyBalance::new(
@@ -1116,6 +1214,138 @@ fn a_planet_without_sea_ice_is_solved_as_before() {
 }
 
 #[test]
+fn the_shares_take_each_cell_s_own_ramp_and_emission() {
+    // Ticket M4-28 (review), hand values of `inversion_factors` on the
+    // octahedron with Earth's parameters (A = 202.8 W/m², B = 2.09,
+    // g = 0.5): a land cell 2,000 m above the sea at a sea-level
+    // temperature of 280 K has its surface at 267 K, under snow over
+    // (273.15 − 267) / 10 = 0.615 of it (land's ramp), and emits
+    // E = 202.8 + 2.09 × 6.85 = 217.1165 W/m² (at its sea-level
+    // temperature); absorbing 100 W/m², w = 1 − 100 / 217.1165 and
+    // g = 1 − 0.5 × 0.615 w. An ocean cell at 272.25 K is half under ice
+    // (the sea's ramp to 271.35 K; land's would give 0.09) and emits
+    // 202.8 − 2.09 × 0.9 = 200.919 W/m²; absorbing 50 W/m²,
+    // g = 1 − 0.5 × 0.5 (1 − 50 / 200.919). The others, at 300 K, keep
+    // their whole transport.
+    let grid = SphereGrid::octahedron();
+    let heights = [2000.0, -10.0, -10.0, 0.5, 0.5, 0.5];
+    let p = EnergyBalanceParams::earth();
+    let model = EnergyBalance::new(&p, &grid, &heights, 0.0, 3.0e7, &reference_zenith(6));
+    let sea = [280.0, 272.25, 300.0, 300.0, 300.0, 300.0];
+    let absorbed = [100.0, 50.0, 0.0, 0.0, 0.0, 0.0];
+    let g = model
+        .inversion_factors(&sea, &absorbed)
+        .expect("two cells take a share");
+    assert_same(p.olr_at_freezing_w_m2, 202.8, "A");
+    let land = 1.0 - 0.5 * ((273.15 - 267.0) / 10.0) * (1.0 - 100.0 / 217.1165);
+    let ocean = 1.0 - 0.5 * 0.5 * (1.0 - 50.0 / 200.919);
+    assert_near(g[0], land, 1e-12, "land at 2,000 m");
+    assert_near(g[1], ocean, 1e-12, "the sea at 272.25 K");
+    for (k, &x) in g.iter().enumerate().skip(2) {
+        assert_eq!(x.to_bits(), 1.0_f64.to_bits(), "cell {k}");
+    }
+    // Without snow or ice in the dark: none.
+    assert!(model.inversion_factors(&[300.0; 6], &[0.0; 6]).is_none());
+}
+
+#[test]
+fn a_substep_decouples_dark_snow_and_ice() {
+    // Ticket M4-28: Earth's world of 2,000 cells all land (the sea level
+    // far below it, so that no sea ice iterates the step, and no lapse
+    // rate, so that its surface is at its sea-level temperature), a
+    // sub-step of January from the warm start. By hand, from the grid's
+    // weights and the formula of the module documentation: each cell's
+    // share g_i = 1 − (1 − 0.5) f_i w_i, with f_i its snow cover at its
+    // surface temperature (NCC81's ramp from 273.15 to 263.15 K) and
+    // w_i = clamp(1 − S_i / E_i, 0, 1) for its absorbed sunlight S_i and
+    // emission E_i = A + B (T_i − T₀) at the sub-step's start; and the
+    // residual of a_i (C/Δt + B) T'_i + D Σ_j w_ij h_ij (T'_i − T'_j) =
+    // a_i (C T_i / Δt + S_i − A + B T₀) with h_ij the harmonic mean of
+    // g_i and g_j: within 10⁻⁹ of the right-hand side's norm (the solver
+    // stops at 10⁻¹⁰), while the same T' leaves a residual 10⁴ times
+    // larger in the equation without the decoupling, so the step solved
+    // the decoupled one. Some cells are dark and snowy, others are not.
+    let params = PlanetParams::earth();
+    let settings = Settings {
+        cells: 2_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let p = EnergyBalanceParams {
+        lapse_rate_k_m: 0.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let model = EnergyBalance::new(
+        &p,
+        &world.grid,
+        heights,
+        -20_000.0,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(&params, &world.grid),
+    );
+    assert!(model.ocean().iter().all(|&o| !o));
+    let insolation = monthly_insolation(&params, &world.grid);
+    let n = model.len();
+    let start = model.warm_start(&insolation);
+    let (a, b, d) = (
+        p.olr_at_freezing_w_m2,
+        p.olr_slope_w_m2_k,
+        p.diffusion_w_m2_k,
+    );
+    let dt = model.substep_s();
+    let c = p.land_heat_capacity_j_m2_k;
+    let albedos = model.albedos(0, &start);
+    let mut g = vec![0.0; n];
+    let mut rhs = vec![0.0; n];
+    for i in 0..n {
+        let cover = ((273.15 - start[i]) / 10.0).clamp(0.0, 1.0);
+        let absorbed = insolation[0][i] * (1.0 - albedos[i]);
+        let emitted = a + b * (start[i] - 273.15);
+        let w = if emitted > 0.0 {
+            (1.0 - absorbed / emitted).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        g[i] = 1.0 - 0.5 * cover * w;
+        rhs[i] = world.grid.area_sr(i as u32) * (c * start[i] / dt + absorbed - a + b * 273.15);
+    }
+    let dark = g.iter().filter(|&&x| x < 0.75).count();
+    let whole = g.iter().filter(|&&x| x >= 1.0).count();
+    assert!(dark > 10 && whole > n / 4, "{dark} dark, {whole} whole");
+    let mut t = start.clone();
+    let budget = model.substep(0, &mut t, &insolation[0]);
+    assert!(budget.solve.converged() && budget.settled);
+    let residual = |decoupled: bool| -> f64 {
+        let mut sum = 0.0;
+        for i in 0..n as u32 {
+            let k = i as usize;
+            let mut r = world.grid.area_sr(i) * (c / dt + b) * t[k] - rhs[k];
+            for (s, &j) in world.grid.neighbors(i).iter().enumerate() {
+                let j = j as usize;
+                let w = world.grid.edge_lengths_rad(i)[s] / world.grid.centre_distances_rad(i)[s];
+                let h = if decoupled {
+                    2.0 * g[k] * g[j] / (g[k] + g[j])
+                } else {
+                    1.0
+                };
+                r += d * w * h * (t[k] - t[j]);
+            }
+            sum += r * r;
+        }
+        sum.sqrt()
+    };
+    let norm = rhs.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let (with, without) = (residual(true) / norm, residual(false) / norm);
+    println!(
+        "{dark} dark cells, {whole} whole; relative residual {with:.2e}, without {without:.2e}"
+    );
+    assert!(with <= 1e-9, "{with:e}");
+    assert!(without >= 1e4 * with.max(1e-12), "{without:e}");
+}
+
+#[test]
 fn without_held_takes_the_held_cells_out() {
     // Ticket M4-11, by hand: the 3 × 3 matrix [[4, −1, −2], [−1, 5, −3],
     // [−2, −3, 6]] with cell 1 held keeps every diagonal entry and drops
@@ -1140,7 +1370,8 @@ fn without_held_takes_the_held_cells_out() {
 fn the_step_holds_the_cells_whose_year_freezes() {
     // Ticket M4-11: the balance step holds the ocean cells whose sea
     // freezes over in the year (a sub-step's start or the year's end below
-    // T_f = 263.15 K), whose seasonal cycle depends on its temperature (the
+    // T_f = 263.15 K, deep under full ice since the sea's ramp of ticket
+    // M4-28 ends at 271.35 K), whose seasonal cycle depends on its temperature (the
     // heat capacity of each piece of the enthalpy), so that shifting it is
     // not the cell's next year: Earth's world of 10,000 cells, a year from
     // the warm start and its step. The held cells are those by hand, the
@@ -1628,9 +1859,15 @@ fn slow_planets_reach_a_stable_periodic_state_at_twelve_hours() {
     // M4-11 (the step holding the ocean cells that freeze over; accepted
     // with the owner, follow-up M4-29) 38 years on 10,000 cells and 50 on
     // the 2,000 of debug builds, the bound of debug builds raised to them.
+    // Since the sea's ramp from its freezing point and the winter inversion
+    // of ticket M4-28 57 years on 10,000 cells (its own years without the
+    // step 91 instead of 62: the sea's ice-albedo feedback over 1.8 K
+    // instead of 10 K; with the ramp alone 43, with the inversion alone
+    // 36), the bound of release builds raised to 60 (accepted with the
+    // owner; follow-up M4-29).
     let params = slow_planet(12.0, 3e4, 60.0, 1361.0);
     let years = assert_stable_periodic_state("12 h, 0.3 bar, 60°", &params, 1, slow_cells());
-    let cap = if cfg!(debug_assertions) { 50 } else { 40 };
+    let cap = if cfg!(debug_assertions) { 50 } else { 60 };
     assert!(years <= cap, "{years} years");
 }
 
@@ -1869,7 +2106,11 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
     // away). Since the sea ice of ticket M4-11, whose ocean cells that
     // freeze over the balance step holds, within 10⁻³ K (accepted with the
     // owner; measured 6.17 × 10⁻⁴ K on 40,000 cells, 5.16 × 10⁻⁴ K on
-    // 10,000; follow-up M4-29).
+    // 10,000; follow-up M4-29). Since the sea's ramp from its freezing
+    // point and the winter inversion of ticket M4-28 within 2 × 10⁻³ K
+    // (measured 9.14 × 10⁻⁴ K on 40,000 cells, 20 years, and 1.19 × 10⁻³ K
+    // on 10,000), as the sea surface's (accepted with the owner; follow-up
+    // M4-29).
     let run = earth_reference();
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let converged = run.model.periodic_state_with(&insolation, true, 1e-7, 400);
@@ -1881,7 +2122,7 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
         converged.years
     );
     assert!(converged.converged);
-    assert!(difference <= 1e-3, "{difference:e}");
+    assert!(difference <= 2e-3, "{difference:e}");
 }
 
 #[test]
@@ -1963,8 +2204,10 @@ fn a_planet_leaves_an_unstable_periodic_state() {
     // the diffusion does not act. It has three balances: warm,
     // T₀ + (Q (1 − α_ocean) − A) / B = 296.011 K; cold,
     // T₀ + (Q (1 − α_ice) − A) / B = 241.188 K; and in the ramp of the
-    // albedo [A − B T₀ − Q (1 − α_ocean) + g T_m] / (g − B) = 268.050 K,
-    // with g = Q (α_ice − α_ocean) / (T_m − T_f) = 11.458 W m⁻² K⁻¹ > B:
+    // albedo [A − B T₀ − Q (1 − α_ocean) + g T_m] / (g − B) = 272.374 K,
+    // with g = Q (α_ice − α_ocean) / (T_m − T_fz) = 63.656 W m⁻² K⁻¹ > B
+    // (the sea's ramp of ticket M4-28, 1.8 K; 268.050 K and
+    // 11.458 W m⁻² K⁻¹ with the ramp of 10 K before):
     // unstable, the feedback stronger than the emission. Started 0.01 K
     // above and below it, the periodic state (to 10⁻⁹ K) is the warm and
     // the cold balance, and not the unstable one, which a root-finder of
@@ -1989,7 +2232,10 @@ fn a_planet_leaves_an_unstable_periodic_state() {
     );
     let insolation = every_month(vec![340.0; n]);
     let (q, a, b) = (340.0, params.olr_at_freezing_w_m2, params.olr_slope_w_m2_k);
-    let (melting, frozen) = (params.melting_temperature_k, params.frozen_temperature_k);
+    let (melting, frozen) = (
+        params.melting_temperature_k,
+        params.sea_water_freezing_temperature_k,
+    );
     let warm = ZERO_CELSIUS_K + (q * (1.0 - params.ocean_albedo) - a) / b;
     let cold = ZERO_CELSIUS_K + (q * (1.0 - params.ice_albedo) - a) / b;
     let g = q * (params.ice_albedo - params.ocean_albedo) / (melting - frozen);
@@ -1997,7 +2243,7 @@ fn a_planet_leaves_an_unstable_periodic_state() {
         (a - b * ZERO_CELSIUS_K - q * (1.0 - params.ocean_albedo) + g * melting) / (g - b);
     assert_near(warm, 296.011, 1e-3, "the warm balance");
     assert_near(cold, 241.188, 1e-3, "the cold balance");
-    assert_near(unstable, 268.050, 1e-3, "the unstable balance");
+    assert_near(unstable, 272.374, 1e-3, "the unstable balance");
     assert!(g > b && unstable > frozen && unstable < melting);
     for (offset, expected) in [(0.01, warm), (-0.01, cold)] {
         let (t, _) = periodic_run(
@@ -2324,6 +2570,66 @@ fn new_needs_a_non_negative_latent_heat() {
 }
 
 #[test]
+#[should_panic(
+    expected = "EnergyBalance needs the freezing point of sea water below the melting point"
+)]
+fn new_needs_the_sea_s_freezing_point_below_its_melting_point() {
+    // Ticket M4-28: the sea's ramp from `T_fz` to `T_m` needs a width, or
+    // `C_ice` would be infinite.
+    EnergyBalance::new(
+        &EnergyBalanceParams {
+            sea_water_freezing_temperature_k: 273.15,
+            ..EnergyBalanceParams::earth()
+        },
+        &SphereGrid::octahedron(),
+        &[0.0; 6],
+        0.0,
+        3e7,
+        &reference_zenith(6),
+    );
+}
+
+#[test]
+#[should_panic(expected = "EnergyBalance needs a convex enthalpy of the ocean")]
+fn new_needs_a_convex_enthalpy() {
+    // Ticket M4-28 (review): over a ramp of 0.65 K (to 272.5 K) Earth's
+    // latent heat gives `C_ice` = 1.04 × 10⁷ + 3.79 × 10⁸ / 0.65 = 5.9 × 10⁸
+    // J m⁻² K⁻¹, more than open water's 3.17 × 10⁸: the enthalpy would not
+    // be convex. Earth's own ramp of 1.8 K gives 2.21 × 10⁸, 0.70 of it.
+    let p = EnergyBalanceParams::earth();
+    assert!(p.sea_ice_heat_capacity_j_m2_k() <= 0.7 * p.ocean_heat_capacity_j_m2_k);
+    EnergyBalance::new(
+        &EnergyBalanceParams {
+            sea_water_freezing_temperature_k: 272.5,
+            ..EnergyBalanceParams::earth()
+        },
+        &SphereGrid::octahedron(),
+        &[0.0; 6],
+        0.0,
+        3e7,
+        &reference_zenith(6),
+    );
+}
+
+#[test]
+#[should_panic(expected = "EnergyBalance needs a share of the transport under the inversion")]
+fn new_needs_a_share_of_the_transport_in_the_unit_interval() {
+    // Ticket M4-28: a share of 0 would cut a dark, frozen cell off its
+    // neighbours (the harmonic mean of two zeros is not defined).
+    EnergyBalance::new(
+        &EnergyBalanceParams {
+            inversion_transport_factor: 0.0,
+            ..EnergyBalanceParams::earth()
+        },
+        &SphereGrid::octahedron(),
+        &[0.0; 6],
+        0.0,
+        3e7,
+        &reference_zenith(6),
+    );
+}
+
+#[test]
 #[should_panic(expected = "EnergyBalance needs finite heights and a finite sea level")]
 fn new_needs_finite_heights() {
     EnergyBalance::new(
@@ -2380,7 +2686,12 @@ fn a_substep_matches_the_jacobi_solver() {
     // Since ticket M4-11 the northern sea is frozen in January: the system
     // is that of the step's last Newton iteration, which the pieces of the
     // enthalpy of its result give (it settled), the storage term on the
-    // right linearised in each cell's piece.
+    // right linearised in each cell's piece. Since ticket M4-28 the dark
+    // snow and ice of January take a share of the transport: the system's
+    // matrix is then the Laplacian with those shares
+    // (`Laplacian::matrix_with_factors`), solved here by the
+    // Jacobi-preconditioned BiCGSTAB of `crate::sparse`, which the step does
+    // not use.
     let run = earth_10k();
     let model = &run.model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
@@ -2413,12 +2724,21 @@ fn a_substep_matches_the_jacobi_solver() {
         mass.push(area * (c / dt + b));
         rhs.push(area * (stored / dt + q - a + b * ZERO_CELSIUS_K));
     }
+    let absorbed: Vec<f64> = (0..n)
+        .map(|i| insolation[0][i] * (1.0 - albedos[i]))
+        .collect();
+    let factors = model
+        .inversion_factors(&start, &absorbed)
+        .expect("January's dark snow and ice take a share of the transport");
+    let matrix = model
+        .laplacian()
+        .matrix_with_factors(&mass, p.diffusion_w_m2_k, &factors);
     let mut jacobi = start.clone();
-    let solve = model.laplacian().solve(
-        &mass,
-        p.diffusion_w_m2_k,
+    let solve = crate::sparse::bicgstab(
+        &matrix,
         &rhs,
         SOLVER_TOLERANCE,
+        SOLVER_MAX_ITERATIONS,
         &mut jacobi,
     );
     let worst = largest_difference_k(&multigrid, &jacobi);
@@ -2511,4 +2831,8 @@ fn golden_fingerprint_of_earth_temperature() {
 /// surface, with `A` and `D` fitted again, world-breaking; was
 /// 0x8FFD_9BB9_6E2B_E86F) after the other tests passed and the images of
 /// out/M4-11 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x282B_6D68_206F_BDE5;
+/// Recorded again in ticket M4-28 (the sea's ramp from its freezing point
+/// and the winter inversion, with `A` and `D` fitted again; world-breaking;
+/// was 0x282B_6D68_206F_BDE5) after the other tests passed and the images
+/// of out/M4-28 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x89FE_BE22_EDD7_49E3;

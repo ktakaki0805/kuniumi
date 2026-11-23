@@ -59,12 +59,14 @@
 //!   (<https://atmos.uw.edu/~bitz/model/model_instructions/node1.html>);
 //!   NCC81 (p. 93) give the co-albedo of an ice-covered planet as 0.38
 //!   (`α` = 0.62) and of an ice-free one with half its sky clouded as
-//!   about 0.70. Snow and ice cover the fraction
-//!   `f = (T_m − T_s) / (T_m − T_f)` of a cell, clamped to `[0, 1]`: none
-//!   above `T_m` = 273.15 K, all below `T_f` = 263.15 K
+//!   about 0.70. Snow covers the fraction
+//!   `f = (T_m − T_s) / (T_m − T_f)` of a land cell, clamped to `[0, 1]`:
+//!   none above `T_m` = 273.15 K, all below `T_f` = 263.15 K
 //!   ([`EnergyBalanceParams::ice_fraction`]); NCC81 (p. 102) put the
 //!   seasonal snow line at the 0 °C isotherm and the edge of permanent ice
-//!   at −10 °C. Then `α = (1 − f) α_free + f α_ice`. A ramp rather than a
+//!   at −10 °C. Sea ice covers `(T_m − T) / (T_m − T_fz)` of an ocean cell,
+//!   all below the freezing point of sea water `T_fz` = 271.35 K ("Sea ice",
+//!   below; ticket M4-28). Then `α = (1 − f) α_free + f α_ice`. A ramp rather than a
 //!   step, so that a cell's year depends continuously on its start (with a
 //!   step, a cell at the threshold could jump between ice-free and
 //!   ice-covered from one year to the next).
@@ -115,18 +117,33 @@
 //!   `α_type − 0.12` under an overhead sun to `α_type + 0.218` at a
 //!   grazing one (ocean 0.143 to 0.481), below `α_ice`. Each month's
 //!   ice-free albedo is computed once ([`EnergyBalance::free_albedos`]).
-//! - **Sea ice** (ticket M4-11). The heat stored by an ocean cell is an
-//!   enthalpy `H(T)` (J/m², 0 at `T_m`) of its sea-level temperature, equal
-//!   to its surface temperature, continuous and piecewise linear: its heat
-//!   capacity `dH/dT` is `C_ocean` from `T_m` on (open water), `C_ice` from
-//!   `T_f` to `T_m` (the ramp of the albedo, where ice spreads over the
-//!   cell) and `C_air`, the land's column of air, below `T_f` (full ice,
-//!   which insulates the mixed layer). `C_ice = C_air + L_ice / (T_m − T_f)`
-//!   spreads the latent heat `L_ice` of the ice that covers the cell over
-//!   the ramp ([`EnergyBalanceParams::ocean_enthalpy_j_m2`]). So the cover
-//!   of the albedo and of the capacity are one, and a frozen sea swings
-//!   through the seasons like land, after giving up the latent heat of its
-//!   ice. North, Mengel & Short (1983, "Simple energy balance model
+//! - **Sea ice** (tickets M4-11 and M4-28). The heat stored by an ocean
+//!   cell is an enthalpy `H(T)` (J/m², 0 at `T_m`) of its sea-level
+//!   temperature, equal to its surface temperature, continuous and
+//!   piecewise linear: its heat capacity `dH/dT` is `C_ocean` from `T_m` on
+//!   (open water), `C_ice` from `T_fz` to `T_m` (the sea's ramp of the
+//!   albedo, where ice spreads over the cell) and `C_air`, the land's
+//!   column of air, below `T_fz` (full ice, which insulates the mixed
+//!   layer). `C_ice = C_air + L_ice / (T_m − T_fz)` spreads the latent heat
+//!   `L_ice` of the ice that covers the cell over the ramp
+//!   ([`EnergyBalanceParams::ocean_enthalpy_j_m2`]). So the cover of the
+//!   albedo and of the capacity are one, and a frozen sea swings through
+//!   the seasons like land, after giving up the latent heat of its ice.
+//!   The sea's ramp runs from the freezing point of sea water, `T_fz` =
+//!   271.35 K (−1.8 °C, that of the water under the ice of the model with
+//!   currents, [`super::sea_surface`], ticket M4-05), to `T_m`, not over
+//!   NCC81's 10 K of land's snow (ticket M4-28): T. J. W. Wagner &
+//!   I. Eisenman (2015, "How climate model complexity influences sea ice
+//!   stability", J. Climate 28, 3998–4014, section 2c; WE15) let ice grow
+//!   "if the ocean mixed layer cools to `T_m`", and under melting ice "the
+//!   surface temperature remains at the melting point". A melting sea
+//!   then stays within 1.8 K of 0 °C until its latent heat is gone, its
+//!   cover falling with the latent heat left, and a freezing one gives its
+//!   latent heat back at its freezing point; over the ramp of 10 K the sea
+//!   opened while its surface lay well below freezing (−4.9 °C in June over
+//!   the frozen ocean poleward of 70° N of the Earth-parameter world, half
+//!   open), and its summers warmed above 0 °C. Earth's `C_ice` is
+//!   2.21 × 10⁸ J m⁻² K⁻¹. North, Mengel & Short (1983, "Simple energy balance model
 //!   resolving the seasons and the continents: application to the
 //!   astronomical theory of the ice ages", J. Geophys. Res. 88,
 //!   6576–6586), as D. M. Williams & J. F. Kasting (1997, Appendix D;
@@ -138,18 +155,63 @@
 //!   (263 K < T < 273 K)" and take `2.0 C_l` "over the ice cap". Their
 //!   `C_o` is this model's `C_ocean` (3.15 against 3.171 × 10⁸), their
 //!   `2.0 C_l` the column of air `C_air` (1.05 against 1.037 × 10⁷), and
-//!   `L_ice` = 3.79 × 10⁸ J/m² gives Earth their `C_i`: 4.827 × 10⁷
-//!   J m⁻² K⁻¹, the latent heat of 1.24 m of sea ice (`ρ_i L_f` = 917 ×
-//!   3.34 × 10⁵ J/m³; [`EnergyBalanceParams::SEA_ICE_LATENT_HEAT_J_M2`]).
+//!   `L_ice` = 3.79 × 10⁸ J/m² gave Earth their `C_i` over the ramp of
+//!   10 K of ticket M4-11 (4.827 × 10⁷ J m⁻² K⁻¹): the latent heat of
+//!   1.24 m of sea ice (`ρ_i L_f` = 917 × 3.34 × 10⁵ J/m³;
+//!   [`EnergyBalanceParams::SEA_ICE_LATENT_HEAT_J_M2`]), kept with the
+//!   sea's ramp.
 //!   On another planet `C_air` follows its pressure and gravity and
 //!   `L_ice` stays, the ocean's: the slopes rise with the temperature
 //!   (`C_air < C_ice < C_ocean`), so `H` is convex. On the Earth-parameter
 //!   world of seed 1 (40,000 cells) the ocean under full ice in its
 //!   coldest month swung by 4.4–4.7 K a year poleward of 70° (the land of
 //!   the same latitudes by 7–9 K, tied by the diffusion to the slow sea
-//!   around it); with the ice, in the Climate stage's coupled state, it
-//!   swings by 28.4 K poleward of 70° N and by 22.3 K poleward of 70° S,
-//!   the land poleward of 70° N by 29.6 K (ticket M4-11).
+//!   around it); with the ice, in the Climate stage's coupled state, by
+//!   28.4 K poleward of 70° N and by 22.3 K poleward of 70° S, the land
+//!   poleward of 70° N by 29.6 K (ticket M4-11); with the sea's ramp and
+//!   the winter inversion (below), by 33.0 K (its coldest month at
+//!   −32.9 °C, its warmest at +0.1 °C), 25.6 K and 34.9 K (ticket M4-28).
+//! - **The winter inversion** (ticket M4-28). Over snow and ice in the
+//!   dark a surface-based inversion separates the surface from the air
+//!   above, in more than 80 % of the winter soundings at most Arctic
+//!   stations and 30–40 % in spring and summer (Y. Zhang, D. J. Seidel,
+//!   J.-C. Golaz, C. Deser & R. A. Tomas 2011, "Climatological
+//!   characteristics of Arctic and Antarctic surface-based inversions",
+//!   J. Climate 24, 5167–5186): the atmosphere's eddies carry their heat
+//!   into the polar column aloft, whence it leaves to space, rather than to
+//!   the surface. A single layer took all of it at the surface, so that the
+//!   winter cap of the Earth-parameter world was about 7 K warmer than at
+//!   the drifting stations of the central Arctic Ocean (−27.3 against
+//!   about −34 °C). So the diffusion across the edge `(i, j)` is
+//!   `D w_ij h_ij`, with `h_ij = 2 g_i g_j / (g_i + g_j)` the harmonic mean
+//!   of the two cells' shares (two conductances in series, each cell's
+//!   half of the edge scaled by its own), and
+//!   `g_i = 1 − (1 − g) f_i w_i` ([`EnergyBalanceParams::inversion_factor`]):
+//!   `f_i` the cell's cover of snow or ice at its surface temperature,
+//!   `w_i = clamp(1 − S_i / E_i, 0, 1)` the share of its emission
+//!   `E_i = A + B (T_i − T₀)` that its absorbed sunlight `S_i` does not
+//!   supply (1 in the polar night, 0 where the sun supplies it all, and 0
+//!   where `E_i ≤ 0`), both at the start of the sub-step as its albedo, and
+//!   `g` = 0.5 the share under full cover in the dark
+//!   ([`EnergyBalanceParams::INVERSION_TRANSPORT_FACTOR`]). `g` has no
+//!   published value: it is fitted, as NMS83's `C_i` was "adjusted to
+//!   raise the amplitudes of seasonal cycles in the high latitudes", so
+//!   that the frozen polar ocean of the Earth-parameter world swings about
+//!   as much as at the drifting stations NP-7 and NP-8 of the central
+//!   Arctic Ocean, about 33 K (United States Central Intelligence Agency
+//!   1978, *Polar Regions Atlas*, p. 8: about −32 to −34 °C from December
+//!   to March, about 0 °C in July, the annual mean −18.2 °C). The fluxes
+//!   stay symmetric, so the diffusion moves heat without making it, and a
+//!   cell without snow or ice in the dark keeps its whole transport: a
+//!   planet without them has the matrix of ticket M4-02, bit for bit. The
+//!   shares are smooth in the temperature (a share that jumped from 1 to `g`
+//!   under full ice in radiative deficit kept the Earth-parameter world
+//!   from a periodic state within 100 years with the sea's ramp, in the
+//!   prototype of ticket M4-28). A cooler winter cap alone is undone by the
+//!   calibration, whose larger `D` warms it again: before `A` and `D` were
+//!   fitted again, the sea's ramp alone made the cap swing by 29.1 K, by
+//!   25.7 K after; the shares cut the transport only where the inversion
+//!   is, and keep their effect.
 //! - **Diffusion.** `D` stands for the heat carried by the atmosphere's
 //!   eddies and by the ocean; the model with the ocean's currents
 //!   ([`super::sea_surface`], ticket M4-05) carries the ocean's share itself
@@ -174,16 +236,18 @@
 //! the sub-step, so that each sub-step solves
 //!
 //! ```text
-//! a_i (H_i(T'_i) − H_i(T_i))/Δt + a_i B T'_i + D Σ_j w_ij (T'_i − T'_j) = a_i (Q_i (1 − α_i) − A + B T₀)
+//! a_i (H_i(T'_i) − H_i(T_i))/Δt + a_i B T'_i + D Σ_j w_ij h_ij (T'_i − T'_j) = a_i (Q_i (1 − α_i) − A + B T₀)
 //! ```
 //!
-//! (`α_i` the albedo of the month; `H_i(T) = C_i T` on land) by Newton's
+//! (`α_i` the albedo of the month; `h_ij` the shares of the transport
+//! under the winter inversion at the start of the sub-step, 1 without snow
+//! or ice in the dark; `H_i(T) = C_i T` on land) by Newton's
 //! method on the pieces of the enthalpy (ticket M4-11): from `T* = T`, each
 //! iteration takes the slope `c_i` of the piece that holds `T*_i` and
 //! solves the linear system
 //!
 //! ```text
-//! a_i (c_i/Δt + B) T'_i + D Σ_j w_ij (T'_i − T'_j) = a_i (s_i/Δt + Q_i (1 − α_i) − A + B T₀)
+//! a_i (c_i/Δt + B) T'_i + D Σ_j w_ij h_ij (T'_i − T'_j) = a_i (s_i/Δt + Q_i (1 − α_i) − A + B T₀)
 //! ```
 //!
 //! with `s_i = c_i T_i` where `T*_i` lies in the piece of `T_i` and
@@ -193,7 +257,7 @@
 //! Brugnano & V. Casulli 2008, "Iterative solution of piecewise linear
 //! systems", SIAM J. Sci. Comput. 30, 463–472, Lemma 3), or after
 //! [`ENTHALPY_ITERATIONS`]. For a system `q(x) + T x = b` with `T` a
-//! Stieltjes matrix (here `a B + D L`) and `q` a non-decreasing piecewise
+//! Stieltjes matrix (here `a B + D L_h`) and `q` a non-decreasing piecewise
 //! linear diagonal function, Brugnano & Casulli prove for `q = max{0, x}`
 //! that the iterates decrease from the second on and stop after finitely
 //! many steps (their Theorem 2; "in practice … convergence to the exact
@@ -208,7 +272,13 @@
 //! ([`EnergyBalance::new`]); under ice only the diagonal changes, and the
 //! iteration's matrix gets coarse levels of its own on the same aggregates
 //! ([`Multigrid::with_prolongators_of`]), kept for the month's next
-//! sub-steps in the same pieces. Within a month each sub-step but the
+//! sub-steps in the same pieces. Where a cell takes less than its whole
+//! transport (the winter inversion, ticket M4-28) the off-diagonal entries
+//! change too: each iteration's matrix is made again from the Laplacian
+//! with the shares ([`crate::operators::Laplacian::matrix_with_factors`])
+//! with coarse levels on the same aggregates, and none is kept (the shares
+//! change from one sub-step to the next): on Earth most sub-steps, the
+//! Climate stage about 1.5 times as long (ticket M4-28). Within a month each sub-step but the
 //! first starts its iteration from the pieces of `T + (T − T_before)`, the
 //! end that the sub-step before predicts (at that point, where they differ
 //! from the start's): the same step, in fewer iterations (2.65 a sub-step
@@ -300,7 +370,15 @@
 //! and 50 57 and 62; holding those below `T_f`,
 //! the eight corners settle, corner 16 in 44 years (10 before the sea ice)
 //! and the others in 8 to 14. Earth's energy balance in 16 years (40,000
-//! cells; 7 before the sea ice).
+//! cells; 7 before the sea ice). Since the sea's ramp of ticket M4-28 the
+//! sea is under full ice from `T_fz`, 8.2 K above `T_f`, but the step
+//! still holds the cells below `T_f`, deep under full ice: holding those
+//! below `T_fz`, which comes to holding those that leave open water,
+//! held the seas that dip below their freezing point for a few weeks and
+//! remember their start for years, and the planet of a 90-day year took
+//! 47 years instead of 25 and 8 h at 0.1 bar and 45° 88 instead of 71,
+//! and Earth's energy balance 23 instead of 20 (40,000 cells; ticket
+//! M4-28).
 //!
 //! The step is solved by the iteration of the warm start,
 //! `δ ← (B a + D L)⁻¹ [a C φ (y − x) / P + a (S(T + δ) − S(T))]` from
@@ -435,6 +513,22 @@
 //!   its equatorial sea dips into the ramp of the ice in some years and not
 //!   in others, and the step swings it by up to 9 K.
 //!
+//! The sea's ramp from its freezing point and the winter inversion of
+//! ticket M4-28, with `A` and `D` fitted again, change these: Earth's
+//! energy balance is periodic in 20 years on 40,000 cells, 9.1 × 10⁻⁴ K
+//! from its state run to 10⁻⁷ K (1.19 × 10⁻³ K on 10,000); on 10,000
+//! cells 8 h at 0.1 bar takes 71
+//! years at 45° and 45 at 90° and still does not settle at 60°, 24 h at
+//! 0.5 atm and 90° takes 32 and 31 years at 1,370 and 1,375 W/m², and
+//! 12 h at 0.3 bar and 60° 57 years instead of 38 (the test's bound raised
+//! from 40 to 60, and that of Earth's periodic states to 2 × 10⁻³ K, both
+//! accepted with the owner; follow-up M4-29): the sea's ice–albedo feedback
+//! acts over 1.8 K instead of
+//! 10 K, and that planet's own years without the step take 91 instead of
+//! 62 (with the ramp alone 70, with the inversion alone 64). The step's
+//! operator with the year's mean shares of the transport changed these
+//! years by at most 3 (the prototype of ticket M4-28) and is not used.
+//!
 //! # Earth calibration
 //!
 //! `A` and `D` for Earth are calibrated provisionally, until ticket M4-08
@@ -466,7 +560,19 @@
 //! −28.01 K and a mean surface temperature of 288.01 K, every 10° band
 //! within 3.1 K of the fit; a change of
 //! 1 W/m² in `A` now moves the mean by 0.68 K, of 0.01 in `D` the `P₂`
-//! coefficient by 0.42 K.
+//! coefficient by 0.42 K. With the sea's ramp from its freezing point and
+//! the winter inversion (ticket M4-28) the same `A` and `D⊕` give
+//! 286.36 K and −31.91 K: more sea under full ice (from −1.8 °C instead of
+//! −10 °C) and colder winter caps (the prototype of ticket M4-28). Fitted
+//! again in the same way, `A` = 202.8 W/m² and `D⊕` = 0.612 W m⁻² K⁻¹
+//! give a `P₂` coefficient of −28.00 K and a mean surface temperature of
+//! 288.01 K, every 10° band within 3.7 K of the fit; a change of 1 W/m² in `A`
+//! moves the mean by 0.76 K, of 0.01 in `D` the `P₂` coefficient by
+//! 0.43 K. The calibration holds the polar caps' annual mean near the
+//! fit's (−13.1 °C at the pole), about 6 K warmer than at the drifting
+//! stations of the central Arctic Ocean (−18.2 °C, "The winter
+//! inversion" above): a change that only cools the winter cap is undone
+//! by a larger `D`.
 //!
 //! # Limitations
 //!
@@ -491,20 +597,22 @@
 //!   snow and ice does not depend on the zenith angle.
 //! - Sea ice (ticket M4-11) has no thickness: the latent heat `L_ice` of
 //!   the ramp is fixed, multi-year ice is no thicker, the ice conducts no
-//!   heat from the sea below and does not move. The seasonal range of the
-//!   frozen polar sea, like that of the polar land, stays below the
-//!   observed, about 30–35 K over the central Arctic Ocean (winter monthly
-//!   means of about −30 to −35 °C, summers near 0 °C over melting ice; the
-//!   figure of ticket M4-11, to be confirmed against a cited climatology in
-//!   follow-up ticket M4-28): a single layer with diffusion keeps the
-//!   winter cap warmer (no winter inversion) and nothing holds the summer
-//!   at the melting point. The thermodynamic sea ice of T. J. W.
-//!   Wagner & I. Eisenman (2015, "How climate model complexity influences
-//!   sea ice stability", J. Climate 28, 3998–4014), with the same
-//!   diffusion, gives the pole about 20 K (their Fig. 2). And the ice melts
-//!   away each summer: the northern polar sea of the Earth-parameter world
-//!   is free of ice in September, where the real Arctic keeps its perennial
-//!   ice (follow-up M4-28).
+//!   heat from the sea below and does not move. So the sea melts out over
+//!   most of the polar cap each summer (on the Earth-parameter world a
+//!   patch of ice about 10° across survives September near the pole, where
+//!   the real Arctic keeps its perennial ice), and the autumn of the frozen
+//!   ocean poleward of 70° N stays 6–16 K warmer than at the drifting
+//!   stations NP-7 and NP-8 (October −3.5 against about −17 °C, November
+//!   −11 against about −27 °C) while it gives back the latent heat of the
+//!   summer's melt (ticket M4-28, "Findings"). Its range of 33.0 K matches
+//!   theirs, about 33 K, with the winter inversion's share `g`, a fitted
+//!   parameter; the thermodynamic sea ice of Wagner & Eisenman (2015), with
+//!   the same diffusion and no inversion, gives the pole about 20 K (their
+//!   Fig. 2).
+//! - The winter inversion is that of the transport only: the surface has
+//!   no layer of its own under the atmosphere, and NCC81's emission
+//!   `A + B (T − T₀)`, a fit to the surface temperature, is emitted at the
+//!   surface temperature under the inversion too.
 //! - `D` does not depend on latitude, so the tropics are not as flat as
 //!   the Hadley cells make them (NCC81 p. 97); the ocean's heat transport
 //!   is part of `D` (the model with currents of ticket M4-05 carries it
@@ -524,7 +632,11 @@
 //!   (at most 5 on Earth's 10,000 cells, from a year's warm start), each
 //!   solving a matrix of its own, and Earth takes 16 years instead of 7
 //!   (40,000 cells); the Climate stage takes about 6 times as long as
-//!   before (ticket M4-11; [`super`], "Cost"; follow-up M4-29).
+//!   before (ticket M4-11; [`super`], "Cost"; follow-up M4-29). The winter
+//!   inversion builds a matrix and its coarse levels in each Newton
+//!   iteration of most sub-steps, and Earth takes 20 years instead of 16:
+//!   the Climate stage 1.4 to 1.6 times as long again (ticket M4-28;
+//!   [`super`], "Cost").
 //!
 //! Everything runs sequentially over the cells in index order; the one
 //! transcendental function, the exponential of [`EnergyBalance::memory`],
@@ -601,9 +713,9 @@ pub(crate) type IcedHierarchy = Option<(Vec<Piece>, Multigrid)>;
 /// (module documentation, "Sea ice"): each has its own heat capacity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Piece {
-    /// Below `T_f`: full ice, the column of air over it (`C_air`).
+    /// Below `T_fz`: full ice, the column of air over it (`C_air`).
     Frozen,
-    /// From `T_f` to below `T_m`: the ramp, where ice spreads over the cell
+    /// From `T_fz` to below `T_m`: the ramp, where ice spreads over the cell
     /// (`C_ice`).
     Ramp,
     /// From `T_m` on: open water (`C_ocean`); every land cell (its own
@@ -650,31 +762,46 @@ pub struct EnergyBalanceParams {
     /// `T_m`, the surface temperature (K) above which there is no snow or
     /// ice; 273.15 K.
     pub melting_temperature_k: f64,
-    /// `T_f`, the surface temperature (K) below which snow or ice covers
-    /// the whole cell; 263.15 K. Below `melting_temperature_k`.
+    /// `T_f`, the surface temperature (K) below which snow covers the
+    /// whole of a land cell; 263.15 K. Below `melting_temperature_k`.
     pub frozen_temperature_k: f64,
+    /// `T_fz`, the freezing point of sea water (K), below which ice covers
+    /// the whole of an ocean cell (module documentation, "Sea ice");
+    /// [`SEA_WATER_FREEZING_TEMPERATURE_K`](Self::SEA_WATER_FREEZING_TEMPERATURE_K).
+    /// Below `melting_temperature_k`.
+    pub sea_water_freezing_temperature_k: f64,
     /// `Γ`, the decrease of temperature with height on land (K/m);
     /// 6.5 × 10⁻³ K/m.
     pub lapse_rate_k_m: f64,
     /// `L_ice`, the latent heat of the sea ice that covers an ocean cell
-    /// across the ramp from `T_m` to `T_f` (J/m², not negative);
+    /// across the ramp from `T_m` to `T_fz` (J/m², not negative);
     /// [`SEA_ICE_LATENT_HEAT_J_M2`](Self::SEA_ICE_LATENT_HEAT_J_M2) (module
     /// documentation, "Sea ice").
     pub sea_ice_latent_heat_j_m2: f64,
+    /// `g`, the share of the atmosphere's eddy heat transport that a
+    /// surface under snow or ice in the dark takes, in `(0, 1]` (1 leaves
+    /// the transport whole);
+    /// [`INVERSION_TRANSPORT_FACTOR`](Self::INVERSION_TRANSPORT_FACTOR)
+    /// (module documentation, "The winter inversion").
+    pub inversion_transport_factor: f64,
 }
 
 impl EnergyBalanceParams {
-    /// Earth's `A` (W/m²): 204.0, calibrated with the sea ice (module
-    /// documentation, "Earth calibration"; 202.8 with the zenith angle law
-    /// before it, 202.7 with the `P₂` form). North & Coakley (1979) fitted
+    /// Earth's `A` (W/m²): 202.8, calibrated with the sea's ramp from its
+    /// freezing point and the winter inversion (module documentation,
+    /// "Earth calibration"; ticket M4-28; 204.0 with the sea ice of ticket
+    /// M4-11 before them, 202.8 with the zenith angle law before that,
+    /// 202.7 with the `P₂` form). North & Coakley (1979) fitted
     /// 203.3 W/m².
-    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 204.0;
+    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 202.8;
 
-    /// Earth's `D` (W m⁻² K⁻¹): 0.543, calibrated with the sea ice (module
-    /// documentation, "Earth calibration"; 0.579 with the zenith angle law
-    /// before it, 0.583 with the `P₂` form). Williams & Kasting (1997) used
-    /// 0.58, NCC81 0.649.
-    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.543;
+    /// Earth's `D` (W m⁻² K⁻¹): 0.612, calibrated with the sea's ramp from
+    /// its freezing point and the winter inversion (module documentation,
+    /// "Earth calibration"; ticket M4-28; 0.543 with the sea ice of ticket
+    /// M4-11 before them, 0.579 with the zenith angle law before that,
+    /// 0.583 with the `P₂` form). Williams & Kasting (1997) used 0.58,
+    /// NCC81 0.649.
+    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.612;
 
     /// `B` (W m⁻² K⁻¹): North & Coakley (1979), NCC81 p. 93.
     pub const OLR_SLOPE_W_M2_K: f64 = 2.09;
@@ -715,15 +842,30 @@ impl EnergyBalanceParams {
     /// `T_f` (K): −10 °C, the edge of permanent ice of NCC81.
     pub const FROZEN_TEMPERATURE_K: f64 = ZERO_CELSIUS_K - 10.0;
 
+    /// `T_fz` (K): −1.8 °C, the freezing point of sea water, that of the
+    /// water under the ice of the model with currents
+    /// ([`super::sea_surface::SeaSurfaceParams::FREEZING_TEMPERATURE_K`],
+    /// ticket M4-05, after Fofonoff & Millard 1983): the sea freezes over
+    /// once its water reaches its freezing point (Wagner & Eisenman 2015;
+    /// module documentation, "Sea ice").
+    pub const SEA_WATER_FREEZING_TEMPERATURE_K: f64 = ZERO_CELSIUS_K - 1.8;
+
+    /// `g`: 0.5, fitted on the Earth-parameter world so that its frozen
+    /// polar ocean swings through the seasons about as much as at the
+    /// drifting stations of the central Arctic Ocean (ticket M4-28); no
+    /// published value (module documentation, "The winter inversion").
+    pub const INVERSION_TRANSPORT_FACTOR: f64 = 0.5;
+
     /// `Γ` (K/m): 6.5 K/km.
     pub const LAPSE_RATE_K_M: f64 = 6.5e-3;
 
-    /// `L_ice` (J/m²): 3.79 × 10⁸, which gives Earth's ocean in the ramp
-    /// the heat capacity `C_air + L_ice / (T_m − T_f)` = 4.83 × 10⁷
-    /// J m⁻² K⁻¹, the `C_i = 9.2 C_l` of North, Mengel & Short (1983), with
-    /// `C_l` = 5.25 × 10⁶ J m⁻² K⁻¹ (as Williams & Kasting 1997 report
-    /// them): the latent heat of 1.24 m of sea ice (module documentation,
-    /// "Sea ice").
+    /// `L_ice` (J/m²): 3.79 × 10⁸, the latent heat of 1.24 m of sea ice,
+    /// which over the ramp of 10 K of ticket M4-11 gave Earth's ocean the
+    /// heat capacity `C_air + L_ice / 10 K` = 4.83 × 10⁷ J m⁻² K⁻¹, the
+    /// `C_i = 9.2 C_l` of North, Mengel & Short (1983), with `C_l` =
+    /// 5.25 × 10⁶ J m⁻² K⁻¹ (as Williams & Kasting 1997 report them); over
+    /// the sea's ramp from `T_fz` (ticket M4-28) `C_air + L_ice / 1.8 K` =
+    /// 2.21 × 10⁸ (module documentation, "Sea ice").
     pub const SEA_ICE_LATENT_HEAT_J_M2: f64 = 3.79e8;
 
     /// Earth's parameters: [`for_planet`](Self::for_planet) of
@@ -778,26 +920,28 @@ impl EnergyBalanceParams {
             frozen_temperature_k: Self::FROZEN_TEMPERATURE_K,
             lapse_rate_k_m: Self::LAPSE_RATE_K_M,
             sea_ice_latent_heat_j_m2: Self::SEA_ICE_LATENT_HEAT_J_M2,
+            sea_water_freezing_temperature_k: Self::SEA_WATER_FREEZING_TEMPERATURE_K,
+            inversion_transport_factor: Self::INVERSION_TRANSPORT_FACTOR,
         }
     }
 
     /// `C_ice`, the heat capacity of an ocean cell in the ramp of the ice
-    /// (J m⁻² K⁻¹): `C_air + L_ice / (T_m − T_f)`, the column of air and
-    /// the latent heat of the ice spread over the ramp; Earth 4.83 × 10⁷
+    /// (J m⁻² K⁻¹): `C_air + L_ice / (T_m − T_fz)`, the column of air and
+    /// the latent heat of the ice spread over the ramp; Earth 2.21 × 10⁸
     /// (module documentation, "Sea ice").
     pub fn sea_ice_heat_capacity_j_m2_k(&self) -> f64 {
         self.land_heat_capacity_j_m2_k
             + self.sea_ice_latent_heat_j_m2
-                / (self.melting_temperature_k - self.frozen_temperature_k)
+                / (self.melting_temperature_k - self.sea_water_freezing_temperature_k)
     }
 
     /// The piece of the enthalpy of an ocean cell that holds the
-    /// temperature `T` (K): open water from `T_m` on, the ramp from `T_f`,
+    /// temperature `T` (K): open water from `T_m` on, the ramp from `T_fz`,
     /// full ice below.
     pub(crate) fn ocean_piece(&self, temperature_k: f64) -> Piece {
         if temperature_k >= self.melting_temperature_k {
             Piece::Open
-        } else if temperature_k >= self.frozen_temperature_k {
+        } else if temperature_k >= self.sea_water_freezing_temperature_k {
             Piece::Ramp
         } else {
             Piece::Frozen
@@ -815,7 +959,7 @@ impl EnergyBalanceParams {
     }
 
     /// The heat capacity `dH/dT` of an ocean cell at the temperature `T`
-    /// (K), in J m⁻² K⁻¹: `C_ocean` from `T_m` on, `C_ice` from `T_f`,
+    /// (K), in J m⁻² K⁻¹: `C_ocean` from `T_m` on, `C_ice` from `T_fz`,
     /// `C_air` below (module documentation, "Sea ice").
     pub fn ocean_heat_capacity_at_j_m2_k(&self, temperature_k: f64) -> f64 {
         self.piece_heat_capacity_j_m2_k(self.ocean_piece(temperature_k))
@@ -826,7 +970,10 @@ impl EnergyBalanceParams {
     /// of [`ocean_heat_capacity_at_j_m2_k`](Self::ocean_heat_capacity_at_j_m2_k)
     /// (module documentation, "Sea ice").
     pub fn ocean_enthalpy_j_m2(&self, temperature_k: f64) -> f64 {
-        let (melting, frozen) = (self.melting_temperature_k, self.frozen_temperature_k);
+        let (melting, frozen) = (
+            self.melting_temperature_k,
+            self.sea_water_freezing_temperature_k,
+        );
         match self.ocean_piece(temperature_k) {
             Piece::Open => self.ocean_heat_capacity_j_m2_k * (temperature_k - melting),
             Piece::Ramp => -(self.sea_ice_heat_capacity_j_m2_k() * (melting - temperature_k)),
@@ -837,11 +984,18 @@ impl EnergyBalanceParams {
         }
     }
 
-    /// The fraction of a cell under snow or ice at the surface
-    /// temperature `T_s` (K): 0 at and above `T_m`, 1 at and below `T_f`,
-    /// `(T_m − T_s) / (T_m − T_f)` between.
-    pub fn ice_fraction(&self, surface_temperature_k: f64) -> f64 {
-        let (melting, frozen) = (self.melting_temperature_k, self.frozen_temperature_k);
+    /// The fraction of an ocean (`ocean`) or land cell under ice or snow at
+    /// the surface temperature `T_s` (K): 0 at and above `T_m`, 1 at and
+    /// below the end of its ramp, `T_fz` for the sea and `T_f` for land,
+    /// `(T_m − T_s) / (T_m − T_fz)` or `(T_m − T_s) / (T_m − T_f)` between
+    /// (module documentation, "Albedo" and "Sea ice").
+    pub fn ice_fraction(&self, ocean: bool, surface_temperature_k: f64) -> f64 {
+        let melting = self.melting_temperature_k;
+        let frozen = if ocean {
+            self.sea_water_freezing_temperature_k
+        } else {
+            self.frozen_temperature_k
+        };
         if surface_temperature_k >= melting {
             0.0
         } else if surface_temperature_k <= frozen {
@@ -869,8 +1023,25 @@ impl EnergyBalanceParams {
     /// [`ice_fraction`](Self::ice_fraction), exactly `α_free` without ice
     /// and `α_ice` under full cover.
     pub fn albedo(&self, ocean: bool, zenith_cosine: f64, surface_temperature_k: f64) -> f64 {
-        let f = self.ice_fraction(surface_temperature_k);
+        let f = self.ice_fraction(ocean, surface_temperature_k);
         (1.0 - f) * self.free_albedo(ocean, zenith_cosine) + f * self.ice_albedo
+    }
+
+    /// The share `g_i` of the atmosphere's eddy heat transport that a cell
+    /// takes (module documentation, "The winter inversion"):
+    /// `1 − (1 − g) f w`, with `f` its cover of snow or ice (`cover`, in
+    /// `[0, 1]`) and `w = clamp(1 − S / E, 0, 1)` the share of its
+    /// emission `E` (`emitted_w_m2`) that its absorbed sunlight `S`
+    /// (`absorbed_w_m2`) does not supply, 0 where `E ≤ 0`. Exactly 1
+    /// without snow or ice, or where the sun supplies the whole emission;
+    /// `g` under full cover in the dark.
+    pub fn inversion_factor(&self, cover: f64, absorbed_w_m2: f64, emitted_w_m2: f64) -> f64 {
+        let dark = if emitted_w_m2 > 0.0 {
+            (1.0 - absorbed_w_m2 / emitted_w_m2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        1.0 - (1.0 - self.inversion_transport_factor) * cover * dark
     }
 }
 
@@ -966,9 +1137,16 @@ impl EnergyBalance {
     ///
     /// If `heights_m` or a month of `zenith_cosine` does not hold one value
     /// per cell, if a height or the sea level is not finite, if the year is
-    /// not finite and positive, if a cosine lies outside `[0, 1]`, or if the
-    /// latent heat of the sea ice is not finite and non-negative (the
-    /// enthalpy would not be convex).
+    /// not finite and positive, if a cosine lies outside `[0, 1]`, if the
+    /// latent heat of the sea ice is not finite and non-negative, if the
+    /// freezing point of sea water does not lie below the melting point (the
+    /// sea's ramp would have no width), if the ramp's heat capacity
+    /// `C_ice = C_air + L_ice / (T_m − T_fz)` exceeds that of open water (in
+    /// either case the enthalpy would not be convex, which the Newton
+    /// iteration of the sub-steps needs: module documentation, "Time
+    /// stepping"; Earth's `C_ice` is 0.70 of `C_ocean`, and a ramp narrower
+    /// than 1.23 K would exceed it), or if the share of the transport under
+    /// the winter inversion is not in `(0, 1]`.
     pub fn new(
         params: &EnergyBalanceParams,
         grid: &SphereGrid,
@@ -997,6 +1175,30 @@ impl EnergyBalance {
         assert!(
             latent >= 0.0 && latent.is_finite(),
             "EnergyBalance needs a finite, non-negative latent heat of the sea ice, got {latent}"
+        );
+        let (freezing, melting) = (
+            params.sea_water_freezing_temperature_k,
+            params.melting_temperature_k,
+        );
+        // Written so that NaN fails.
+        assert!(
+            freezing < melting && freezing.is_finite(),
+            "EnergyBalance needs the freezing point of sea water below the melting point, got \
+             {freezing} K and {melting} K"
+        );
+        let (ramp, open) = (
+            params.sea_ice_heat_capacity_j_m2_k(),
+            params.ocean_heat_capacity_j_m2_k,
+        );
+        assert!(
+            ramp <= open,
+            "EnergyBalance needs a convex enthalpy of the ocean, the ramp's heat capacity at most \
+             open water's: got {ramp} and {open} J m⁻² K⁻¹"
+        );
+        let share = params.inversion_transport_factor;
+        assert!(
+            share > 0.0 && share <= 1.0,
+            "EnergyBalance needs a share of the transport under the inversion in (0, 1], got {share}"
         );
         for (k, month) in zenith_cosine.iter().enumerate() {
             assert_eq!(
@@ -1266,8 +1468,9 @@ impl EnergyBalance {
         self.free_albedo[month]
             .iter()
             .zip(&surface)
-            .map(|(&free, &t)| {
-                let f = p.ice_fraction(t);
+            .zip(&self.ocean)
+            .map(|((&free, &t), &ocean)| {
+                let f = p.ice_fraction(ocean, t);
                 (1.0 - f) * free + f * p.ice_albedo
             })
             .collect()
@@ -1353,7 +1556,8 @@ impl EnergyBalance {
         for _ in 0..WARM_START_ITERATIONS {
             let surface = self.surface_temperature_k(&temperature_k);
             for i in 0..n {
-                let absorbed = free_w_m2[i] - p.ice_fraction(surface[i]) * lost_w_m2[i];
+                let absorbed =
+                    free_w_m2[i] - p.ice_fraction(self.ocean[i], surface[i]) * lost_w_m2[i];
                 rhs[i] = self.areas_sr[i] * (absorbed - a + b * ZERO_CELSIUS_K);
             }
             let before = temperature_k.clone();
@@ -1409,6 +1613,7 @@ impl EnergyBalance {
             absorbed.push(insolation_w_m2[i] * (1.0 - albedos[i]));
         }
         let before = temperature_k.to_vec();
+        let factors = self.inversion_factors(&before, &absorbed);
         let mut start = Vec::with_capacity(n);
         self.pieces_into(&before, &mut start);
         let mut pieces = start.clone();
@@ -1431,7 +1636,22 @@ impl EnergyBalance {
                     self.storage_term(i, (start[i], before[i]), (pieces[i], temperature_k[i]), c);
                 rhs[i] = self.areas_sr[i] * (stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K);
             }
-            let hierarchy = if pieces.iter().all(|&p| p == Piece::Open) {
+            let decoupled;
+            let hierarchy = if let Some(factors) = &factors {
+                // The winter inversion: the matrix of the iteration's
+                // masses with the transport of each edge scaled, made
+                // again in every iteration (the factors change from one
+                // sub-step to the next), on the aggregates of the open
+                // matrix as under ice.
+                let mass: Vec<f64> = (0..n)
+                    .map(|i| self.areas_sr[i] * (self.capacity_in(i, pieces[i]) / dt + b))
+                    .collect();
+                let matrix = self
+                    .laplacian
+                    .matrix_with_factors(&mass, p.diffusion_w_m2_k, factors);
+                decoupled = Multigrid::with_prolongators_of(matrix, &self.step);
+                &decoupled
+            } else if pieces.iter().all(|&p| p == Piece::Open) {
                 &self.step
             } else {
                 if system.as_ref().is_none_or(|(made, _)| *made != pieces) {
@@ -1479,6 +1699,37 @@ impl EnergyBalance {
             solve,
             iterations,
             settled,
+        }
+    }
+
+    /// The share `g_i` of the atmosphere's eddy heat transport of each cell
+    /// at the sea-level temperatures `sea_level_k` (K) under the absorbed
+    /// sunlight `absorbed_w_m2` (W/m², one per cell), from its cover of
+    /// snow or ice at its surface temperature and its emission
+    /// `A + B (T − T₀)` ([`EnergyBalanceParams::inversion_factor`]; module
+    /// documentation, "The winter inversion"); `None` where every share is
+    /// 1, so that the matrix is the model's own.
+    pub(crate) fn inversion_factors(
+        &self,
+        sea_level_k: &[f64],
+        absorbed_w_m2: &[f64],
+    ) -> Option<Vec<f64>> {
+        let p = &self.params;
+        let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
+        let surface = self.surface_temperature_k(sea_level_k);
+        let factors: Vec<f64> = (0..self.len())
+            .map(|i| {
+                let cover = p.ice_fraction(self.ocean[i], surface[i]);
+                let emitted = a + b * (sea_level_k[i] - ZERO_CELSIUS_K);
+                p.inversion_factor(cover, absorbed_w_m2[i], emitted)
+            })
+            .collect();
+        // Each share is at most 1 (`g` in (0, 1], `f w` in [0, 1]), so at
+        // least 1 is exactly 1.
+        if factors.iter().all(|&g| g >= 1.0) {
+            None
+        } else {
+            Some(factors)
         }
     }
 
@@ -1614,7 +1865,9 @@ impl EnergyBalance {
     /// documentation, "The periodic state"; ticket M4-11): an ocean cell
     /// whose sea freezes over in the year, the start of one of its
     /// sub-steps `substeps` (K, sea level; the [`YEAR_SUBSTEPS`] of the
-    /// year) or the year's end `end` below `T_f`.
+    /// year) or the year's end `end` below `T_f`, deep under full ice (the
+    /// sea's ice is full from `T_fz` on since ticket M4-28, 8.2 K above
+    /// `T_f`; module documentation, "Cells held by the ice").
     pub(crate) fn held_by_ice(&self, end: &[f64], substeps: &[Vec<f64>]) -> Vec<bool> {
         let frozen = self.params.frozen_temperature_k;
         (0..self.len())
@@ -1659,7 +1912,7 @@ impl EnergyBalance {
             for i in 0..n {
                 let mean = 0.5 * (start[i] + next[i]);
                 let surface = (mean + shift_k[i]) - lapse * self.elevation_m[i];
-                let f = p.ice_fraction(surface);
+                let f = p.ice_fraction(self.ocean[i], surface);
                 let albedo = (1.0 - f) * free[i] + f * p.ice_albedo;
                 sum[i] += insolation[i] * (1.0 - albedo);
             }

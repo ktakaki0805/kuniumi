@@ -165,7 +165,16 @@
 //! settle. Earth's loop is still never relaxed and settles in 16 years on
 //! 10,000 cells and 17 on 40,000 (12 before), 1.18 × 10⁻³ K from the
 //! fixed point it reaches in 25 (the scratch runs and tests of ticket
-//! M4-11; follow-up M4-29). Those that do not settle keep their last
+//! M4-11; follow-up M4-29). Since the sea's ramp from its freezing point
+//! and the winter inversion of ticket M4-28, with `A` and `D` fitted
+//! again, every climate changes again: at seed 3 Earth and the 128
+//! corners still settle, 18 of the corners relaxed (corner 83 from year
+//! 4; corner 80's loop, relaxed from year 8, would now settle without
+//! relaxing in 26 years), in 1,521 years summed; at seed 1 corner 16 does not (1.3 ×
+//! 10⁻³ K after 100 years) and 89 does; at seed 2 all settle (1,516 and
+//! 1,151 years summed). Earth's loop is never relaxed and settles in
+//! 22 years on 40,000 cells (15 to 25 on the 1,000 cells of seeds 1 to 3;
+//! the scratch runs and tests of ticket M4-28). Those that do not settle keep their last
 //! year, which [`super::Climate::warnings`] reports; every value stays
 //! finite.
 //!
