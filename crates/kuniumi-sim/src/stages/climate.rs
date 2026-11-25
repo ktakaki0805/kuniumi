@@ -82,7 +82,8 @@
 //! ([`coupling`], "Convergence"); since the sea ice of ticket M4-11 in 16
 //! years on 10,000 cells and 17 on 40,000, since the sea's ramp from its
 //! freezing point and the winter inversion of ticket M4-28 in 22 on
-//! 40,000.
+//! 40,000, since the extrapolation of the year's change of ticket M4-29 in
+//! 18 ([`energy_balance`], "The extrapolation").
 //!
 //! A model that does not reach its periodic state keeps the months of its
 //! last year, which may be those of a climate in transition (an ice front
@@ -99,7 +100,9 @@
 //! periodic state"), within 19 years but corners 64's and 96's 35 and 50
 //! (1,500 km, 8-hour days, 400 W/m², 10 bar, without and with water)
 //! since the sea's ramp and the
-//! winter inversion of ticket M4-28 (corner 16 in 12), every coupled sea
+//! winter inversion of ticket M4-28 (corner 16 in 12; with the
+//! extrapolation of ticket M4-29 within 13 years but 64's 38 and 96's
+//! 50), every coupled sea
 //! surface within its 100 years since the thermal equator is continuous
 //! (tickets M4-17, M4-20, M4-21, [`coupling`]; and those of the 6 planets
 //! at the bounds of the orbit since the circulation takes the sea-level
@@ -191,7 +194,11 @@
 //! winter inversion of ticket M4-28 builds a matrix and its coarse levels in
 //! each Newton iteration of most sub-steps, and Earth takes more years:
 //! 55 → 79 s on 10,000 cells, 242 → 326 s on 40,000 and 1,124 → 1,785 s on
-//! 160,000 (1.4 to 1.6 times; release, this machine). Before the sea ice:
+//! 160,000 (1.4 to 1.6 times; release, this machine). The extrapolation of
+//! the year's change of ticket M4-29 takes Earth to its periodic states in
+//! fewer years (the energy balance 20 → 15 and 13, the coupled loop 22 →
+//! 19 and 18): 79 → 66 s on 10,000 cells and 334 → 255 s on 40,000; the
+//! cost of a year under ice is follow-up M4-30. Before the sea ice:
 //! the energy balance
 //! 184 s (7 years), the coupled sea surface, winds and currents 926 s (11
 //! years), the moisture 75 s (3 years) (ticket M4-17; 9.0 minutes with the

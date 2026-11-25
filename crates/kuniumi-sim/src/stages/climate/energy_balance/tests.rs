@@ -1478,6 +1478,260 @@ fn the_damping_halves_a_swinging_step() {
     }
 }
 
+/// The starts `x_k = x* + Σ_m c_m λ_mᵏ v_m` of a sequence of three cells
+/// converging geometrically along the modes `(c_m, λ_m, v_m)` to `x*`.
+fn geometric_start(limit: &[f64; 3], modes: &[(f64, f64, [f64; 3])], k: i32) -> Vec<f64> {
+    (0..3)
+        .map(|i| {
+            let mut x = limit[i];
+            for &(c, lambda, v) in modes {
+                x += c * lambda.powi(k) * v[i];
+            }
+            x
+        })
+        .collect()
+}
+
+/// Feeds the extrapolation `e` the years `0..years` of the sequence of
+/// `geometric_start` (each year from its own start, whatever the
+/// extrapolation did to the one before) and returns, for each year,
+/// whether it extrapolated and the start it gave the next year.
+fn feed(
+    e: &mut Extrapolation,
+    limit: &[f64; 3],
+    modes: &[(f64, f64, [f64; 3])],
+    years: i32,
+) -> Vec<(bool, Vec<f64>)> {
+    (0..years)
+        .map(|k| {
+            let start = geometric_start(limit, modes, k);
+            let mut next = geometric_start(limit, modes, k + 1);
+            let moved = e.apply(&start, &mut next);
+            (moved, next)
+        })
+        .collect()
+}
+
+#[test]
+fn the_extrapolation_finds_the_limit_of_a_geometric_sequence() {
+    // Ticket M4-29: starts `x_k = x* + c λᵏ v` (λ = 0.6): the changes
+    // `Δ_k = c λᵏ (λ − 1) v` are parallel with the ratio λ, so after the
+    // third change the next start becomes `x_3 + Δ_2 λ / (1 − λ)`, which is
+    // `x*` (by hand: `c λ³ v + c λ² (λ − 1) v λ / (1 − λ) = 0`). The years
+    // before are left alone, bit for bit.
+    let limit = [280.0, 271.0, 250.0];
+    let modes = [(3.0, 0.6, [1.0, -2.0, 0.5])];
+    let mut e = Extrapolation::new();
+    let years = feed(&mut e, &limit, &modes, 3);
+    for (k, (moved, next)) in years.iter().take(2).enumerate() {
+        assert!(!moved, "year {k}");
+        let own = geometric_start(&limit, &modes, k as i32 + 1);
+        for (a, b) in next.iter().zip(&own) {
+            assert_same(*a, *b, "a start left alone");
+        }
+    }
+    let (moved, next) = &years[2];
+    assert!(moved);
+    for (x, l) in next.iter().zip(&limit) {
+        assert_near(*x, *l, 1e-12, "the limit");
+    }
+    // A fast mode beside it (10 μᵏ w, μ = 0.01, w orthogonal to v) keeps
+    // the first changes apart (a cosine of 0.25, then a ratio of 0.59 after
+    // 0.019): the extrapolation waits until they are parallel and steady,
+    // at the fourth change (year 4), and then leaves of the fast mode its
+    // start and its last change times λ / (1 − λ) = 1.5, by hand
+    // `x* + 10 μ⁴ w + 1.5 × 10 μ³ (μ − 1) w`, within 2 × 10⁻⁵ K: the fast
+    // mode lowers the ratio by 3.0 × 10⁻⁶, which leaves 4.8 × 10⁻⁶ K of the
+    // slow mode per unit of v.
+    let w = [2.0, 1.0, 0.0];
+    let modes = [(3.0, 0.6, [1.0, -2.0, 0.5]), (10.0, 0.01, w)];
+    let mut e = Extrapolation::new();
+    let years = feed(&mut e, &limit, &modes, 6);
+    let first = years
+        .iter()
+        .position(|(moved, _)| *moved)
+        .expect("an extrapolation");
+    assert_eq!(first, 3);
+    let mu: f64 = 0.01;
+    for i in 0..3 {
+        let expected =
+            limit[i] + 10.0 * mu.powi(4) * w[i] + 1.5 * 10.0 * mu.powi(3) * (mu - 1.0) * w[i];
+        assert_near(
+            years[first].1[i],
+            expected,
+            2e-5,
+            "the limit beside a fast mode",
+        );
+    }
+}
+
+#[test]
+fn the_extrapolation_refuses_what_is_not_geometric() {
+    // Ticket M4-29: none of these sequences moves a start in 8 years: a
+    // ratio above EXTRAPOLATION_RATIO (0.95), a negative one (alternating
+    // changes), changes turning between two orthogonal directions, a ratio
+    // that does not hold (0.5, 0.6, 0.7, …: steps of 0.1 against
+    // EXTRAPOLATION_STEADINESS = 0.05), and no change at all.
+    let limit = [280.0, 271.0, 250.0];
+    let v = [1.0, -2.0, 0.5];
+    for (name, lambda) in [("ratio 0.95", 0.95), ("ratio −0.5", -0.5)] {
+        let mut e = Extrapolation::new();
+        let years = feed(&mut e, &limit, &[(3.0, lambda, v)], 8);
+        assert!(years.iter().all(|(moved, _)| !moved), "{name}");
+    }
+    let w = [2.0, 1.0, 0.0];
+    let mut e = Extrapolation::new();
+    let mut start = vec![280.0, 271.0, 250.0];
+    let mut size = 1.0;
+    for k in 0..8 {
+        let direction = if k % 2 == 0 { v } else { w };
+        let mut next: Vec<f64> = (0..3).map(|i| start[i] + size * direction[i]).collect();
+        let before = next.clone();
+        assert!(!e.apply(&start, &mut next), "turning, year {k}");
+        assert_eq!(next, before);
+        start = next;
+        size *= 0.5;
+    }
+    let mut e = Extrapolation::new();
+    let mut start = vec![280.0, 271.0, 250.0];
+    let mut change = 1.0;
+    for k in 0..8 {
+        let mut next: Vec<f64> = (0..3).map(|i| start[i] + change * v[i]).collect();
+        assert!(!e.apply(&start, &mut next), "unsteady, year {k}");
+        start = next;
+        change *= 0.5 + 0.1 * f64::from(k);
+    }
+    let mut e = Extrapolation::new();
+    for k in 0..8 {
+        let start = vec![280.0, 271.0, 250.0];
+        let mut next = start.clone();
+        assert!(!e.apply(&start, &mut next), "no change, year {k}");
+        assert_eq!(next, start);
+    }
+    // Changes that turn by θ each year in a plane, halving: a steady ratio
+    // of 0.5 cos θ, but a cosine of 0.95, below EXTRAPOLATION_COSINE (the
+    // final extrapolation's 0.9 would take it).
+    let (cosine, sine) = (0.95_f64, (1.0 - 0.95_f64 * 0.95).sqrt());
+    let mut e = Extrapolation::new();
+    let mut start = vec![280.0, 271.0, 250.0];
+    let mut direction = [1.0, 0.0];
+    let mut size = 1.0;
+    for k in 0..8 {
+        let mut next = vec![
+            start[0] + size * direction[0],
+            start[1] + size * direction[1],
+            start[2],
+        ];
+        assert!(!e.apply(&start, &mut next), "a cosine of 0.95, year {k}");
+        start = next;
+        direction = [
+            cosine * direction[0] - sine * direction[1],
+            sine * direction[0] + cosine * direction[1],
+        ];
+        size *= 0.5;
+    }
+}
+
+#[test]
+fn the_extrapolation_waits_after_one() {
+    // Ticket M4-29: a geometric sequence fed year after year from its own
+    // starts (λ = 0.6): the first extrapolation comes at the third change
+    // (year 3, counting from 1); after it the next year's change is not
+    // compared and EXTRAPOLATION_WAIT_YEARS (2) pass, so the next come at
+    // years 7 and 11 (by hand: after year E the changes of E + 2 to E + 4).
+    let limit = [280.0, 271.0, 250.0];
+    let modes = [(3.0, 0.6, [1.0, -2.0, 0.5])];
+    let mut e = Extrapolation::new();
+    let years = feed(&mut e, &limit, &modes, 12);
+    let moved: Vec<i32> = years
+        .iter()
+        .enumerate()
+        .filter(|(_, (m, _))| *m)
+        .map(|(k, _)| k as i32 + 1)
+        .collect();
+    assert_eq!(moved, [3, 7, 11]);
+}
+
+#[test]
+fn the_final_extrapolation_takes_a_looser_cosine() {
+    // Ticket M4-29: `finish` extrapolates the last change along the one
+    // before where their cosine is at least FINAL_EXTRAPOLATION_COSINE
+    // (0.9), with no steadiness asked, once: changes `Δ_0 = (1, 0, 0)` and
+    // `Δ_1 = 0.5 (cos θ, sin θ, 0)` with cos θ = 0.95 have the ratio
+    // `r = 0.475` and move the next start by `Δ_1 r / (1 − r)`; at
+    // cos θ = 0.85 nothing moves; nor without a change before.
+    let start = vec![280.0, 271.0, 250.0];
+    let step = |x: &[f64], d: [f64; 3]| -> Vec<f64> { (0..3).map(|i| x[i] + d[i]).collect() };
+    for (cosine, expected) in [(0.95_f64, true), (0.85, false)] {
+        let sine = (1.0 - cosine * cosine).sqrt();
+        let mut e = Extrapolation::new();
+        let x1 = step(&start, [1.0, 0.0, 0.0]);
+        let mut first = x1.clone();
+        assert!(!e.apply(&start, &mut first));
+        let d1 = [0.5 * cosine, 0.5 * sine, 0.0];
+        let x2 = step(&x1, d1);
+        let mut next = x2.clone();
+        assert_eq!(e.finish(&x1, &mut next), expected, "cosine {cosine}");
+        if expected {
+            let r = 0.5 * cosine;
+            for i in 0..3 {
+                assert_near(
+                    next[i],
+                    x2[i] + d1[i] * r / (1.0 - r),
+                    1e-12,
+                    "the final start",
+                );
+            }
+            // Once a run.
+            let mut again = x2.clone();
+            assert!(!e.finish(&x1, &mut again));
+            assert_eq!(again, x2);
+        } else {
+            assert_eq!(next, x2);
+        }
+    }
+    let mut e = Extrapolation::new();
+    let mut next = step(&start, [1.0, 0.0, 0.0]);
+    assert!(!e.finish(&start, &mut next), "no change before");
+    // Parallel changes with a ratio of 0.95, above EXTRAPOLATION_RATIO: the
+    // factor λ / (1 − λ) would be 19.
+    let mut e = Extrapolation::new();
+    let x1 = step(&start, [1.0, 0.0, 0.0]);
+    let mut first = x1.clone();
+    assert!(!e.apply(&start, &mut first));
+    let x2 = step(&x1, [0.95, 0.0, 0.0]);
+    let mut next = x2.clone();
+    assert!(!e.finish(&x1, &mut next), "a ratio of 0.95");
+    assert_eq!(next, x2);
+}
+
+#[test]
+fn the_final_extrapolation_waits_as_the_others() {
+    // Ticket M4-29 (review): after the final extrapolation the run goes on,
+    // and its next year's change, which carries the jump, is not compared,
+    // as after any extrapolation: a geometric sequence (λ = 0.6) whose
+    // third change is extrapolated by `finish` is extrapolated again by
+    // `apply` only at its seventh (by hand: after year E the changes of
+    // E + 2 to E + 4), as in `the_extrapolation_waits_after_one`.
+    let limit = [280.0, 271.0, 250.0];
+    let modes = [(3.0, 0.6, [1.0, -2.0, 0.5])];
+    let mut e = Extrapolation::new();
+    let mut moved = Vec::new();
+    for k in 0..10 {
+        let start = geometric_start(&limit, &modes, k);
+        let mut next = geometric_start(&limit, &modes, k + 1);
+        let extrapolated = if k == 2 {
+            e.finish(&start, &mut next)
+        } else {
+            e.apply(&start, &mut next)
+        };
+        if extrapolated {
+            moved.push(k + 1);
+        }
+    }
+    assert_eq!(moved, [3, 7]);
+}
+
 #[test]
 fn the_balance_step_keeps_the_fixed_point() {
     // Earth's world on 2,000 cells, to 10⁻⁷ K with and without the balance
@@ -1808,7 +2062,10 @@ fn slow_planets_reach_a_stable_periodic_state_with_little_heat_transport() {
     // on 10,000 cells, its equatorial sea
     // dipping into the ramp of the ice in some years and not in others,
     // which the step swings by up to 9 K (its own years settle in 309), and
-    // is checked to stay finite and to report it.
+    // is checked to stay finite and to report it. With the extrapolation of
+    // ticket M4-29 the same on 10,000 cells (71 and 45 years; 60°: a sea
+    // frozen for 5 weeks above `T_f` cycling by 0.12–0.21 K in its
+    // September mean), 23, 12 and 22 on 2,000 (follow-up M4-31).
     let caps: [u32; 3] = if cfg!(debug_assertions) {
         [40, 40, 40]
     } else {
@@ -1864,10 +2121,12 @@ fn slow_planets_reach_a_stable_periodic_state_at_twelve_hours() {
     // step 91 instead of 62: the sea's ice-albedo feedback over 1.8 K
     // instead of 10 K; with the ramp alone 43, with the inversion alone
     // 36), the bound of release builds raised to 60 (accepted with the
-    // owner; follow-up M4-29).
+    // owner; follow-up M4-29). Since the extrapolation of the year's change
+    // of ticket M4-29 within 40 again in both builds (37 years on 10,000
+    // cells, 26 on 2,000).
     let params = slow_planet(12.0, 3e4, 60.0, 1361.0);
     let years = assert_stable_periodic_state("12 h, 0.3 bar, 60°", &params, 1, slow_cells());
-    let cap = if cfg!(debug_assertions) { 50 } else { 60 };
+    let cap = 40;
     assert!(years <= cap, "{years} years");
 }
 
@@ -1892,10 +2151,13 @@ fn slow_planets_reach_a_stable_periodic_state_near_a_bifurcation() {
     // that freeze over; accepted with the owner, follow-up M4-29) the
     // 24-hour planets take longer: the bound is the years measured then
     // on 10,000 cells, 48 and 56 (30 before), and 40 on the 2,000 of debug
-    // builds (18 and 15 years); Earth at 1,282 W/m² now takes 4.
+    // builds (18 and 15 years); Earth at 1,282 W/m² now takes 4. Since the
+    // extrapolation of the year's change of ticket M4-29 within 30 again
+    // in both builds (20 and 22 years on 10,000 cells, 25 and 20 on
+    // 2,000); Earth at 1,282 W/m² 5 (the final extrapolation's year).
     let years = assert_stable_periodic_state("Earth at 1,282 W/m²", &earth, 1, slow_cells());
     assert!(years <= 25, "{years} years");
-    let cap = if cfg!(debug_assertions) { 40 } else { 56 };
+    let cap = 30;
     for flux in [1_370.0, 1_375.0] {
         let params = slow_planet(24.0, 0.5 * 101_325.0, 90.0, flux);
         let name = format!("24 h, 0.5 atm, 90°, {flux} W/m²");
@@ -2091,9 +2353,84 @@ fn a_mountain_in_the_snow_ramp_settles() {
     // a scratch tool of the ticket).
     // Since the sea ice of ticket M4-11 (the step holding the ocean cells
     // that freeze over; accepted with the owner, follow-up M4-29) within
-    // the years measured then, 44 (20 before).
+    // the years measured then, 44 (20 before); since the sea's ramp from
+    // its freezing point and the winter inversion of ticket M4-28 in 12,
+    // and with the extrapolation of ticket M4-29 in 12, within 20 again.
     let years = assert_stable_periodic_state("corner 16", &corner_16(), 3, 1_000);
-    assert!(years <= 44, "{years} years");
+    assert!(years <= 20, "{years} years");
+}
+
+/// Corner 64 of the bounds tests (`lib.rs`, `bound_planets`): Earth with
+/// the lower bounds of the radius, the rotation period, the orbital period,
+/// the stellar flux (400 W/m²) and the ocean volume, the upper bound of the
+/// surface pressure (10 bar), and the lower bound of the gravity moved just
+/// inside the bulk density of 3,000 kg/m³, as the bounds tests move it.
+fn corner_64() -> PlanetParams {
+    let mut params = PlanetParams {
+        radius_m: PlanetParams::MIN_RADIUS_M,
+        surface_gravity_m_s2: PlanetParams::MIN_SURFACE_GRAVITY_M_S2,
+        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
+        orbital_period_s: PlanetParams::MIN_ORBITAL_PERIOD_S,
+        stellar_flux_w_m2: PlanetParams::MIN_STELLAR_FLUX_W_M2,
+        ocean_volume_m3: 0.0,
+        surface_pressure_pa: PlanetParams::MAX_SURFACE_PRESSURE_PA,
+        ..PlanetParams::earth()
+    };
+    let density = params.bulk_density_kg_m3();
+    assert!(density < PlanetParams::MIN_BULK_DENSITY_KG_M3);
+    params.surface_gravity_m_s2 *= PlanetParams::MIN_BULK_DENSITY_KG_M3 / density * (1.0 + 1e-12);
+    assert_eq!(params.validate(), Ok(()));
+    params
+}
+
+#[test]
+fn a_run_that_settled_is_not_undone_by_its_final_extrapolation() {
+    // Ticket M4-29 (review): corner 64 of the bounds tests on their world
+    // (1,000 cells, seed 3) settles in year 35; its final extrapolation
+    // (a ratio of 0.85) makes year 36 change by about 5.5 × 10⁻³ K, and it
+    // settles again in year 38. With `max_years` 36 the run returns year
+    // 35, settled, rather than year 36, unsettled; with MAX_YEARS year 38.
+    let params = corner_64();
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let model = EnergyBalance::new(
+        &EnergyBalanceParams::for_planet(&params),
+        &world.grid,
+        heights,
+        world.sea_level_m,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(&params, &world.grid),
+    );
+    let insolation = monthly_insolation(&params, &world.grid);
+    let run = |max_years| {
+        periodic_run(
+            &model,
+            &insolation,
+            None,
+            true,
+            PERIODIC_TOLERANCE_K,
+            max_years,
+        )
+        .0
+    };
+    let full = run(MAX_YEARS);
+    let cut = run(36);
+    println!(
+        "{} years, change {:e} K; cut at 36: {} years, change {:e} K",
+        full.years, full.change_k, cut.years, cut.change_k
+    );
+    assert!(full.converged && full.years == 38, "{}", full.years);
+    assert!(cut.converged && cut.years == 35, "{}", cut.years);
+    assert!(cut.change_k <= PERIODIC_TOLERANCE_K);
+    // Year 35 of the cut run is year 35 of the full run's, bit for bit.
+    let year_35 = run(35);
+    assert!(year_35.converged && year_35.years == 35);
+    assert_eq!(cut, year_35);
 }
 
 #[test]
@@ -2110,7 +2447,10 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
     // point and the winter inversion of ticket M4-28 within 2 × 10⁻³ K
     // (measured 9.14 × 10⁻⁴ K on 40,000 cells, 20 years, and 1.19 × 10⁻³ K
     // on 10,000), as the sea surface's (accepted with the owner; follow-up
-    // M4-29).
+    // M4-29). Since the extrapolation of the year's change and the final
+    // extrapolation of ticket M4-29 within 3 × 10⁻⁴ K again (measured
+    // 1.83 × 10⁻⁴ K on 40,000 cells, 13 years, and 3.58 × 10⁻⁵ K on 10,000,
+    // 15 years).
     let run = earth_reference();
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let converged = run.model.periodic_state_with(&insolation, true, 1e-7, 400);
@@ -2122,7 +2462,7 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
         converged.years
     );
     assert!(converged.converged);
-    assert!(difference <= 2e-3, "{difference:e}");
+    assert!(difference <= 3e-4, "{difference:e}");
 }
 
 #[test]
@@ -2835,4 +3175,7 @@ fn golden_fingerprint_of_earth_temperature() {
 /// and the winter inversion, with `A` and `D` fitted again; world-breaking;
 /// was 0x282B_6D68_206F_BDE5) after the other tests passed and the images
 /// of out/M4-28 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x89FE_BE22_EDD7_49E3;
+/// Recorded again in ticket M4-29 (the extrapolation of the year's change
+/// and the final extrapolation; world-breaking; was 0x89FE_BE22_EDD7_49E3) after the
+/// other tests passed and the images of out/M4-29 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xA409_C6C2_700C_7B3B;

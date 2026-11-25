@@ -2080,4 +2080,7 @@ fn golden_fingerprint_of_earth_moisture() {
 /// and the winter inversion, with `A` and `D` fitted again; world-breaking;
 /// was 0xBDEF_A44F_D690_57E8) after the other tests passed and the images
 /// of out/M4-28 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x3BC3_E35D_71C6_822C;
+/// Recorded again in ticket M4-29 (the extrapolation of the year's change
+/// and the final extrapolation; world-breaking; was 0x3BC3_E35D_71C6_822C) after the
+/// other tests passed and the images of out/M4-29 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x5D6F_B917_21F8_5D82;

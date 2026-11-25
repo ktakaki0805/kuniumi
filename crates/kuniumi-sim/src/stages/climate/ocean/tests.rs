@@ -1536,4 +1536,7 @@ fn golden_fingerprint_of_earth_currents() {
 /// and the winter inversion, with `A` and `D` fitted again; world-breaking;
 /// was 0xF663_B95C_1923_9E17) after the other tests passed and the images
 /// of out/M4-28 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x9AF0_B7F6_3A23_CD00;
+/// Recorded again in ticket M4-29 (the extrapolation of the year's change
+/// and the final extrapolation; world-breaking; was 0x9AF0_B7F6_3A23_CD00) after the
+/// other tests passed and the images of out/M4-29 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x3C08_2738_60CF_9223;

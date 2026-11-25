@@ -1226,6 +1226,32 @@ section: every change after which an existing seed produces a different world
   their states run to 10⁻⁷ K 9.1 × 10⁻⁴ K (energy balance) and 1.09 ×
   10⁻³ K (sea surface) on 40,000 cells, 1.19 × 10⁻³ and 1.50 × 10⁻³ K on
   10,000 (M4-11; bound 2 × 10⁻³ K instead of 10⁻³ K) (M4-28).
+- The periodic state under sea ice (`energy_balance`, "The
+  extrapolation"; `coupling`; M4-29): after the balance step and its
+  damping, the change of the start of the year is extrapolated to its
+  limit, `x + Δ λ / (1 − λ)`, where it and the year before's are parallel
+  (cosine at least 0.99) with a steady ratio `λ` in (0, 0.9] (Aitken's Δ²
+  process for vectors, the minimal polynomial extrapolation of one term);
+  and the first year that settles is stepped once more and extrapolated,
+  once a run, where its last two changes allow it (a cosine of at least
+  0.9), the run going on for a year (and keeping the year that settled if
+  it does not settle again within its years). The energy balance and the sea
+  surface (one driver) and the coupled loop, whose oscillation test skips
+  the years while an extrapolation is digested. The slow mode of the
+  frozen seas that the balance step holds no longer keeps a settled state
+  1.5 times the last change from its periodic state: Earth's periodic
+  states lie 1.8 × 10⁻⁴ K (energy balance), 1.1 × 10⁻⁴ K (sea surface)
+  and 8.9 × 10⁻⁵ K (coupled loop) from their fixed points on 40,000 cells
+  (9.1 × 10⁻⁴, 1.09 × 10⁻³ and 9.5 × 10⁻⁴ K before), in 13, 16 and 18
+  years (20, 21 and 22); the tests' bounds back to 3 × 10⁻⁴ K and
+  10⁻³ K. The slow planets of M4-15 on 10,000 cells: 12 h at 0.3 bar and
+  60° in 37 years (57; bound back to 40), 24 h at 0.5 atm and 90° in 20
+  and 22 (33 and 31; bound back to 30), corner 16 in 12 (bound back to
+  20); the 8-hour planets at 0.1 bar as before (45° 71, 90° 45, 60° not
+  settling; follow-up M4-31). Every planet of the bounds tests settles at
+  seeds 1 to 3 (corner 16's coupled loop at seed 1 did not); the CLI's
+  warnings test takes corner 80 at seed 7. The cost of a year under ice is
+  follow-up M4-30.
 
 ### Removed
 
@@ -1353,6 +1379,17 @@ section: every change after which an existing seed produces a different world
   4.8 × 10⁻⁶ after its 20,000 iterations (296 s) (M4-27).
 
 ### World-breaking
+
+- M4-29: every world whose energy balance, sea surface or coupled loop
+  extrapolates the change of its years (Earth's among them) ends its
+  periodic states in another year, within their tolerance of the states
+  before (Earth's monthly temperatures on 10,000 cells move by at most
+  1.1 × 10⁻³ K): the climate's temperatures, winds, currents and
+  precipitation. The golden values of the energy balance, the circulation
+  of its temperatures (smoothed and not), the currents, the sea surface,
+  the moisture, the relaxed loop, the hottest orbit, the Climate stage's
+  30 fields and the CLI's world's 30 climate fields are recorded again;
+  the other 16 fields, the sea level and the erosion's are unchanged.
 
 - M4-28: every world with sea ice or with snow or ice in the dark changes
   (the sea's ramp from its freezing point and the winter inversion), and

@@ -8,6 +8,9 @@
 //!   `the_loop_needs_one_temperature_per_cell`.
 //!
 //! The relaxation of the loop (ticket M4-20): `earth_s_loop_is_never_relaxed`,
+//! `an_extrapolation_is_not_taken_for_an_oscillation` and
+//! `a_loop_that_settled_is_not_undone_by_its_final_extrapolation` (ticket
+//! M4-29),
 //! `an_oscillating_loop_settles_relaxed`,
 //! `the_trigger_needs_a_growth_and_a_reversal`,
 //! `the_reversal_is_weighted_by_the_cells_areas` and
@@ -224,8 +227,11 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     // Since the sea ice of ticket M4-11, whose ocean cells that freeze over
     // the balance step holds, within 1.5 × 10⁻³ K (accepted with the owner;
     // measured 1.18 × 10⁻³ K on 40,000 cells, 5.63 × 10⁻⁴ K on 10,000;
-    // follow-up M4-29).
-    assert!(difference <= 1.5e-3);
+    // follow-up M4-29). Since the extrapolation of the year's change and the
+    // final extrapolation of ticket M4-29 within 10⁻³ K again (measured
+    // 8.90 × 10⁻⁵ K on 40,000 cells, 18 years, and 6.67 × 10⁻⁵ K on 10,000,
+    // 19 years).
+    assert!(difference <= 1e-3, "{difference:e}");
     assert!(winds <= 2e-3);
     assert!(current_difference <= 1e-5);
     assert!(upwelling_difference <= 1e-5);
@@ -383,6 +389,99 @@ fn earth_s_loop_is_never_relaxed() {
     }
 }
 
+/// Corner 64 of the bounds tests (`lib.rs`, `bound_planets`): 1,500 km,
+/// 8-hour days, a 90-day year, 400 W/m², no water, 10 bar, and the lower
+/// bound of the gravity moved just inside the bulk density of 3,000 kg/m³,
+/// as the bounds tests move it.
+fn corner_64() -> PlanetParams {
+    let mut p = PlanetParams {
+        radius_m: PlanetParams::MIN_RADIUS_M,
+        surface_gravity_m_s2: PlanetParams::MIN_SURFACE_GRAVITY_M_S2,
+        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
+        orbital_period_s: PlanetParams::MIN_ORBITAL_PERIOD_S,
+        stellar_flux_w_m2: PlanetParams::MIN_STELLAR_FLUX_W_M2,
+        ocean_volume_m3: 0.0,
+        surface_pressure_pa: PlanetParams::MAX_SURFACE_PRESSURE_PA,
+        ..PlanetParams::earth()
+    };
+    let density = p.bulk_density_kg_m3();
+    assert!(density < PlanetParams::MIN_BULK_DENSITY_KG_M3);
+    p.surface_gravity_m_s2 *= PlanetParams::MIN_BULK_DENSITY_KG_M3 / density * (1.0 + 1e-12);
+    assert_eq!(p.validate(), Ok(()));
+    p
+}
+
+#[test]
+fn a_loop_that_settled_is_not_undone_by_its_final_extrapolation() {
+    // Ticket M4-29 (review): corner 64's coupled loop on the 1,000 cells of
+    // the bounds tests (seed 3) settles in year 59, and after its final
+    // extrapolation again in year 62 (a scratch run of the review). Cut at
+    // 60 years it returns year 59, settled, the same as the loop cut at 59,
+    // rather than year 60, unsettled.
+    let params = corner_64();
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let start = monthly_temperature(&params, &world.grid, heights, world.sea_level_m);
+    let run = |max_years| {
+        coupled_run(
+            &params,
+            &world.grid,
+            heights,
+            world.sea_level_m,
+            &start,
+            Control {
+                tolerance_k: PERIODIC_TOLERANCE_K,
+                max_years,
+                relaxation: RELAXATION,
+            },
+        )
+    };
+    let cut = run(60);
+    let t = &cut.sea_surface.temperature;
+    println!(
+        "cut at 60: {} years, change {:e} K, converged {}",
+        t.years, t.change_k, t.converged
+    );
+    assert!(t.converged);
+    assert_eq!(t.years, 59);
+    assert!(cut == run(59));
+}
+
+#[test]
+fn an_extrapolation_is_not_taken_for_an_oscillation() {
+    // Ticket M4-29: Earth on the 1,000 cells of the bounds tests (seed 3).
+    // Its loop extrapolates the year's change in year 8; its change then
+    // falls to 8.0 × 10⁻³ K in year 10 and grows to 8.7 × 10⁻³ K in year
+    // 11, reversing, which the test of ticket M4-20 took for an oscillation
+    // and relaxed the loop from year 12 (a scratch run of the ticket before
+    // the pause). With the residuals of the years while an extrapolation is
+    // digested not compared, the loop settles unrelaxed, in 12 years (a
+    // scratch tool of the ticket; 15 before the extrapolation).
+    let params = PlanetParams::earth();
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let start = monthly_temperature(&params, &world.grid, heights, world.sea_level_m);
+    let coupled = coupled_sea_surface(&params, &world.grid, heights, world.sea_level_m, &start);
+    let t = &coupled.sea_surface.temperature;
+    println!(
+        "{} years, relaxed from {:?}, last change {:e} K",
+        t.years, coupled.relaxed_from_year, t.change_k
+    );
+    assert!(t.converged);
+    assert_eq!(coupled.relaxed_from_year, None);
+    assert_eq!(t.years, 12);
+}
+
 /// Corner 83 of the bounds tests of `lib.rs`: the largest radius
 /// (13,000 km) and gravity (40 m/s², a bulk density of 11,000 kg/m³,
 /// inside the range), 8-hour days, a 90-day year, the strongest sunlight
@@ -498,7 +597,10 @@ fn golden_fingerprint_of_a_relaxed_loop() {
 /// instead of corner 80, whose loop no longer relaxes; world-breaking; was
 /// 0xBAB3_0F89_800D_7E2E) after the other tests passed and the images of
 /// out/M4-28 were viewed.
-const RELAXED_GOLDEN_FINGERPRINT: u64 = 0xA706_6AB4_9175_D551;
+/// Recorded again in ticket M4-29 (the extrapolation of the year's change
+/// and the final extrapolation; world-breaking; was 0xA706_6AB4_9175_D551) after the
+/// other tests passed and the images of out/M4-29 were viewed.
+const RELAXED_GOLDEN_FINGERPRINT: u64 = 0xE5C2_2769_6C2B_4364;
 
 #[test]
 fn an_oscillating_loop_settles_relaxed() {
@@ -511,7 +613,8 @@ fn an_oscillating_loop_settles_relaxed() {
     // two years, its residual 57.5 K at a coastal cell 0.7° from the
     // equator in both of its last years, the prototype of ticket M4-20);
     // relaxed once it oscillates (from year 4) it settles (measured 45
-    // years), to a fixed point of the same loop: the loop run on to 10⁻⁵ K
+    // years; 46 with the extrapolation of the year's change of ticket
+    // M4-29), to a fixed point of the same loop: the loop run on to 10⁻⁵ K
     // stays within 10⁻³ K of it, and the winds of the returned
     // temperatures are near the returned winds, which are those of the
     // drive within the tolerance of the returned temperatures.
@@ -534,15 +637,17 @@ fn an_oscillating_loop_settles_relaxed() {
     // relaxed one; the years and the first relaxed year are exact, as the
     // loop is deterministic.
     assert_eq!(coupled.relaxed_from_year, Some(4));
-    assert_eq!(t.years, 45);
+    assert_eq!(t.years, 46);
     // The last change reported is the larger of the year's change from the
     // year before (the change of year 45 from year 44, 1.9 × 10⁻⁴ K, from a
     // scratch run of the loop stopped after 44 years; for corner 80 that of
     // year 40 from year 39, 8.7 × 10⁻⁵ K) and its residual from
     // the drive: the residual, exactly (review of ticket M4-20; recorded
     // again in tickets M4-21, M4-10, M4-24 and M4-25 for corner 72, for
-    // corner 80 in ticket M4-11, and for corner 83 in ticket M4-28).
-    assert_eq!(t.change_k.to_bits(), 8.480549026330664e-4_f64.to_bits());
+    // corner 80 in ticket M4-11, and for corner 83 in ticket M4-28). Since
+    // the extrapolation of ticket M4-29 the larger of the two in year 46,
+    // 9.17 × 10⁻⁴ K, recorded again from the test's run.
+    assert_eq!(t.change_k.to_bits(), 9.166304067775854e-4_f64.to_bits());
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
         assert!(month.iter().all(|v| v.is_finite() && *v > 0.0));
     }
@@ -752,4 +857,7 @@ fn golden_fingerprint_of_the_hottest_orbit() {
 /// and the winter inversion, with `A` and `D` fitted again; world-breaking;
 /// was 0x12DF_A2E9_42C8_BC81) after the other tests passed and the images
 /// of out/M4-28 were viewed.
-const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x254F_6239_41DC_C0C4;
+/// Recorded again in ticket M4-29 (the extrapolation of the year's change
+/// and the final extrapolation; world-breaking; was 0x254F_6239_41DC_C0C4) after the
+/// other tests passed and the images of out/M4-29 were viewed.
+const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x36CE_FFEA_BAFE_C850;

@@ -199,7 +199,12 @@
 //! accepted with the owner; follow-up M4-29). With the sea's ramp from its
 //! freezing point and the winter inversion of ticket M4-28, in 21 years on
 //! 40,000 cells, 1.09 × 10⁻³ K from its state converged to 10⁻⁷ K
-//! (1.50 × 10⁻³ K on 10,000).
+//! (1.50 × 10⁻³ K on 10,000). With the extrapolation of the year's change
+//! and the final extrapolation of ticket M4-29 (the same driver,
+//! [`super::energy_balance`], "The extrapolation") in 16 years on 40,000
+//! cells, 1.06 × 10⁻⁴ K from that state (15 years and 2.92 × 10⁻⁴ K on
+//! 10,000, where the last two changes are not parallel enough for the
+//! final extrapolation).
 //!
 //! # Calibration
 //!

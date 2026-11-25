@@ -1511,7 +1511,10 @@ fn circulation_fingerprint(c: &Circulation) -> u64 {
 /// and the winter inversion, with `A` and `D` fitted again; world-breaking;
 /// was 0xB25F_4E51_2224_BAC0) after the other tests passed and the images
 /// of out/M4-28 were viewed.
-const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0xC899_A70F_CBCD_3C57;
+/// Recorded again in ticket M4-29 (the extrapolation of the year's change
+/// and the final extrapolation; world-breaking; was 0xC899_A70F_CBCD_3C57) after the
+/// other tests passed and the images of out/M4-29 were viewed.
+const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x1F8F_0B47_1680_A7E6;
 
 // ---------------------------------------------------------------------------
 // Golden fingerprint.
@@ -1555,4 +1558,7 @@ fn golden_fingerprint_of_earth_circulation() {
 /// and the winter inversion, with `A` and `D` fitted again; world-breaking;
 /// was 0x49C7_1EBB_8B4A_CAE8) after the other tests passed and the images
 /// of out/M4-28 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x38BF_AD31_7965_D049;
+/// Recorded again in ticket M4-29 (the extrapolation of the year's change
+/// and the final extrapolation; world-breaking; was 0x38BF_AD31_7965_D049) after the
+/// other tests passed and the images of out/M4-29 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xC38F_2BBE_C66C_6DDF;

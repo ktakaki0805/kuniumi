@@ -300,11 +300,12 @@
 //! which falls monotonically from it to the largest solution. A planet
 //! that can hold a warm climate keeps it: the feedback allows more than
 //! one periodic state, and a planet started cold may stay frozen. It then
-//! runs whole years, each followed by the balance step (ticket M4-15). The
-//! state is periodic when no monthly-mean sea-level temperature of any
-//! cell changes by more than [`PERIODIC_TOLERANCE_K`] from one year to the
-//! next; after [`MAX_YEARS`] years the result says that it did not
-//! converge.
+//! runs whole years, each followed by the balance step (ticket M4-15) and
+//! the extrapolation of the year's change (ticket M4-29). The state is
+//! periodic when no monthly-mean sea-level temperature of any cell changes
+//! by more than [`PERIODIC_TOLERANCE_K`] from one year to the next (after
+//! the final extrapolation, below, from the year after it on); after
+//! [`MAX_YEARS`] years the result says that it did not converge.
 //!
 //! **The balance step.** After a year from the state `x` to `y` (K, sea
 //! level), whose sub-steps had the mean temperatures `T̄_ks` (month `k`,
@@ -420,6 +421,58 @@
 //! factor is 1 is stepped as without damping, bit for bit, and a periodic
 //! state, whose shift is 0, is left alone.
 //!
+//! **The extrapolation** (ticket M4-29). The years with the step approach
+//! the periodic state linearly, and where the step holds many cells
+//! ("Cells held by the ice", above) their slowest mode is slow: Earth's
+//! frozen seas and the open sea around them, which the step cannot speed
+//! up, as it solves the open cells with the held ones fixed, fell by a
+//! factor of about 0.6 a year, so that a run stopped at a change of
+//! [`PERIODIC_TOLERANCE_K`] lay about 1.5 times that from its periodic state
+//! (9.1 × 10⁻⁴ K on 40,000 cells, 1.19 × 10⁻³ K on 10,000; ticket M4-28).
+//! So after the step and its damping, with `x_k` the start of year `k`,
+//! `x_{k+1}` the start the step gives and `Δ_k = x_{k+1} − x_k`, where the
+//! cosine of `Δ_k` and `Δ_{k−1}` (the plain inner product over the cells in
+//! order) is at least [`EXTRAPOLATION_COSINE`], their ratio
+//! `λ_k = ⟨Δ_k, Δ_{k−1}⟩ / ⟨Δ_{k−1}, Δ_{k−1}⟩` lies in
+//! `(0, EXTRAPOLATION_RATIO]` and within [`EXTRAPOLATION_STEADINESS`] of the
+//! ratio the year before, the start of year `k + 1` becomes
+//! `x_{k+1} + Δ_k λ_k / (1 − λ_k)`: the limit of a sequence whose changes
+//! fall by `λ_k` along one direction, Aitken's Δ² process (A. C. Aitken
+//! 1926, "On Bernoulli's numerical solution of algebraic equations", Proc.
+//! R. Soc. Edinburgh 46, 289–305) for a vector sequence, the minimal
+//! polynomial extrapolation of one term (S. Cabay & L. W. Jackson 1976, "A
+//! polynomial extrapolation method for finding limits and antilimits of
+//! vector sequences", SIAM J. Numer. Anal. 13, 734–752). After it the next
+//! year's change, which carries the jump, is not compared, and
+//! [`EXTRAPOLATION_WAIT_YEARS`] comparisons pass before another
+//! (`Extrapolation`). It follows only a convergence the years show,
+//! parallel, steady and with a ratio below 1, so it does not land on an
+//! unstable periodic state as the root-finders of ticket M4-15 did (below,
+//! "Measured"), and at a periodic state `Δ = 0` moves nothing. The year
+//! whose change first reaches the tolerance is then stepped once more and,
+//! where its change and the one before have a cosine of at least
+//! [`FINAL_EXTRAPOLATION_COSINE`] and a ratio in `(0, EXTRAPOLATION_RATIO]`
+//! (no steadiness asked), extrapolated, once a run, and the run goes on for
+//! another year (the final extrapolation): a run stopped at the tolerance
+//! otherwise leaves the slowest mode's `λ / (1 − λ)` times the change.
+//! After it the next year's change is not compared and the wait passes, as
+//! after any extrapolation; and a run that does not settle again within
+//! its years returns the year that settled (review of ticket M4-29: corner
+//! 64 of the bounds tests settles in year 35, changes by 5.5 × 10⁻³ K in
+//! year 36 after its final extrapolation at a ratio of 0.85, and settles
+//! again in year 38). The
+//! constants were set in the prototype of ticket M4-29 (a cosine of 0.95
+//! and a steadiness of 0.1 ended Earth's energy balance on 10,000 cells a
+//! year earlier, 3.6 × 10⁻⁴ K from its state). Measured (release):
+//! Earth's energy balance periodic in 13 years on 40,000 cells and 15 on
+//! 10,000 (20 before), 1.83 × 10⁻⁴ K and 3.58 × 10⁻⁵ K from its state run
+//! to 10⁻⁷ K; 12 h at 0.3 bar and 60° in 37 years on 10,000 cells (57),
+//! 24 h at 0.5 atm and 90° in 20 and 22 at 1,370 and 1,375 W/m² (33 and
+//! 31), corner 16 in 12 (12), Earth at 1,282 W/m² in 5 (4); the 8-hour
+//! planets at 0.1 bar as before (45° 71, 90° 45, 60° not settling; below);
+//! the 128 corners of the bounds tests (1,000 cells, seed 3) all periodic,
+//! in 752 years summed over the corners (739 before).
+//!
 //! **The sub-steps' temperatures.** Until ticket M4-24 the step took `S`
 //! at the twelve monthly means, which put a whole month into or out of
 //! the ramp of the albedo at one temperature. On a planet whose months are
@@ -496,38 +549,41 @@
 //!   climate in transition, and the Climate stage reports it as a warning
 //!   (tickets M4-07, M4-16).
 //!
-//! The sea ice of ticket M4-11 adds three, accepted with the owner there
-//! (follow-up ticket M4-29), all from the cells that the step holds
-//! ("Cells held by the ice" above):
+//! The sea ice of ticket M4-11 added three, accepted with the owner there,
+//! all from the cells that the step holds ("Cells held by the ice" above):
+//! Earth's periodic state lay 6.2 × 10⁻⁴ K from its state run to 10⁻⁷ K on
+//! 40,000 cells (9.8 × 10⁻⁵ K before); the thin, fast planets took longer
+//! (on 10,000 cells 8 h at 0.1 bar and 45° 80 years and 90° 50, 24 h at
+//! 0.5 atm and 90° 48 and 56 years at 1,370 and 1,375 W/m², corner 16 of
+//! the bounds tests 44); and 8 h at 0.1 bar and 60° on 10,000 cells did not
+//! settle within [`MAX_YEARS`]. The sea's ramp from its freezing point and
+//! the winter inversion of ticket M4-28, with `A` and `D` fitted again,
+//! changed these: Earth's energy balance periodic in 20 years on 40,000
+//! cells, 9.1 × 10⁻⁴ K from its state (1.19 × 10⁻³ K on 10,000; the tests'
+//! bound raised to 2 × 10⁻³ K); 24 h at 0.5 atm and 90° 32 and 31 years,
+//! 12 h at 0.3 bar and 60° 57 instead of 38 (its bound raised from 40 to
+//! 60; the sea's ice–albedo feedback acts over 1.8 K instead of 10 K, and
+//! that planet's own years without the step take 91 instead of 62). The
+//! step's operator with the year's mean shares of the transport changed
+//! these years by at most 3 (the prototype of ticket M4-28) and is not
+//! used. The extrapolation of ticket M4-29 (above) brings Earth within
+//! 3 × 10⁻⁴ K of its state and the 12-hour and 24-hour planets within
+//! their bounds of ticket M4-15 again; one limit remains (accepted with the
+//! owner in ticket M4-29; follow-up M4-31):
 //!
-//! - Earth's periodic state lies 6.2 × 10⁻⁴ K from its state run to
-//!   10⁻⁷ K on 40,000 cells (5.2 × 10⁻⁴ K on 10,000; 9.8 × 10⁻⁵ K before),
-//!   the bound of the tests raised from 3 × 10⁻⁴ to 10⁻³ K (1.5 × 10⁻³ K for
-//!   the coupled loop, [`super::coupling`]).
-//! - The thin, fast planets take longer: on 10,000 cells 8 h at 0.1 bar
-//!   and 45° 80 years and 90° 50 (11 and 15 in the prototype of ticket
-//!   M4-15), 24 h at 0.5 atm and 90° 48 and 56 years at 1,370 and
-//!   1,375 W/m²; corner 16 of the bounds tests 44.
-//! - 8 h at 0.1 bar and 60° on 10,000 cells does not settle within
-//!   [`MAX_YEARS`] (a last change of 8.6 K; its own years settle in 309):
-//!   its equatorial sea dips into the ramp of the ice in some years and not
-//!   in others, and the step swings it by up to 9 K.
-//!
-//! The sea's ramp from its freezing point and the winter inversion of
-//! ticket M4-28, with `A` and `D` fitted again, change these: Earth's
-//! energy balance is periodic in 20 years on 40,000 cells, 9.1 × 10⁻⁴ K
-//! from its state run to 10⁻⁷ K (1.19 × 10⁻³ K on 10,000); on 10,000
-//! cells 8 h at 0.1 bar takes 71
-//! years at 45° and 45 at 90° and still does not settle at 60°, 24 h at
-//! 0.5 atm and 90° takes 32 and 31 years at 1,370 and 1,375 W/m², and
-//! 12 h at 0.3 bar and 60° 57 years instead of 38 (the test's bound raised
-//! from 40 to 60, and that of Earth's periodic states to 2 × 10⁻³ K, both
-//! accepted with the owner; follow-up M4-29): the sea's ice–albedo feedback
-//! acts over 1.8 K instead of
-//! 10 K, and that planet's own years without the step take 91 instead of
-//! 62 (with the ramp alone 70, with the inversion alone 64). The step's
-//! operator with the year's mean shares of the transport changed these
-//! years by at most 3 (the prototype of ticket M4-28) and is not used.
+//! - The planets of 8-hour days and 0.1 bar take longer than before the sea
+//!   ice: on 10,000 cells 71 years at 45° and 45 at 90° (11 and 15 in the
+//!   prototype of ticket M4-15), and 60° does not settle within
+//!   [`MAX_YEARS`] (a last change of 0.14 K; its own years settle in 309):
+//!   a sea frozen for 5 weeks a year above `T_f`, and so not held, cycles
+//!   with a period of 3 to 4 years, its September mean by 0.12–0.21 K, the
+//!   step weighing its drift by the memory of open water while its air,
+//!   1.02 × 10⁶ J m⁻² K⁻¹ under 0.1 bar, forgets 57 % of its start in each
+//!   frozen sub-step; at 45° and 90° the ice retreats over decades from
+//!   the warm start, and a cell frozen on 1 January carries almost no heat
+//!   in its start, so no shift of it speeds up the retreat. Holding the
+//!   seas whose air forgets their start settles 60° (53 years) but slows
+//!   45° to 97 (the prototype of ticket M4-29).
 //!
 //! # Earth calibration
 //!
@@ -636,7 +692,8 @@
 //!   inversion builds a matrix and its coarse levels in each Newton
 //!   iteration of most sub-steps, and Earth takes 20 years instead of 16:
 //!   the Climate stage 1.4 to 1.6 times as long again (ticket M4-28;
-//!   [`super`], "Cost").
+//!   [`super`], "Cost"). The extrapolation of ticket M4-29 brings Earth's
+//!   years down to 13; the cost of a year under ice is follow-up M4-30.
 //!
 //! Everything runs sequentially over the cells in index order; the one
 //! transcendental function, the exponential of [`EnergyBalance::memory`],
@@ -690,6 +747,31 @@ pub const BALANCE_ITERATIONS: u32 = 200;
 /// year to year (module documentation, "The periodic state"): 6, a shift
 /// of at least 1/64.
 pub const STEP_DAMPING_HALVINGS: u32 = 6;
+
+/// The smallest cosine of two successive changes of the start of the year
+/// at which they are extrapolated to their limit (module documentation,
+/// "The extrapolation"; ticket M4-29): 0.99.
+pub const EXTRAPOLATION_COSINE: f64 = 0.99;
+
+/// The largest ratio of two successive changes of the start of the year
+/// that is extrapolated (module documentation, "The extrapolation"): 0.9,
+/// a factor `λ / (1 − λ)` of at most 9.
+pub const EXTRAPOLATION_RATIO: f64 = 0.9;
+
+/// The largest change of that ratio from one year to the next at which it
+/// counts as steady (module documentation, "The extrapolation"): 0.05.
+pub const EXTRAPOLATION_STEADINESS: f64 = 0.05;
+
+/// The years after an extrapolation whose comparisons it waits out besides
+/// the change of the year after it (module documentation, "The
+/// extrapolation"): 2, so that the next comes at the earliest four years
+/// later.
+pub const EXTRAPOLATION_WAIT_YEARS: u32 = 2;
+
+/// The smallest cosine of the final extrapolation, at the year whose change
+/// first reaches the tolerance (module documentation, "The extrapolation"):
+/// 0.9.
+pub const FINAL_EXTRAPOLATION_COSINE: f64 = 0.9;
 
 /// The relative residual of each solve of the balance step: 10⁻⁶, that of
 /// the annual correction of ticket M4-02. The step only speeds up the
@@ -1082,7 +1164,10 @@ pub struct Temperature {
     /// Monthly-mean surface temperature (K): the sea-level temperature
     /// less `Γ` times the height of land above sea level.
     pub surface_k: [Vec<f64>; MONTHS],
-    /// The years run, the last one being the year returned.
+    /// The years run, the last one being the year returned; or, where a run
+    /// settled, extrapolated by the final extrapolation and did not settle
+    /// again within its years, the year that settled (module documentation,
+    /// "The extrapolation").
     pub years: u32,
     /// The largest change (K) of a monthly-mean sea-level temperature from
     /// the year before the last.
@@ -2123,8 +2208,13 @@ impl Seasons for EnergyBalance {
 /// `insolation_w_m2` (module documentation, "The periodic state"): from
 /// `start_k`, or the model's warm start if none, whole years until no
 /// monthly mean changes by more than `tolerance_k` from the year before or
-/// `max_years` have run, with the balance step after each year if `step`.
-/// Returns the last year and the state (K, sea level) at its start.
+/// `max_years` have run, with the balance step after each year if `step`,
+/// its damping and the extrapolation of the year's change, and the final
+/// extrapolation, which may add a year after the first that settles
+/// (module documentation, "The extrapolation"; ticket M4-29). Returns the
+/// last year (or, where the run settled before its final extrapolation and
+/// did not settle again, the year that settled) and the state (K, sea
+/// level) at its start.
 pub(crate) fn periodic_run<S: Seasons>(
     model: &S,
     insolation_w_m2: &[Vec<f64>; MONTHS],
@@ -2140,9 +2230,22 @@ pub(crate) fn periodic_run<S: Seasons>(
     };
     let mut previous: Option<[Vec<f64>; MONTHS]> = None;
     let mut damping = StepDamping::new(temperature_k.len());
+    let mut extrapolation = Extrapolation::new();
+    // The year that settled, kept after its final extrapolation.
+    let mut settled = None;
     // The temperatures at the start of the year's sub-steps, for the step.
     let mut substeps = year_substeps(step);
     let mut years = 0;
+    let result = |means: [Vec<f64>; MONTHS], years, change_k, converged| {
+        let surface_k = core::array::from_fn(|k| model.surface_k(&means[k]));
+        Temperature {
+            sea_level_k: means,
+            surface_k,
+            years,
+            change_k,
+            converged,
+        }
+    };
     loop {
         years += 1;
         let start = temperature_k.clone();
@@ -2159,16 +2262,19 @@ pub(crate) fn periodic_run<S: Seasons>(
             Some(last) => largest_change_k(last, &means),
         };
         let converged = change_k <= tolerance_k;
-        if converged || years >= max_years {
-            let surface_k = core::array::from_fn(|k| model.surface_k(&means[k]));
-            let temperature = Temperature {
-                sea_level_k: means,
-                surface_k,
-                years,
-                change_k,
-                converged,
-            };
-            return (temperature, start);
+        // The final extrapolation (module documentation, "The
+        // extrapolation"): the year that settles is stepped once more and,
+        // if its change and the one before allow it, extrapolated, and the
+        // run goes on for another year.
+        let finish = converged && step && years < max_years && extrapolation.can_finish();
+        if (converged || years >= max_years) && !finish {
+            // A run that settled before its final extrapolation and does
+            // not settle again within `max_years` returns the year that
+            // settled.
+            if let (false, Some(kept)) = (converged, settled.take()) {
+                return kept;
+            }
+            return (result(means, years, change_k, converged), start);
         }
         if step {
             let end = temperature_k.clone();
@@ -2180,6 +2286,13 @@ pub(crate) fn periodic_run<S: Seasons>(
                 insolation_w_m2,
             );
             damping.apply(&start, &end, &mut temperature_k);
+            if !finish {
+                extrapolation.apply(&start, &mut temperature_k);
+            } else if extrapolation.finish(&start, &mut temperature_k) {
+                settled = Some((result(means.clone(), years, change_k, converged), start));
+            } else {
+                return (result(means, years, change_k, converged), start);
+            }
         }
         previous = Some(means);
     }
@@ -2266,6 +2379,134 @@ impl StepDamping {
             }
         }
         self.drift_k = Some(drift);
+    }
+}
+
+/// The extrapolation of the changes of the start of the year to their limit
+/// (module documentation, "The extrapolation"; ticket M4-29), after the
+/// balance step and its damping: the last change of the start, the ratio
+/// of the last two, the years still to wait after an extrapolation, and
+/// whether the final extrapolation was made.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Extrapolation {
+    /// The change of the start (K, each cell) of the year before, none
+    /// before the first and in the year after an extrapolation.
+    last_k: Option<Vec<f64>>,
+    /// The ratio of that change to the one before it, none where there was
+    /// none or it was 0.
+    ratio: Option<f64>,
+    /// The comparisons still to pass before the next extrapolation.
+    wait: u32,
+    /// Whether the final extrapolation was made.
+    finished: bool,
+}
+
+impl Extrapolation {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// After a year from `start` whose step and damping gave the next start
+    /// `next` (K, each cell), in place: extrapolates the change
+    /// `Δ = next − start` along the year before's where their cosine is at
+    /// least [`EXTRAPOLATION_COSINE`], their ratio `λ` lies in
+    /// `(0, EXTRAPOLATION_RATIO]` and within [`EXTRAPOLATION_STEADINESS`] of
+    /// the ratio the year before, and no wait is left: `next + Δ λ / (1 − λ)`.
+    /// Returns whether it did; then the next year's change is kept but not
+    /// compared, and [`EXTRAPOLATION_WAIT_YEARS`] comparisons pass before
+    /// another.
+    pub(crate) fn apply(&mut self, start: &[f64], next: &mut [f64]) -> bool {
+        let change: Vec<f64> = next.iter().zip(start).map(|(n, s)| n - s).collect();
+        if let Some(last) = &self.last_k {
+            let (cosine, ratio) = compare(&change, last);
+            let steady = match (ratio, self.ratio) {
+                (Some(r), Some(before)) => (r - before).abs() <= EXTRAPOLATION_STEADINESS,
+                _ => false,
+            };
+            if let (Some(c), Some(r)) = (cosine, ratio) {
+                if self.wait == 0 && steady && c >= EXTRAPOLATION_COSINE && in_range(r) {
+                    to_limit(next, &change, r);
+                    self.last_k = None;
+                    self.ratio = None;
+                    self.wait = EXTRAPOLATION_WAIT_YEARS;
+                    return true;
+                }
+            }
+            if self.wait > 0 {
+                self.wait -= 1;
+            }
+            self.ratio = ratio;
+        }
+        self.last_k = Some(change);
+        false
+    }
+
+    /// Whether [`finish`](Self::finish) may still extrapolate: once a run,
+    /// after a change of the start was kept.
+    pub(crate) fn can_finish(&self) -> bool {
+        !self.finished && self.last_k.is_some()
+    }
+
+    /// The final extrapolation, after the year that settles, from `start`
+    /// to the next start `next` that its step and damping gave (K, each
+    /// cell), in place: as [`apply`](Self::apply) with the year before's
+    /// change, at a cosine of at least [`FINAL_EXTRAPOLATION_COSINE`] and no
+    /// steadiness asked, once a run. Returns whether it extrapolated; then,
+    /// as after [`apply`](Self::apply), the next year's change is kept but
+    /// not compared, and [`EXTRAPOLATION_WAIT_YEARS`] comparisons pass
+    /// before another extrapolation.
+    pub(crate) fn finish(&mut self, start: &[f64], next: &mut [f64]) -> bool {
+        if !self.can_finish() {
+            return false;
+        }
+        let Some(last) = &self.last_k else {
+            return false;
+        };
+        let change: Vec<f64> = next.iter().zip(start).map(|(n, s)| n - s).collect();
+        match compare(&change, last) {
+            (Some(c), Some(r)) if c >= FINAL_EXTRAPOLATION_COSINE && in_range(r) => {
+                to_limit(next, &change, r);
+                self.finished = true;
+                self.last_k = None;
+                self.ratio = None;
+                self.wait = EXTRAPOLATION_WAIT_YEARS;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The cosine of the changes `change` and `last` and the ratio
+/// `⟨change, last⟩ / ⟨last, last⟩`, with the plain inner product over the
+/// cells in order; none where a change is 0.
+fn compare(change: &[f64], last: &[f64]) -> (Option<f64>, Option<f64>) {
+    let (mut cc, mut ll, mut cl) = (0.0, 0.0, 0.0);
+    for (c, l) in change.iter().zip(last) {
+        cc += c * c;
+        ll += l * l;
+        cl += c * l;
+    }
+    let ratio = if ll > 0.0 { Some(cl / ll) } else { None };
+    let cosine = if cc > 0.0 && ll > 0.0 {
+        Some(cl / (cc * ll).sqrt())
+    } else {
+        None
+    };
+    (cosine, ratio)
+}
+
+/// Whether a ratio of changes lies in `(0, EXTRAPOLATION_RATIO]`.
+fn in_range(ratio: f64) -> bool {
+    ratio > 0.0 && ratio <= EXTRAPOLATION_RATIO
+}
+
+/// `next + change λ / (1 − λ)`, in place: the limit of a sequence whose
+/// changes fall by `λ` each.
+fn to_limit(next: &mut [f64], change: &[f64], ratio: f64) {
+    let factor = ratio / (1.0 - ratio);
+    for (x, c) in next.iter_mut().zip(change) {
+        *x += factor * c;
     }
 }
 

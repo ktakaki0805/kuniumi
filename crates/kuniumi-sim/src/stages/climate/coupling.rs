@@ -34,9 +34,14 @@
 //!    from the temperatures that drove the year's circulation (the same
 //!    number until the loop is relaxed, below), or after [`MAX_YEARS`]
 //!    years, and keeps year `y`; otherwise the balance step of ticket
-//!    M4-15 with this year's model and its damping, as in the periodic
-//!    state of the energy balance ([`super::energy_balance`], "The
-//!    periodic state"), and year `y + 1`.
+//!    M4-15 with this year's model, its damping and the extrapolation of
+//!    the year's change of ticket M4-29, as in the periodic state of the
+//!    energy balance ([`super::energy_balance`], "The periodic state" and
+//!    "The extrapolation"), and year `y + 1`. The first year that settles
+//!    is followed, once a run, by its step, its damping and the final
+//!    extrapolation where the last two changes of the start allow it, and
+//!    the loop goes on for a year (ticket M4-29); a loop that does not
+//!    settle again within its years keeps the year that settled.
 //!
 //! One criterion: when the temperatures stop changing, so do the winds,
 //! the upwelling and the currents made from them. The winds and currents
@@ -81,7 +86,13 @@
 //! A growth without a reversal is a monotone drift, which the relaxation
 //! would only slow (relaxed after any growth, two planets of the bounds
 //! tests that settle slowly would not within the 100 years at seed 1;
-//! ticket M4-20). Before it the loop
+//! ticket M4-20). An extrapolation of the year's change (ticket M4-29;
+//! "The loop", step 4) interrupts the iteration: the residuals of the
+//! [`EXTRAPOLATION_WAIT_YEARS`] + 1 years after it (its jump, then the
+//! winds' answer to it) are not compared, nor that of a year extrapolated
+//! by the final extrapolation (Earth's loop at seed 3 on 1,000 cells grew
+//! by 9 % three years after an extrapolation, reversed, and was relaxed
+//! otherwise). Before it the loop
 //! is that of ticket M4-17 bit for bit, and Earth never oscillates
 //! (below, "Convergence"). [`Coupled::relaxed_from_year`] gives the first
 //! relaxed year.
@@ -174,9 +185,21 @@
 //! 10⁻³ K after 100 years) and 89 does; at seed 2 all settle (1,516 and
 //! 1,151 years summed). Earth's loop is never relaxed and settles in
 //! 22 years on 40,000 cells (15 to 25 on the 1,000 cells of seeds 1 to 3;
-//! the scratch runs and tests of ticket M4-28). Those that do not settle keep their last
-//! year, which [`super::Climate::warnings`] reports; every value stays
-//! finite.
+//! the scratch runs and tests of ticket M4-28). With the extrapolation of
+//! the year's change and the final extrapolation of ticket M4-29 Earth's
+//! loop settles in 18 years on 40,000 cells and 19 on 10,000, 8.9 × 10⁻⁵ K
+//! and 6.7 × 10⁻⁵ K from the loop run on to 10⁻⁵ K (9.2 × 10⁻⁴ and
+//! 1.40 × 10⁻³ K, against 10⁻⁶ K, with the first alone in the prototype of
+//! the ticket, which extrapolates once, early: the year's changes are no
+//! longer parallel after it), and on 1,000 cells in 19, 15 and 12 years at
+//! seeds 1 to 3 (25, 18 and 15 before), never relaxed. Of the bounds
+//! tests' planets (1,000 cells) every coupled loop settles at seeds 1, 2
+//! and 3 (corner 16 at seed 1 in 99 years), 17, 8 and 18 of them relaxed,
+//! in 1,513, 1,158 and 1,531 years summed over Earth and the 128 corners
+//! (1,516, 1,151 and 1,521 before); at seeds 4 to 8 corners 80 and 82 at
+//! seed 7 do not, as before (a scratch tool of ticket M4-29). Those that do
+//! not settle keep their last year, which [`super::Climate::warnings`]
+//! reports; every value stays finite.
 //!
 //! # Cost
 //!
@@ -229,8 +252,8 @@ use kuniumi_world::PlanetParams;
 
 use super::circulation::{Circulation, CirculationModel, CirculationParams};
 use super::energy_balance::{
-    EnergyBalance, MAX_YEARS, PERIODIC_TOLERANCE_K, Seasons, StepDamping, Temperature,
-    largest_change_k, month_substeps, year_substeps,
+    EXTRAPOLATION_WAIT_YEARS, EnergyBalance, Extrapolation, MAX_YEARS, PERIODIC_TOLERANCE_K,
+    Seasons, StepDamping, Temperature, largest_change_k, month_substeps, year_substeps,
 };
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{
@@ -249,10 +272,13 @@ pub struct Coupled {
     pub circulation: Circulation,
     /// The currents of the annual-mean wind stress of `circulation`.
     pub currents: OceanCurrents,
-    /// The sea surface of the last year, with the currents of `currents`
-    /// and the upwelling of `circulation`. Its temperature's `years`,
-    /// `change_k` and `converged` are those of the coupled loop: the years
-    /// run, the larger of the last year's largest change from the year
+    /// The sea surface of the last year (or, where the loop settled before
+    /// its final extrapolation and did not settle again within its years,
+    /// of the year that settled, as the circulation and the currents; module
+    /// documentation, "The loop"), with the currents of `currents` and the
+    /// upwelling of `circulation`. Its temperature's `years`, `change_k` and
+    /// `converged` are those of the coupled loop: the years up to that year,
+    /// the larger of the last year's largest change from the year
     /// before and its largest difference from the temperatures that drove
     /// its circulation (the same number unless relaxed), and whether both
     /// reached [`PERIODIC_TOLERANCE_K`] within [`MAX_YEARS`].
@@ -388,6 +414,11 @@ pub(crate) fn coupled_run(
         "the relaxation needs a factor in (0, 1], got {relaxation}"
     );
     let mut damping = StepDamping::new(n);
+    let mut extrapolation = Extrapolation::new();
+    // The years after an extrapolation whose residuals are not compared.
+    let mut digesting = 0;
+    // The year that settled, kept after its final extrapolation.
+    let mut settled = None;
     // The temperatures at the start of the year's sub-steps, for the step.
     let mut substeps = year_substeps(true);
     // The state at the end of the year before, and its monthly means.
@@ -447,9 +478,12 @@ pub(crate) fn coupled_run(
             change_k
         };
         let converged = change_k <= tolerance_k && residual_k <= tolerance_k;
-        if converged || years >= max_years {
+        // The final extrapolation of the energy balance's periodic state
+        // (`energy_balance`, "The extrapolation"; ticket M4-29).
+        let finish = converged && years < max_years && extrapolation.can_finish();
+        let result = |circulation, currents, means: [Vec<f64>; MONTHS], ocean, upwelling_m3_s| {
             let surface_k = core::array::from_fn(|k| model.surface_k(&means[k]));
-            return Coupled {
+            Coupled {
                 circulation,
                 currents,
                 sea_surface: SeaSurface {
@@ -468,7 +502,16 @@ pub(crate) fn coupled_run(
                     upwelling_m3_s,
                 },
                 relaxed_from_year,
-            };
+            }
+        };
+        if (converged || years >= max_years) && !finish {
+            // A loop that settled before its final extrapolation and does
+            // not settle again within `max_years` returns the year that
+            // settled.
+            if let (false, Some(kept)) = (converged, settled.take()) {
+                return kept;
+            }
+            return result(circulation, currents, means, ocean, upwelling_m3_s);
         }
         let end = temperature_k.clone();
         model.balance_year(
@@ -479,8 +522,33 @@ pub(crate) fn coupled_run(
             &insolation,
         );
         damping.apply(&year_start, &end, &mut temperature_k);
+        let extrapolated = if !finish {
+            extrapolation.apply(&year_start, &mut temperature_k)
+        } else if extrapolation.finish(&year_start, &mut temperature_k) {
+            settled = Some(result(
+                circulation,
+                currents,
+                means.clone(),
+                ocean.clone(),
+                upwelling_m3_s,
+            ));
+            true
+        } else {
+            return result(circulation, currents, means, ocean, upwelling_m3_s);
+        };
         state_k = Some(temperature_k);
-        if relaxed.is_none() && relaxation < 1.0 {
+        // A year that settled, extrapolated by the final extrapolation, is
+        // not tested for an oscillation (its residual is within the
+        // tolerance), nor are the years while an extrapolation is digested:
+        // the residuals of the next EXTRAPOLATION_WAIT_YEARS + 1 years (the
+        // jump, then the winds' answer to it) start the comparison again,
+        // which resumes when the extrapolation's own does (module
+        // documentation, "Relaxation").
+        if relaxed.is_none() && relaxation < 1.0 && !finish {
+            if digesting > 0 {
+                last_residual = None;
+                digesting -= 1;
+            }
             match &mut last_residual {
                 None => {
                     let residual = core::array::from_fn(|k| {
@@ -511,6 +579,9 @@ pub(crate) fn coupled_run(
         });
         relaxed = next;
         previous = Some(means);
+        if extrapolated {
+            digesting = EXTRAPOLATION_WAIT_YEARS + 1;
+        }
     }
 }
 

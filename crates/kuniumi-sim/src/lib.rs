@@ -612,6 +612,14 @@ mod tests {
     /// to 3, their flags read; the bounds tests pass): at seed 3 every
     /// energy balance settles within 50 years (corner 96; corner 16 in 12)
     /// and every coupled loop within its 100, 18 corners relaxed.
+    ///
+    /// The extrapolation of the year's change of ticket M4-29 keeps every
+    /// list empty, measured again by a scratch tool of the ticket (the same
+    /// runs of Earth and the 128 corners at seeds 1 to 3, and on `main`):
+    /// at seed 3 every energy balance within 50 years (corner 96; 64 in 38,
+    /// every other within 13) and every coupled loop within 98 (corner 96,
+    /// as before), 18 corners relaxed, 764 and 1,531 years summed (752 and
+    /// 1,521 before).
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

@@ -1459,7 +1459,11 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
     // M4-29). Since the sea's ramp from its freezing point and the winter
     // inversion of ticket M4-28 within 2 × 10⁻³ K (measured 1.09 × 10⁻³ K
     // on 40,000 cells, 21 years, and 1.50 × 10⁻³ K on 10,000; accepted with
-    // the owner, follow-up M4-29).
+    // the owner, follow-up M4-29). Since the extrapolation of the year's
+    // change and the final extrapolation of ticket M4-29 within 3 × 10⁻⁴ K
+    // again (measured 1.06 × 10⁻⁴ K on 40,000 cells, 16 years, and
+    // 2.92 × 10⁻⁴ K on 10,000, 15 years, where the last two changes are not
+    // parallel enough for the final extrapolation).
     let sea = earth_sea_reference();
     let grid = &earth_reference().world.grid;
     let insolation = monthly_insolation(&PlanetParams::earth(), grid);
@@ -1482,7 +1486,7 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
         converged.years
     );
     assert!(converged.converged);
-    assert!(difference <= 2e-3, "{difference:e}");
+    assert!(difference <= 3e-4, "{difference:e}");
 }
 
 #[test]
@@ -2009,4 +2013,7 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// and the winter inversion, with `A` and `D` fitted again; world-breaking;
 /// was 0xA0EF_2F89_95B9_186C) after the other tests passed and the images
 /// of out/M4-28 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xE116_EDA5_B601_43DF;
+/// Recorded again in ticket M4-29 (the extrapolation of the year's change
+/// and the final extrapolation; world-breaking; was 0xE116_EDA5_B601_43DF) after the
+/// other tests passed and the images of out/M4-29 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xF7F6_96AA_C106_BC13;
