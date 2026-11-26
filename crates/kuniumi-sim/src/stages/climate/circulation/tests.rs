@@ -1519,7 +1519,11 @@ fn circulation_fingerprint(c: &Circulation) -> u64 {
 /// Earth's fields move within the solvers' tolerance; world-breaking; was
 /// 0x1F8F_0B47_1680_A7E6) after the other tests passed and the images of out/M4-30 were
 /// viewed.
-const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x24AF_CF08_925F_F642;
+/// Recorded again in ticket M4-31 (the balance step adds no sea ice by its
+/// shift: Earth's fields move within the solvers' tolerance; world-breaking;
+/// was 0x24AF_CF08_925F_F642) after the other tests passed and the images of out/M4-31 were
+/// viewed.
+const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x13F6_7EA8_FF26_ACFC;
 
 // ---------------------------------------------------------------------------
 // Golden fingerprint.
@@ -1571,4 +1575,8 @@ fn golden_fingerprint_of_earth_circulation() {
 /// Earth's fields move within the solvers' tolerance; world-breaking; was
 /// 0xC38F_2BBE_C66C_6DDF) after the other tests passed and the images of out/M4-30 were
 /// viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xF784_E9AC_26E2_413C;
+/// Recorded again in ticket M4-31 (the balance step adds no sea ice by its
+/// shift: Earth's fields move within the solvers' tolerance; world-breaking;
+/// was 0xF784_E9AC_26E2_413C) after the other tests passed and the images of out/M4-31 were
+/// viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x27CD_D71D_FB60_2E2E;

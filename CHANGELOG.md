@@ -1277,6 +1277,25 @@ section: every change after which an existing seed produces a different world
   cells); the years' changes now stop at a floor of a few 10⁻⁷ K, and the
   tests' references with the balance step run to 10⁻⁶ K instead of 10⁻⁷ K (the
   owner's decision).
+- The balance step adds no sea ice by its shift (`energy_balance`, "The
+  step's sea ice"; M4-31): in the step's sunlight `S(T + δ)` the ice
+  fraction of an ocean cell at each sub-step is that at the shifted mean
+  temperature but at most that at the sub-step's own, so that a shift may
+  melt a sea's ice but not add any (a shift down kept the sea's small
+  seasonal cycle of open water, while a sea that freezes swings like land
+  and melts in its summer); land keeps its snow both ways, and `S` still
+  does not fall as the shift rises. The planets of 8-hour days and 0.1 bar
+  (10,000 cells, seed 1): obliquity 45° in 65 years (71), 60° in 51 (not
+  periodic within 100 before), 90° in 33 (45); the tests' bounds 80, 60
+  and 40 (the owner's decision). The rest is the retreat of the ice edge
+  from the warm start, a cell every two to three years as in the model's
+  own years (follow-up M4-32); the sea surface's own run of 60° on 10,000
+  cells (93 years from its own warm start) stays out of its test. Some
+  planets of short years settle later, the years freezing what the step
+  froze before: corner 48 of the bounds tests (1,000 cells, seeds 1 to 3)
+  in 24, 22 and 22 years instead of 14, 10 and 12, the coupled loops of
+  corners 49 and 51 relaxed at seeds 1 and 3 (32 to 38 years instead of 13
+  or 14); every planet of the bounds tests still settles.
 
 ### Removed
 
@@ -1404,6 +1423,21 @@ section: every change after which an existing seed produces a different world
   4.8 × 10⁻⁶ after its 20,000 iterations (296 s) (M4-27).
 
 ### World-breaking
+
+- M4-31: every world whose balance step shifted a sea into its ice (Earth's
+  among them) ends its periodic states elsewhere within their tolerance:
+  the climate's temperatures, winds, currents and precipitation (Earth's
+  world of 10,000 cells: its monthly temperatures by at most 7.3 ×
+  10⁻⁶ K, in the same years). Where a planet has several stable periodic
+  states it may settle on another: the 8-hour planet at 0.1 bar and
+  obliquity 90° now ends on the state of its own years, one sea (27° S)
+  briefly frozen where it stayed open (its annual mean 2.1 K lower, 174
+  cells around it by more than 0.01 K). The golden values of the energy balance, the
+  circulation of its temperatures (smoothed and not), the currents, the sea
+  surface, the moisture, the Climate stage's 30 fields and the CLI's
+  world's 30 climate fields are recorded again; the relaxed loop's, the
+  hottest orbit's, the other 16 fields, the sea level and the erosion's are
+  unchanged.
 
 - M4-30: every world with sea ice or snow and ice in the dark (Earth's
   among them) changes within the solvers' tolerance (the month's

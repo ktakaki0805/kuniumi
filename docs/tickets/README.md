@@ -151,6 +151,7 @@ parallel with later milestones.
 | [M4-29](M4-29-sea-ice-balance-step.md) | The balance step on sea-ice cells | M4-11, M4-28 |
 | [M4-30](M4-30-sea-ice-cost.md) | The cost of the sea ice | M4-29 |
 | [M4-31](M4-31-thin-fast-planets-sea-ice.md) | The thin, fast planets under sea ice | M4-29 |
+| [M4-32](M4-32-ice-edge-retreat.md) | The retreat of the ice edge: partial years of the frozen seas | M4-31 |
 | [M4-12](M4-12-mixed-layer.md) | Sea-surface fronts: a mixed layer under the atmosphere | M4-05 |
 | [M4-13](M4-13-latent-heat.md) | Latent heat: evaporation paid by the energy balance | M4-06 |
 | [M4-18](M4-18-climate-maps.md) | Climate maps on shared scales | M4-07 |

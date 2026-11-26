@@ -400,6 +400,42 @@
 //! and Earth's energy balance 23 instead of 20 (40,000 cells; ticket
 //! M4-28).
 //!
+//! **The step's sea ice** (ticket M4-31). For the same reason a shift down
+//! does not describe a sea that would freeze: in `S(T + δ)` its sub-steps
+//! enter the sea's ramp as if it kept its small seasonal cycle of open
+//! water, whereas a sea that freezes swings like land and melts and
+//! absorbs in its summer. So in `S` the ice fraction of an ocean cell at a
+//! sub-step is its fraction at the shifted mean temperature but no more
+//! than at the sub-step's own (`min(f(T̄ + δ), f(T̄))`): a shift may take
+//! ice from a sea but adds none, the years freezing the seas themselves;
+//! land keeps its snow both ways (its capacity is the same at every
+//! temperature, so its shifted cycle is its next year). `S` still does
+//! not fall as `δ` rises (at a sea it is constant for `δ ≤ 0`), so the
+//! iteration below stays monotone, and at a periodic state nothing
+//! changes. On the
+//! planets of 8-hour days and 0.1 bar (10,000 cells, seed 1) the step had
+//! pushed open seas into the ice that the years melted again: from an
+//! ice-free start its first shift put 4,078 seas of obliquity 45° under
+//! the ice, and at 60° a sea that freezes for a few weeks cycled with the
+//! step's shifts into and out of the ice (ticket M4-29). Measured
+//! (release, 10,000 cells, seed 1; the prototype of ticket M4-31): 45° in
+//! 65 years instead of 71, 60° in 51 (not periodic within [`MAX_YEARS`]
+//! before), 90° in 33 instead of 45; at seeds 2 and 3 72, 49 and 29 and 86,
+//! 45 and 28 years (before: not periodic, 50 and 31, and 95, 44 and 58).
+//! No sea-ice feedback in the step at all, both ways, took 81, 54 and 33
+//! years. Earth's energy balance as before (13 years on 40,000 cells,
+//! 1.77 × 10⁻⁴ K from its state run to 10⁻⁶ K). Some planets of short
+//! years settle later, the years freezing what the step froze before: of
+//! the bounds tests' corners (1,000 cells, seeds 1 to 3), corner 48's
+//! energy balance (1,500 km, 8-hour days, a 90-day year, 2,500 W/m²,
+//! 0.1 bar, the most ocean) took 24, 22 and 22 years instead of 14, 10 and
+//! 12, and the coupled loops of corners 49 and 51 (the same at 13,000 km,
+//! at the least and the most gravity) were relaxed at seeds 1 and 3, in 32
+//! and 38, and 32 and 32 years instead of 14 and 13, and 13 and 13; every
+//! planet of the bounds tests still settles (2,287 and 4,285
+//! years of energy balance and coupled loop summed over Earth and the 128
+//! corners at seeds 1 to 3, 2,247 and 4,204 before).
+//!
 //! The step is solved by the iteration of the warm start,
 //! `δ ← (B a + D L)⁻¹ [a C φ (y − x) / P + a (S(T + δ) − S(T))]` from
 //! `δ = 0`, until no cell's shift changes by more than
@@ -412,7 +448,9 @@
 //! the year's drift has one sign everywhere, as on a planet cooling into
 //! a snowball or away from an unstable state, the iterates move in that
 //! direction and stop at the first balance in it, where the years would
-//! arrive: so the step carries a planet past the ghost of a lost balance
+//! arrive (a cooling sea without the ice its shift would add, which its
+//! years then make; "The step's sea ice" above): so the step carries a
+//! planet past the ghost of a lost balance
 //! and leaves an unstable periodic state the way the years do. Where some
 //! cells warm and others cool, the iterates stay between those of the two
 //! drifts taken one sign at a time, but need not settle within
@@ -488,7 +526,8 @@
 //! to 10⁻⁷ K; 12 h at 0.3 bar and 60° in 37 years on 10,000 cells (57),
 //! 24 h at 0.5 atm and 90° in 20 and 22 at 1,370 and 1,375 W/m² (33 and
 //! 31), corner 16 in 12 (12), Earth at 1,282 W/m² in 5 (4); the 8-hour
-//! planets at 0.1 bar as before (45° 71, 90° 45, 60° not settling; below);
+//! planets at 0.1 bar as before (45° 71, 90° 45, 60° not settling; below,
+//! and "The step's sea ice" above);
 //! the 128 corners of the bounds tests (1,000 cells, seed 3) all periodic,
 //! in 752 years summed over the corners (739 before).
 //!
@@ -588,21 +627,32 @@
 //! used. The extrapolation of ticket M4-29 (above) brings Earth within
 //! 3 × 10⁻⁴ K of its state and the 12-hour and 24-hour planets within
 //! their bounds of ticket M4-15 again; one limit remains (accepted with the
-//! owner in ticket M4-29; follow-up M4-31):
+//! owner in tickets M4-29 and M4-31; follow-up M4-32):
 //!
 //! - The planets of 8-hour days and 0.1 bar take longer than before the sea
-//!   ice: on 10,000 cells 71 years at 45° and 45 at 90° (11 and 15 in the
-//!   prototype of ticket M4-15), and 60° does not settle within
-//!   [`MAX_YEARS`] (a last change of 0.14 K; its own years settle in 309):
-//!   a sea frozen for 5 weeks a year above `T_f`, and so not held, cycles
-//!   with a period of 3 to 4 years, its September mean by 0.12–0.21 K, the
-//!   step weighing its drift by the memory of open water while its air,
-//!   1.02 × 10⁶ J m⁻² K⁻¹ under 0.1 bar, forgets 57 % of its start in each
-//!   frozen sub-step; at 45° and 90° the ice retreats over decades from
-//!   the warm start, and a cell frozen on 1 January carries almost no heat
-//!   in its start, so no shift of it speeds up the retreat. Holding the
-//!   seas whose air forgets their start settles 60° (53 years) but slows
-//!   45° to 97 (the prototype of ticket M4-29).
+//!   ice: on 10,000 cells 65 years at 45°, 51 at 60° and 33 at 90° with the
+//!   step's sea ice of ticket M4-31 (11, 18 and 15 in the prototype of
+//!   ticket M4-15). From the warm start, which gives each sea below
+//!   freezing the albedo of ice the year round, the ice edge retreats a cell
+//!   every two to three years (at 45° from about 25° of latitude to about
+//!   55°, the held seas falling from 4,066 to 1,134; at 60° and 90° the
+//!   frozen equatorial band narrowing), as in the model's own years
+//!   without the step (163, 107 and 73 years to the same held seas). A sea
+//!   frozen over in winter forgets its start (its air, 1.02 × 10⁶ J m⁻² K⁻¹
+//!   under 0.1 bar, forgets 57 % of it in each frozen sub-step), opens only
+//!   when its open neighbours have warmed, and is held by the step; near
+//!   the final edge the opening slows (a sea's winter minimum creeping from
+//!   214 to 268 K over 30 years). Every variant of the prototype of ticket
+//!   M4-31 that let the step move the held seas (freed with or without their
+//!   feedback, a hold from 245 or 240 K instead of `T_f`) swung, cycled, or
+//!   diverged on some planet or seed; a warm start with less ice changed
+//!   which periodic state the planets reach (the 60° planet without most of
+//!   its frozen equatorial band). The sea surface's own run of 8 h at
+//!   0.1 bar and 60° on 10,000 cells, from its own warm start, takes 93
+//!   years; the coupled loop of the Climate stage, which starts the sea
+//!   surface from the same warm start under the circulation of the energy
+//!   balance's state, settled in 61 years, unrelaxed (review of ticket
+//!   M4-31).
 //!
 //! # Earth calibration
 //!
@@ -2023,7 +2073,11 @@ impl EnergyBalance {
     /// of [`SUBSTEPS_PER_MONTH`]) and `end_k` the end of the last one, the
     /// end of the year. The mean of a month's four is its monthly mean. Each
     /// shifted by `shift_k`, under the monthly insolation `insolation_w_m2`,
-    /// in sub-step order, with the albedo of [`albedos`](Self::albedos).
+    /// in sub-step order, with the albedo of [`albedos`](Self::albedos),
+    /// but for the ice of an ocean cell: its fraction at the shifted mean,
+    /// at most its fraction at the sub-step's own mean, so that a shift may
+    /// take ice from a sea but not add any (module documentation, "The
+    /// step's sea ice"; ticket M4-31). `S_i` does not fall as `δ_i` rises.
     ///
     /// # Panics
     ///
@@ -2052,7 +2106,11 @@ impl EnergyBalance {
             for i in 0..n {
                 let mean = 0.5 * (start[i] + next[i]);
                 let surface = (mean + shift_k[i]) - lapse * self.elevation_m[i];
-                let f = p.ice_fraction(self.ocean[i], surface);
+                let mut f = p.ice_fraction(self.ocean[i], surface);
+                if self.ocean[i] {
+                    let own = p.ice_fraction(true, mean - lapse * self.elevation_m[i]);
+                    f = f.min(own);
+                }
                 let albedo = (1.0 - f) * free[i] + f * p.ice_albedo;
                 sum[i] += insolation[i] * (1.0 - albedo);
             }

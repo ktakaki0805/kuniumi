@@ -2088,4 +2088,8 @@ fn golden_fingerprint_of_earth_moisture() {
 /// Earth's fields move within the solvers' tolerance; world-breaking; was
 /// 0x5D6F_B917_21F8_5D82) after the other tests passed and the images of out/M4-30 were
 /// viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x9D77_D68D_0502_1AE3;
+/// Recorded again in ticket M4-31 (the balance step adds no sea ice by its
+/// shift: Earth's fields move within the solvers' tolerance; world-breaking;
+/// was 0x9D77_D68D_0502_1AE3) after the other tests passed and the images of out/M4-31 were
+/// viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x171B_26F8_77F2_93F6;

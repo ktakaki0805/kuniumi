@@ -1795,7 +1795,16 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
     // `slow_planets_reach_a_stable_periodic_state_with_little_heat_transport`),
     // and that planet is left out there; the others still settle within
     // the 40 years (measured: Earth at 1,282 W/m² 4 years on 10,000 cells
-    // and on 2,000, 8 h at 60° on 2,000 cells 12).
+    // and on 2,000, 8 h at 60° on 2,000 cells 12). Since the step adds no
+    // sea ice by its shift (ticket M4-31) that energy balance settles (51
+    // years), but the sea surface's own run from its own warm start takes
+    // 93 years on 10,000 cells (its held seas falling from 4,709 to 2,249
+    // over about 85: the retreat of the ice edge, follow-up M4-32), so near
+    // MAX_YEARS that it stays out (the owner's decision); the coupled loop
+    // of the Climate stage, which starts the sea surface from the same warm
+    // start under the circulation of the energy balance's state, settled in
+    // 61 years, unrelaxed (review of ticket M4-31). Measured since: Earth at
+    // 1,282 W/m² 5 years, 60° on 2,000 cells 15.
     let cells = if cfg!(debug_assertions) {
         2_000
     } else {
@@ -1832,12 +1841,15 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
         let grid = &world.grid;
         let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
         let temperature = monthly_temperature(params, grid, heights, world.sea_level_m);
+        assert!(temperature.converged, "{name}: the energy balance");
         if *name == "8 h, 0.1 bar, 60°" && *cells == 10_000 {
-            println!("{name} ({cells} cells): the energy balance does not settle");
-            assert!(!temperature.converged);
+            println!(
+                "{name} ({cells} cells): the energy balance settles in {} years; the sea \
+                 surface's own run is left out",
+                temperature.years
+            );
             continue;
         }
-        assert!(temperature.converged, "{name}: the energy balance");
         let model = sea_model(params, grid, heights, world.sea_level_m, &temperature);
         let insolation = monthly_insolation(params, grid);
         let (t, start) = energy_balance::periodic_run(
@@ -2307,4 +2319,8 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// Earth's fields move within the solvers' tolerance; world-breaking; was
 /// 0xF7F6_96AA_C106_BC13) after the other tests passed and the images of out/M4-30 were
 /// viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xA9AF_0AC3_FFC0_E3C7;
+/// Recorded again in ticket M4-31 (the balance step adds no sea ice by its
+/// shift: Earth's fields move within the solvers' tolerance; world-breaking;
+/// was 0xA9AF_0AC3_FFC0_E3C7) after the other tests passed and the images of out/M4-31 were
+/// viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x3D9B_4C17_30EB_E9A2;

@@ -66,6 +66,12 @@
 //! `earth_stays_within_the_tolerance_of_its_periodic_state` and
 //! `the_balance_step_keeps_the_fixed_point` with the step to 10⁻⁶ K.
 //!
+//! Ticket M4-31 (the step adds no sea ice by its shift): criterion 1,
+//! `slow_planets_reach_a_stable_periodic_state_with_little_heat_transport`;
+//! criterion 2, `the_step_adds_no_sea_ice` (hand values); criterion 3, the
+//! Earth tests and the other slow-planet tests with their bounds of ticket
+//! M4-29.
+//!
 //! The Earth tests share one run of the Earth-parameter world of seed 1:
 //! on 40,000 cells, the world of the calibration, in release builds (about
 //! 12 s), and on 10,000 cells in debug builds, where the world differs
@@ -1544,6 +1550,77 @@ fn the_step_holds_the_cells_whose_year_freezes() {
 }
 
 #[test]
+fn the_step_adds_no_sea_ice() {
+    // Ticket M4-31: in the balance step's sunlight S(T + δ) a shift may
+    // take ice from a sea but not add any; land keeps its snow both ways.
+    // On the octahedron with Earth's parameters and no lapse rate, the
+    // year's sub-steps all at one temperature per cell, 400 W/m² in every
+    // month: by hand, the ice fraction of each sub-step is that of the
+    // ramps (land from 273.15 to 263.15 K, the sea from 273.15 to
+    // 271.35 K), and S = (1/12) Σ_k 400 (1 − ((1 − f) α_k + f α_ice)) with
+    // α_k the month's ice-free albedo of the cell. Cells: land at 268.15 K
+    // (f = 0.5), a sea open at 273.65 K (f = 0), a sea in its ramp at
+    // 272.25 K (f = 0.5), a sea under full ice at 270 K (f = 1), two seas
+    // at 300 K. Shifted down (−1, −1, −0.45, −2 K) the land's snow grows
+    // to f = 0.6 and each sea keeps its own fraction (0, 0.5, 1: the shift
+    // would have given 0.2778, 0.75 and 1); shifted up (+1, +1, +0.45,
+    // +2 K) f = 0.4, 0, 0.25 and (273.15 − 272) / 1.8 = 0.6389. And S does
+    // not fall as the shift rises, from −3 to +3 K in steps of 0.05 K.
+    let grid = SphereGrid::octahedron();
+    let heights = [0.5, -10.0, -10.0, -10.0, -10.0, -10.0];
+    let p = EnergyBalanceParams {
+        lapse_rate_k_m: 0.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let model = EnergyBalance::new(&p, &grid, &heights, 0.0, 3.0e7, &reference_zenith(6));
+    assert_eq!(model.ocean(), [false, true, true, true, true, true]);
+    let temperature = [268.15, 273.65, 272.25, 270.0, 300.0, 300.0];
+    let substeps = vec![temperature.to_vec(); YEAR_SUBSTEPS];
+    let insolation = every_month(vec![400.0; 6]);
+    let by_hand = |i: usize, f: f64| -> f64 {
+        (0..MONTHS)
+            .map(|k| {
+                let free = model.free_albedos(k)[i];
+                400.0 * (1.0 - ((1.0 - f) * free + f * p.ice_albedo))
+            })
+            .sum::<f64>()
+            / MONTHS as f64
+    };
+    let up_sea = (273.15 - 272.0) / (273.15 - 271.35);
+    for (shift, fractions) in [
+        (
+            [-1.0, -1.0, -0.45, -2.0, 0.0, 0.0],
+            [0.6, 0.0, 0.5, 1.0, 0.0, 0.0],
+        ),
+        (
+            [1.0, 1.0, 0.45, 2.0, 0.0, 0.0],
+            [0.4, 0.0, 0.25, up_sea, 0.0, 0.0],
+        ),
+        ([0.0; 6], [0.5, 0.0, 0.5, 1.0, 0.0, 0.0]),
+    ] {
+        let absorbed = model.annual_absorbed_w_m2(&substeps, &temperature, &shift, &insolation);
+        for i in 0..6 {
+            assert_near(
+                absorbed[i],
+                by_hand(i, fractions[i]),
+                1e-9,
+                &format!("cell {i}, shift {} K", shift[i]),
+            );
+        }
+    }
+    let mut before = model.annual_absorbed_w_m2(&substeps, &temperature, &[-3.0; 6], &insolation);
+    for step in 1..=120 {
+        let shift = -3.0 + 0.05 * f64::from(step);
+        let absorbed =
+            model.annual_absorbed_w_m2(&substeps, &temperature, &[shift; 6], &insolation);
+        for i in 0..6 {
+            assert!(absorbed[i] >= before[i], "cell {i} at {shift} K");
+        }
+        before = absorbed;
+    }
+}
+
+#[test]
 fn earth_converges_to_a_periodic_state() {
     let run = earth_reference();
     let t = &run.temperature;
@@ -2200,46 +2277,23 @@ fn slow_planets_reach_a_stable_periodic_state_with_little_heat_transport() {
     // is checked to stay finite and to report it. With the extrapolation of
     // ticket M4-29 the same on 10,000 cells (71 and 45 years; 60°: a sea
     // frozen for 5 weeks above `T_f` cycling by 0.12–0.21 K in its
-    // September mean), 23, 12 and 22 on 2,000 (follow-up M4-31).
+    // September mean), 23, 12 and 22 on 2,000 (follow-up M4-31). Since the
+    // step adds no sea ice by its shift (ticket M4-31; the owner's bounds)
+    // 65, 51 and 33 years on 10,000 cells, 60° periodic for the first time
+    // since the sea ice (the bounds 80, 60 and 40), and 23, 12 and 24 on
+    // 2,000. The rest is the retreat of the ice edge from the warm start, a
+    // cell every two to three years, as in the model's own years (163, 107
+    // and 73 years without the step; follow-up M4-32).
     let caps: [u32; 3] = if cfg!(debug_assertions) {
         [40, 40, 40]
     } else {
-        [80, 0, 50]
+        [80, 60, 40]
     };
     for (obliquity, cap) in [45.0, 60.0, 90.0].into_iter().zip(caps) {
         let params = slow_planet(8.0, 1e4, obliquity, 1361.0);
         let name = format!("8 h, 0.1 bar, {obliquity}°");
-        if cap == 0 {
-            assert_unsettled(&name, &params, 1, slow_cells());
-            continue;
-        }
         let years = assert_stable_periodic_state(&name, &params, 1, slow_cells());
         assert!(years <= cap, "{name}: {years} years");
-    }
-}
-
-/// Checks that the energy balance of the planet `params` on the world of
-/// `seed` with `cells` cells does not reach its periodic state within
-/// MAX_YEARS and reports it, its temperatures finite and positive (ticket
-/// M4-11: a planet of the slow-planet tests that the balance step under
-/// sea ice no longer settles; follow-up M4-29).
-fn assert_unsettled(name: &str, params: &PlanetParams, seed: u64, cells: u32) {
-    let settings = Settings {
-        cells,
-        allow_partial: true,
-        ..Settings::default()
-    };
-    let world = crate::generate_through_crust(params, &settings, seed).expect("a partial world");
-    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
-    let t = monthly_temperature(params, &world.grid, heights, world.sea_level_m);
-    println!(
-        "{name} ({cells} cells, seed {seed}): not periodic after {} years, change {:.2e} K",
-        t.years, t.change_k
-    );
-    assert!(!t.converged && t.years == MAX_YEARS, "{name}");
-    assert!(t.change_k > PERIODIC_TOLERANCE_K && t.change_k.is_finite());
-    for month in t.sea_level_k.iter().chain(&t.surface_k) {
-        assert!(month.iter().all(|v| v.is_finite() && *v > 0.0), "{name}");
     }
 }
 
@@ -3324,4 +3378,8 @@ fn golden_fingerprint_of_earth_temperature() {
 /// Earth's fields move within the solvers' tolerance; world-breaking; was
 /// 0xA409_C6C2_700C_7B3B) after the other tests passed and the images of out/M4-30 were
 /// viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x383E_0F3F_AB1F_6A1E;
+/// Recorded again in ticket M4-31 (the balance step adds no sea ice by its
+/// shift: Earth's fields move within the solvers' tolerance; world-breaking;
+/// was 0x383E_0F3F_AB1F_6A1E) after the other tests passed and the images of out/M4-31 were
+/// viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x9689_988F_2CF1_6A57;
