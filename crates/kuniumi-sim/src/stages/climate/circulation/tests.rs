@@ -1523,7 +1523,10 @@ fn circulation_fingerprint(c: &Circulation) -> u64 {
 /// shift: Earth's fields move within the solvers' tolerance; world-breaking;
 /// was 0x24AF_CF08_925F_F642) after the other tests passed and the images of out/M4-31 were
 /// viewed.
-const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x13F6_7EA8_FF26_ACFC;
+/// Recorded again in ticket M4-32 (the partial years of the frozen seas and
+/// the final extrapolation's second try; world-breaking; was 0x13F6_7EA8_FF26_ACFC) after
+/// the other tests passed and the images of out/M4-32 were viewed.
+const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x8CC1_8038_4296_2315;
 
 // ---------------------------------------------------------------------------
 // Golden fingerprint.
@@ -1579,4 +1582,7 @@ fn golden_fingerprint_of_earth_circulation() {
 /// shift: Earth's fields move within the solvers' tolerance; world-breaking;
 /// was 0xF784_E9AC_26E2_413C) after the other tests passed and the images of out/M4-31 were
 /// viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x27CD_D71D_FB60_2E2E;
+/// Recorded again in ticket M4-32 (the partial years of the frozen seas and
+/// the final extrapolation's second try; world-breaking; was 0x27CD_D71D_FB60_2E2E) after
+/// the other tests passed and the images of out/M4-32 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x1DFA_06AC_3F02_0151;

@@ -461,7 +461,11 @@ fn an_extrapolation_is_not_taken_for_an_oscillation() {
     // and relaxed the loop from year 12 (a scratch run of the ticket before
     // the pause). With the residuals of the years while an extrapolation is
     // digested not compared, the loop settles unrelaxed, in 12 years (a
-    // scratch tool of the ticket; 15 before the extrapolation).
+    // scratch tool of the ticket; 15 before the extrapolation). Since the
+    // final extrapolation is tried a second time where it is refused
+    // (ticket M4-32), in 13: year 12 settles at a change of 9.9 × 10⁻⁴ K,
+    // its final extrapolation is refused, and year 13 settles at
+    // 7.2 × 10⁻⁴ K (12 years with one try, the ticket's measurement).
     let params = PlanetParams::earth();
     let settings = Settings {
         cells: 1_000,
@@ -479,7 +483,7 @@ fn an_extrapolation_is_not_taken_for_an_oscillation() {
     );
     assert!(t.converged);
     assert_eq!(coupled.relaxed_from_year, None);
-    assert_eq!(t.years, 12);
+    assert_eq!(t.years, 13);
 }
 
 /// Corner 83 of the bounds tests of `lib.rs`: the largest radius
@@ -605,7 +609,10 @@ fn golden_fingerprint_of_a_relaxed_loop() {
 /// Earth's fields move within the solvers' tolerance; world-breaking; was
 /// 0xE5C2_2769_6C2B_4364) after the other tests passed and the images of out/M4-30 were
 /// viewed.
-const RELAXED_GOLDEN_FINGERPRINT: u64 = 0xD142_5995_FD6A_B935;
+/// Recorded again in ticket M4-32 (the partial years of the frozen seas and
+/// the final extrapolation's second try; world-breaking; was 0xD142_5995_FD6A_B935) after
+/// the other tests passed and the images of out/M4-32 were viewed.
+const RELAXED_GOLDEN_FINGERPRINT: u64 = 0x4DCC_4BCA_7AF2_6A30;
 
 #[test]
 fn an_oscillating_loop_settles_relaxed() {
@@ -654,8 +661,11 @@ fn an_oscillating_loop_settles_relaxed() {
     // 9.17 × 10⁻⁴ K, recorded again from the test's run, and again with the
     // sub-steps of ticket M4-30 (the month's hierarchy, the year before's
     // prediction, the return inside BiCGSTAB), which moved it by 3 × 10⁻¹²
-    // K, within the solvers' tolerance (was 9.166304067775854e-4).
-    assert_eq!(t.change_k.to_bits(), 9.166304099039735e-4_f64.to_bits());
+    // K, within the solvers' tolerance (was 9.166304067775854e-4). Recorded
+    // again in ticket M4-32 from the test's run: the final extrapolation
+    // tried a second time where it is refused (with one try the value
+    // before) moved it by 1.4 × 10⁻¹⁰ K (was 9.166304099039735e-4).
+    assert_eq!(t.change_k.to_bits(), 9.166305467829261e-4_f64.to_bits());
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
         assert!(month.iter().all(|v| v.is_finite() && *v > 0.0));
     }
@@ -873,4 +883,7 @@ fn golden_fingerprint_of_the_hottest_orbit() {
 /// Earth's fields move within the solvers' tolerance; world-breaking; was
 /// 0x36CE_FFEA_BAFE_C850) after the other tests passed and the images of out/M4-30 were
 /// viewed.
-const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0xD809_A503_931F_D406;
+/// Recorded again in ticket M4-32 (the partial years of the frozen seas and
+/// the final extrapolation's second try; world-breaking; was 0xD809_A503_931F_D406) after
+/// the other tests passed and the images of out/M4-32 were viewed.
+const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0xF619_B0E6_87F0_8A94;

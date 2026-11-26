@@ -478,6 +478,79 @@
 //! factor is 1 is stepped as without damping, bit for bit, and a periodic
 //! state, whose shift is 0, is left alone.
 //!
+//! **The partial years** (ticket M4-32). On a planet with little heat
+//! transport the ice edge retreats from the warm start a cell every two to
+//! three years, as in the model's own years: a sea frozen over in winter
+//! forgets its start and opens only when its open neighbours have warmed,
+//! which the step cannot hasten, as it holds the seas below `T_f` and its
+//! shift of a whole cycle does not describe a sea that freezes over (8-hour
+//! days at 0.1 bar, 10,000 cells, seed 1: 65, 51 and 33 years at
+//! obliquities 45°, 60° and 90°, 163, 107 and 73 without the step; ticket
+//! M4-31; the last limit below). So after the step and its
+//! damping the seas under full ice at some point of the year, below `T_fz`
+//! (`EnergyBalance::frozen_seas`; the held ones among them), run years
+//! of their own, partial years, before the next counted year: each the
+//! year's 48 sub-steps of the frozen seas alone
+//! (`EnergyBalance::frozen_substep`), from their stepped start, with the
+//! other cells on their stepped cycle, the year's record shifted by their
+//! step (`c_j(s) = T_js + δ_j`), as Dirichlet values. Each is the
+//! sub-step's backward-Euler system restricted to the frozen seas' rows:
+//! the others' ends enter the diffusion on the right-hand side and their
+//! starts the shares of the winter inversion, Newton's method runs on the
+//! frozen seas' pieces from the cycle of their partial year before, and the
+//! conjugate gradient method is preconditioned by a hierarchy of their rows
+//! (`EnergyBalance::frozen_hierarchy`); with the others at the values of
+//! the whole sub-step it is the whole sub-step there. After each partial
+//! year the other cells answer the frozen seas' change of annual mean `Δh`
+//! from their stepped cycle, `K_oo δ' = −K_oh Δh` with the annual operator
+//! `K = B a + D L` and the frozen seas held, the steady answer of the
+//! others' annual means, and shift their cycle by `δ'` (`frozen_answer`),
+//! so that the next partial year sees them warmer or cooler. Up to
+//! [`PARTIAL_YEARS`], stopping after the first whose largest `|Δh|` is at
+//! most [`PERIODIC_TOLERANCE_K`] (`run_partial_years`); the next year
+//! starts from the frozen seas' end of their last partial year and the
+//! others' shifted end. A partial year costs about the frozen seas' share of
+//! a year. At a periodic state a frozen sea's partial year is its year, so
+//! the answer is 0 and the fixed point is kept; a planet without seas under
+//! full ice runs none, and the sea surface runs none until ticket M4-33
+//! (`Seasons::partial_years`). Measured (release, 10,000 cells): those
+//! planets periodic in 20, 17 and 16 years at seed 1 (17, 15 and 12 at
+//! seed 2; 23, 23 and 17 at seed 3), on 2,000 cells in 14, 13 and 13; 12 h
+//! at 0.3 bar and 60° in 19 years instead of 37, 24 h at 0.5 atm and 90°
+//! (seed 2) in 16 and 15 instead of 20 and 22 at 1,370 and 1,375 W/m²,
+//! Earth at 1,282 W/m² in 7 instead of 5, corner 16 in 12 (12); Earth's
+//! energy balance in 13 years on 10,000 and 40,000 cells (15 and 13),
+//! 1.2 × 10⁻⁵ and 3.2 × 10⁻⁵ K from its state run to 10⁻⁶ K (3.7 × 10⁻⁵
+//! and 1.77 × 10⁻⁴ K); Earth with a year of 90 days (2,000 cells) in 17
+//! instead of 27. Their periodic states lie near those of the model's own
+//! years, which the runs with the step alone reached within 10⁻³ K, but
+//! are not all the same, these planets having several stable ones, and the
+//! partial years, as the step (below, the first of the "Two limits"), may
+//! stop on one with less ice than the years one after another reach: on
+//! 10,000 cells at 60° four seas fewer held at the
+//! northern edge of the frozen band (4,434 open all year, 1 in the ramp, 15
+//! under full ice above `T_f`, 2,639 held, against 4,424, 1, 21 and 2,643),
+//! the annual means of 98 cells more than 1 K warmer (up to 7.2 K), the
+//! global mean 0.034 K; at 45° and 90° a few seas at the edge, 20 and 14
+//! cells more than 1 K warmer, the global mean 0.007 K; each stable under 30
+//! years without the step. In the prototype of the ticket the held seas
+//! alone (below `T_f`) ran the partial years from their end of the year:
+//! those planets in 35, 22 and 18 years at seed 1, but Earth with a year of
+//! 90 days in 41, its seas frozen briefly above `T_f`, which the step and
+//! the answer shift with their whole cycle, swinging by up to 3 K in a
+//! month from one year to the next; at most 3 or 5 partial years left 45°
+//! at 38 years; without the answer of the other cells 55 (the frozen seas
+//! settle under the year's boundary but the edge does not move); the answer
+//! with the frozen seas following in its operator (the Schur complement)
+//! diverged; stopping the partial years where their change falls by less
+//! than a factor (0.5 to 0.99) left 45° above 40 years and at 0.99 the 60°
+//! planet unsettled. Where the frozen seas are strongly coupled to the cells
+//! around them (Earth's polar seas, a snowball) a partial year's change
+//! falls by only 0.93 to 0.99 from the one before, the frozen seas
+//! following their boundary and the boundary answering them across a
+//! diffusion much stronger than the emission: there the partial years cost
+//! more than they gain ("Limitations").
+//!
 //! **The extrapolation** (ticket M4-29). The years with the step approach
 //! the periodic state linearly, and where the step holds many cells
 //! ("Cells held by the ice", above) their slowest mode is slow: Earth's
@@ -517,7 +590,19 @@
 //! its years returns the year that settled (review of ticket M4-29: corner
 //! 64 of the bounds tests settles in year 35, changes by 5.5 × 10⁻³ K in
 //! year 36 after its final extrapolation at a ratio of 0.85, and settles
-//! again in year 38). The
+//! again in year 38). Where the final extrapolation is refused the run goes
+//! on (ticket M4-32): the year is kept as the year that settled, its start
+//! extrapolated as any year's, and the next year that settles is tried
+//! again and returned, extrapolated or not ([`FINAL_EXTRAPOLATION_TRIES`]);
+//! a year that repeats the one before, the periodic state itself, is
+//! returned. With the partial years (above) the last two changes of Earth's
+//! runs were less often parallel (a cosine of 0.85 on 10,000 cells in the
+//! prototype of ticket M4-32), and a run stopped at a change of
+//! 9.3 × 10⁻⁴ K lay 1.2 × 10⁻³ K from its state; tried again a year later,
+//! the final extrapolation was accepted in every case measured. It adds a
+//! year to a run whose final extrapolation is refused (Earth's coupled loop
+//! on the 1,000 cells of the bounds tests, seed 3: 13 years instead of 12).
+//! The
 //! constants were set in the prototype of ticket M4-29 (a cosine of 0.95
 //! and a steadiness of 0.1 ended Earth's energy balance on 10,000 cells a
 //! year earlier, 3.6 × 10⁻⁴ K from its state). Measured (release):
@@ -626,8 +711,11 @@
 //! these years by at most 3 (the prototype of ticket M4-28) and is not
 //! used. The extrapolation of ticket M4-29 (above) brings Earth within
 //! 3 × 10⁻⁴ K of its state and the 12-hour and 24-hour planets within
-//! their bounds of ticket M4-15 again; one limit remains (accepted with the
-//! owner in tickets M4-29 and M4-31; follow-up M4-32):
+//! their bounds of ticket M4-15 again; one limit remained (accepted with the
+//! owner in tickets M4-29 and M4-31), which the partial years of ticket
+//! M4-32 (above) take from the energy balance (those planets periodic in 20,
+//! 17 and 16 years on 10,000 cells); the sea surface's own run of the 60°
+//! planet below runs no partial years until ticket M4-33:
 //!
 //! - The planets of 8-hour days and 0.1 bar take longer than before the sea
 //!   ice: on 10,000 cells 65 years at 45°, 51 at 60° and 33 at 90° with the
@@ -767,7 +855,17 @@
 //!   ice: Earth's energy balance of 10,000 cells in 1.88 Newton iterations
 //!   a sub-step instead of 2.71, with 180 hierarchies instead of 1,950
 //!   in its 15 years (the Climate stage 2.3 to 2.5 times as long as
-//!   before the sea ice; [`super`], "Cost").
+//!   before the sea ice; [`super`], "Cost"). The partial years of ticket
+//!   M4-32 ("The partial years") cost each about the frozen seas' share of
+//!   a year; where the frozen seas are strongly coupled to the open sea
+//!   around them, as Earth's polar seas, their changes fall slowly from one
+//!   partial year to the next and most counted years run all
+//!   [`PARTIAL_YEARS`]: Earth's energy balance on 40,000 cells 32.1 → 46.0 s
+//!   in the same 13 years, on 10,000 7.7 → 8.9 s in 13 instead of 15; the
+//!   8-hour planet at 0.1 bar and 60° 21.6 → 13.5 s; a snowball (Earth at
+//!   1,282 W/m², 10,000 cells, 7,089 frozen seas) 2.2 → 12.4 s, 7 years
+//!   instead of 5, its partial years each nearly a whole year (release,
+//!   this machine).
 //!
 //! Everything runs sequentially over the cells in index order; the one
 //! transcendental function, the exponential of [`EnergyBalance::memory`],
@@ -846,6 +944,19 @@ pub const EXTRAPOLATION_WAIT_YEARS: u32 = 2;
 /// first reaches the tolerance (module documentation, "The extrapolation"):
 /// 0.9.
 pub const FINAL_EXTRAPOLATION_COSINE: f64 = 0.9;
+
+/// The years that settle at which the final extrapolation is tried (module
+/// documentation, "The extrapolation"; ticket M4-32): 2, the first and,
+/// where it was refused, the next.
+pub const FINAL_EXTRAPOLATION_TRIES: u32 = 2;
+
+/// The most partial years of the frozen seas after a year's balance step
+/// (module documentation, "The partial years"; ticket M4-32): 10, the
+/// owner's choice among the 3, 5 and 10 of the ticket's prototype.
+pub const PARTIAL_YEARS: u32 = 10;
+
+/// The local number of a cell that is not frozen ([`FrozenSeas`]).
+const NOT_FROZEN: u32 = u32::MAX;
 
 /// The relative residual of each solve of the balance step: 10⁻⁶, that of
 /// the annual correction of ticket M4-02. The step only speeds up the
@@ -1917,6 +2028,207 @@ impl EnergyBalance {
         }
     }
 
+    /// The cover of snow or ice and the absorbed sunlight (W/m²) of cell `i`
+    /// at the sea-level temperature `temperature_k` (K) in month `month`
+    /// under the insolation `insolation_w_m2` (W/m²): those of
+    /// [`albedos`](Self::albedos) and of the sub-step, for one cell.
+    pub(crate) fn cell_sunlight(
+        &self,
+        month: usize,
+        i: usize,
+        temperature_k: f64,
+        insolation_w_m2: f64,
+    ) -> (f64, f64) {
+        let p = &self.params;
+        let surface = temperature_k - p.lapse_rate_k_m * self.elevation_m[i];
+        let f = p.ice_fraction(self.ocean[i], surface);
+        let albedo = (1.0 - f) * self.free_albedo[month][i] + f * p.ice_albedo;
+        (f, insolation_w_m2 * (1.0 - albedo))
+    }
+
+    /// The share `g_i` of the transport of cell `i` at the sea-level
+    /// temperature `temperature_k` (K) in month `month` under the insolation
+    /// `insolation_w_m2` (W/m²): that of
+    /// [`inversion_factors`](Self::inversion_factors), for one cell.
+    pub(crate) fn cell_share(
+        &self,
+        month: usize,
+        i: usize,
+        temperature_k: f64,
+        insolation_w_m2: f64,
+    ) -> f64 {
+        let p = &self.params;
+        let (cover, absorbed) = self.cell_sunlight(month, i, temperature_k, insolation_w_m2);
+        let emitted =
+            p.olr_at_freezing_w_m2 + p.olr_slope_w_m2_k * (temperature_k - ZERO_CELSIUS_K);
+        p.inversion_factor(cover, absorbed, emitted)
+    }
+
+    /// The hierarchy of the frozen seas' rows of the sub-step's matrix of
+    /// open water and land, `a (C/Δt + B) + D L`, the other cells' columns
+    /// taken out ([`FrozenSeas::rows_of`]): the preconditioner of the frozen
+    /// sub-steps of a counted year's partial years, whose months make their
+    /// own coarse levels on its aggregates (module documentation, "The
+    /// partial years"; ticket M4-32).
+    pub(crate) fn frozen_hierarchy(&self, frozen: &FrozenSeas) -> Multigrid {
+        Multigrid::new(frozen.rows_of(self.step.matrix()))
+    }
+
+    /// One sub-step of the frozen seas `frozen` alone (module documentation,
+    /// "The partial years"; ticket M4-32): the backward-Euler step of
+    /// [`substep`](Self::substep) restricted to their rows, from their
+    /// sea-level temperatures `values` (K, in their order, in place), the
+    /// other cells at `step.around_k` (every cell at the sub-step's start
+    /// and at its end; the frozen seas' entries are not read): the end
+    /// values enter the diffusion as Dirichlet values, the start values the
+    /// shares of the winter inversion. Newton's method on the frozen seas'
+    /// pieces of the enthalpy as the sub-step's, from those of `step.guess`
+    /// where they differ from the start's, each solve the conjugate gradient
+    /// method preconditioned by the month's hierarchy in `systems.1`, made
+    /// by its first iteration on the aggregates of `systems.0`
+    /// ([`frozen_hierarchy`](Self::frozen_hierarchy)) if it holds none. With
+    /// the other cells at the values of the whole sub-step, its solution is
+    /// the whole sub-step's on the frozen seas. Returns the Newton
+    /// iterations and whether the pieces settled.
+    ///
+    /// # Panics
+    ///
+    /// If `month` is not below 12, if `values` or the guess does not hold
+    /// one value per frozen sea, or the insolation and the other cells'
+    /// values one per cell.
+    pub(crate) fn frozen_substep(
+        &self,
+        frozen: &FrozenSeas,
+        (hierarchy, system): (&Multigrid, &mut Option<Multigrid>),
+        step: FrozenStep<'_>,
+        values: &mut [f64],
+    ) -> (u32, bool) {
+        let n = self.len();
+        let m = frozen.len();
+        let FrozenStep {
+            month,
+            insolation_w_m2,
+            around_k: (around_start, around_end),
+            guess,
+        } = step;
+        assert!(month < MONTHS, "a month is 0 to 11, got {month}");
+        assert_eq!(values.len(), m, "one temperature per frozen sea");
+        assert!(
+            insolation_w_m2.len() == n && around_start.len() == n && around_end.len() == n,
+            "one insolation and one temperature at each end per cell"
+        );
+        let p = &self.params;
+        let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
+        let (d, dt) = (p.diffusion_w_m2_k, self.substep_s);
+        let cells = frozen.cells();
+        let absorbed: Vec<f64> = (0..m)
+            .map(|l| {
+                let i = cells[l];
+                self.cell_sunlight(month, i, values[l], insolation_w_m2[i])
+                    .1
+            })
+            .collect();
+        let shares: Vec<f64> = (0..m)
+            .map(|l| {
+                let i = cells[l];
+                self.cell_share(month, i, values[l], insolation_w_m2[i])
+            })
+            .collect();
+        // The transport of each edge of a frozen sea, `D w_ij h_ij`: summed on
+        // its diagonal, off it towards a frozen neighbour, and towards another
+        // cell times that cell's end on the right-hand side.
+        let mut rows = Vec::with_capacity(m);
+        let mut sums = Vec::with_capacity(m);
+        let mut boundary = Vec::with_capacity(m);
+        for (l, &i) in cells.iter().enumerate() {
+            let gi = shares[l];
+            let weights = self.laplacian.weights(i as u32);
+            let neighbours = self.laplacian.neighbors(i as u32);
+            let (mut sum, mut edge) = (0.0, 0.0);
+            let mut row = Vec::with_capacity(neighbours.len());
+            for (&j, &w) in neighbours.iter().zip(weights) {
+                let j = j as usize;
+                let local = frozen.local(j);
+                let gj = match local {
+                    Some(k) => shares[k],
+                    None => self.cell_share(month, j, around_start[j], insolation_w_m2[j]),
+                };
+                let h = if gi >= 1.0 && gj >= 1.0 {
+                    1.0
+                } else {
+                    2.0 * gi * gj / (gi + gj)
+                };
+                let conductance = d * w * h;
+                sum += conductance;
+                match local {
+                    // At most `MAX_CELLS` frozen seas, numbered from 0.
+                    Some(k) => row.push((k as u32, -conductance)),
+                    None => edge += conductance * around_end[j],
+                }
+            }
+            row.sort_unstable_by_key(|e| e.0);
+            rows.push(row);
+            sums.push(sum);
+            boundary.push(edge);
+        }
+        let shape = SparseMatrix::from_rows(sums.clone(), &rows);
+        let piece_of = |l: usize, t: f64| {
+            if self.ocean[cells[l]] {
+                p.ocean_piece(t)
+            } else {
+                Piece::Open
+            }
+        };
+        let before = values.to_vec();
+        let start: Vec<Piece> = (0..m).map(|l| piece_of(l, before[l])).collect();
+        let mut pieces = start.clone();
+        if let Some(guess) = guess {
+            assert_eq!(guess.len(), m, "one guess per frozen sea");
+            let predicted: Vec<Piece> = (0..m).map(|l| piece_of(l, guess[l])).collect();
+            if predicted != start {
+                pieces = predicted;
+                values.copy_from_slice(guess);
+            }
+        }
+        let mut rhs = vec![0.0; m];
+        let mut iterations = 0;
+        let settled = loop {
+            iterations += 1;
+            let mut diagonal = Vec::with_capacity(m);
+            for (l, &i) in cells.iter().enumerate() {
+                let c = self.capacity_in(i, pieces[l]);
+                let stored = self.storage_term(i, (start[l], before[l]), (pieces[l], values[l]), c);
+                rhs[l] = self.areas_sr[i] * (stored / dt + absorbed[l] - a + b * ZERO_CELSIUS_K)
+                    + boundary[l];
+                diagonal.push(self.areas_sr[i] * (c / dt + b) + sums[l]);
+            }
+            let matrix = shape.with_diagonal(diagonal);
+            let month_hierarchy = system
+                .get_or_insert_with(|| Multigrid::with_prolongators_of(matrix.clone(), hierarchy));
+            multigrid::conjugate_gradient(
+                &matrix,
+                month_hierarchy,
+                &rhs,
+                SOLVER_TOLERANCE,
+                SOLVER_MAX_ITERATIONS,
+                values,
+            );
+            let next: Vec<Piece> = (0..m).map(|l| piece_of(l, values[l])).collect();
+            if next == pieces {
+                break true;
+            }
+            if iterations >= ENTHALPY_ITERATIONS {
+                break false;
+            }
+            pieces = next;
+        };
+        debug_assert!(
+            values.iter().all(|t| t.is_finite()),
+            "a temperature is not finite"
+        );
+        (iterations, settled)
+    }
+
     /// The diagonal of the sub-step's matrix with the cells in the pieces
     /// `pieces`: the matrix's own (of open water and land) where a cell is
     /// [`Piece::Open`], that with `C_ice` or `C_air` in the mass where it
@@ -2060,6 +2372,19 @@ impl EnergyBalance {
     /// `T_f`; module documentation, "Cells held by the ice").
     pub(crate) fn held_by_ice(&self, end: &[f64], substeps: &[Vec<f64>]) -> Vec<bool> {
         let frozen = self.params.frozen_temperature_k;
+        (0..self.len())
+            .map(|i| self.ocean[i] && (end[i] < frozen || substeps.iter().any(|t| t[i] < frozen)))
+            .collect()
+    }
+
+    /// The seas that run partial years (module documentation, "The partial
+    /// years"; ticket M4-32): the ocean cells under full ice at some point
+    /// of the year, the start of one of its sub-steps `substeps` (K, sea
+    /// level; the [`YEAR_SUBSTEPS`] of the year) or the year's end `end`
+    /// below `T_fz`; among them those the step holds
+    /// ([`held_by_ice`](Self::held_by_ice), below `T_f`).
+    pub(crate) fn frozen_seas(&self, end: &[f64], substeps: &[Vec<f64>]) -> Vec<bool> {
+        let frozen = self.params.sea_water_freezing_temperature_k;
         (0..self.len())
             .map(|i| self.ocean[i] && (end[i] < frozen || substeps.iter().any(|t| t[i] < frozen)))
             .collect()
@@ -2248,6 +2573,319 @@ pub(crate) fn without_held(matrix: &SparseMatrix, held: &[bool]) -> SparseMatrix
     SparseMatrix::from_rows(matrix.diagonal().to_vec(), &rows)
 }
 
+/// The seas under full ice in a year ([`EnergyBalance::frozen_seas`]) and
+/// their own numbering, for the systems of their partial years (module
+/// documentation, "The partial years"; ticket M4-32).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FrozenSeas {
+    /// The frozen cells, in index order.
+    cells: Vec<usize>,
+    /// The number of each cell among the frozen ones, [`NOT_FROZEN`] where
+    /// it is not frozen.
+    local: Vec<u32>,
+}
+
+impl FrozenSeas {
+    /// The cells where `frozen` is true, numbered in index order.
+    pub(crate) fn new(frozen: &[bool]) -> Self {
+        let mut cells = Vec::new();
+        let mut local = vec![NOT_FROZEN; frozen.len()];
+        for (i, &f) in frozen.iter().enumerate() {
+            if f {
+                // At most `kuniumi_sphere::MAX_CELLS` cells, below u32::MAX.
+                local[i] = cells.len() as u32;
+                cells.push(i);
+            }
+        }
+        Self { cells, local }
+    }
+
+    /// The number of frozen seas.
+    pub(crate) fn len(&self) -> usize {
+        self.cells.len()
+    }
+
+    /// Whether no sea is frozen.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.cells.is_empty()
+    }
+
+    /// The frozen cells, in index order.
+    pub(crate) fn cells(&self) -> &[usize] {
+        &self.cells
+    }
+
+    /// The number of cell `i` among the frozen seas, none if it is not
+    /// frozen.
+    pub(crate) fn local(&self, i: usize) -> Option<usize> {
+        let l = self.local[i];
+        (l != NOT_FROZEN).then_some(l as usize)
+    }
+
+    /// The rows and columns of the frozen seas of `matrix` (one row per
+    /// cell), in their numbering: the system of the frozen seas with the
+    /// other cells' values fixed (Dirichlet), whose entries towards them
+    /// belong to the right-hand side. Symmetric where `matrix` is.
+    pub(crate) fn rows_of(&self, matrix: &SparseMatrix) -> SparseMatrix {
+        let diagonal = self.cells.iter().map(|&i| matrix.diagonal()[i]).collect();
+        let rows: Vec<Vec<(u32, f64)>> = self
+            .cells
+            .iter()
+            .map(|&i| {
+                let (columns, values) = matrix.row(i);
+                columns
+                    .iter()
+                    .zip(values)
+                    .filter_map(|(&j, &v)| {
+                        let l = self.local[j as usize];
+                        (l != NOT_FROZEN).then_some((l, v))
+                    })
+                    .collect()
+            })
+            .collect();
+        SparseMatrix::from_rows(diagonal, &rows)
+    }
+}
+
+/// One sub-step of the frozen seas alone ([`EnergyBalance::frozen_substep`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FrozenStep<'a> {
+    /// The month, 0 to 11.
+    pub(crate) month: usize,
+    /// The month's insolation (W/m², one per cell).
+    pub(crate) insolation_w_m2: &'a [f64],
+    /// Every cell's sea-level temperature (K) at the sub-step's start and
+    /// at its end; the frozen seas' entries are not read.
+    pub(crate) around_k: (&'a [f64], &'a [f64]),
+    /// A guess of the frozen seas' end (K, in their order), whose pieces start
+    /// the Newton iteration where they differ from the start's.
+    pub(crate) guess: Option<&'a [f64]>,
+}
+
+/// A model whose frozen seas run partial years ([`run_partial_years`]; module
+/// documentation, "The partial years"): the energy balance (ticket M4-32);
+/// the sea surface from ticket M4-33.
+pub(crate) trait FrozenSeasons {
+    /// The model's energy balance, which says which seas are frozen.
+    fn energy_balance(&self) -> &EnergyBalance;
+    /// The hierarchy that preconditions the frozen sub-steps of the frozen
+    /// seas `frozen` ([`EnergyBalance::frozen_hierarchy`]).
+    fn frozen_hierarchy(&self, frozen: &FrozenSeas) -> Multigrid;
+    /// One sub-step of the frozen seas alone
+    /// ([`EnergyBalance::frozen_substep`]).
+    fn frozen_substep(
+        &self,
+        frozen: &FrozenSeas,
+        systems: (&Multigrid, &mut Option<Multigrid>),
+        step: FrozenStep<'_>,
+        values: &mut [f64],
+    ) -> (u32, bool);
+    /// Solves `matrix δ = rhs` (the annual operator with the frozen seas
+    /// held, [`without_held`]) from `δ = 0` into `response`, preconditioned
+    /// by the multigrid `annual` of the annual operator, as the balance step
+    /// solves.
+    fn solve_annual(
+        &self,
+        matrix: &SparseMatrix,
+        annual: &Multigrid,
+        rhs: &[f64],
+        response: &mut [f64],
+    );
+}
+
+impl FrozenSeasons for EnergyBalance {
+    fn energy_balance(&self) -> &EnergyBalance {
+        self
+    }
+
+    fn frozen_hierarchy(&self, frozen: &FrozenSeas) -> Multigrid {
+        EnergyBalance::frozen_hierarchy(self, frozen)
+    }
+
+    fn frozen_substep(
+        &self,
+        frozen: &FrozenSeas,
+        systems: (&Multigrid, &mut Option<Multigrid>),
+        step: FrozenStep<'_>,
+        values: &mut [f64],
+    ) -> (u32, bool) {
+        EnergyBalance::frozen_substep(self, frozen, systems, step, values)
+    }
+
+    fn solve_annual(
+        &self,
+        matrix: &SparseMatrix,
+        annual: &Multigrid,
+        rhs: &[f64],
+        response: &mut [f64],
+    ) {
+        multigrid::conjugate_gradient(
+            matrix,
+            annual,
+            rhs,
+            BALANCE_SOLVER_TOLERANCE,
+            SOLVER_MAX_ITERATIONS,
+            response,
+        );
+    }
+}
+
+/// The other cells' answer to a change `change_k` (K, one per cell, 0 but
+/// at the frozen seas) of the frozen seas' annual means (module
+/// documentation, "The partial years"): the shift `δ'` of the others that
+/// solves `K_oo δ' = −K_oh Δh`, with `K` the model's annual operator (the
+/// matrix of the multigrid `annual`, whose rows of the other cells give
+/// `K_oh Δh`) and `others` that operator with the frozen seas `frozen`
+/// held ([`without_held`]), solved by the model as the balance step
+/// solves: the steady answer of the others' annual means. 0 at the frozen
+/// seas, and everywhere where nothing changed.
+pub(crate) fn frozen_answer<M: FrozenSeasons + ?Sized>(
+    model: &M,
+    (others, annual): (&SparseMatrix, &Multigrid),
+    frozen: &[bool],
+    change_k: &[f64],
+) -> Vec<f64> {
+    let n = frozen.len();
+    let mut coupled = vec![0.0; n];
+    annual.matrix().apply(change_k, &mut coupled);
+    let rhs: Vec<f64> = (0..n)
+        .map(|i| if frozen[i] { 0.0 } else { -coupled[i] })
+        .collect();
+    let mut response = vec![0.0; n];
+    if rhs.iter().any(|&r| r != 0.0) {
+        model.solve_annual(others, annual, &rhs, &mut response);
+        for (r, &f) in response.iter_mut().zip(frozen) {
+            if f {
+                *r = 0.0;
+            }
+        }
+    }
+    response
+}
+
+/// The partial years of the frozen seas of `model` (module documentation,
+/// "The partial years"; ticket M4-32) after a year whose sub-steps started
+/// at `substeps` ([`YEAR_SUBSTEPS`] in order) and which ended at `end` (K,
+/// sea level), under `insolation_w_m2`, and whose balance step and damping
+/// gave the next start `next` (K, in place), with the multigrid `annual`
+/// of the model's annual operator. The seas under full ice in the year
+/// ([`EnergyBalance::frozen_seas`]) run up to [`PARTIAL_YEARS`] years
+/// alone, from their stepped start `next`, each sub-step a frozen sub-step
+/// with the other cells on their stepped cycle (the year's record shifted
+/// by their step, `next − end`); after each the other cells answer the
+/// frozen seas' change of annual mean from their stepped cycle
+/// ([`frozen_answer`]) and shift their cycle by it; the years stop after
+/// the first whose largest change of a frozen sea's annual mean is at most
+/// [`PERIODIC_TOLERANCE_K`]. `next` becomes the frozen seas' end of their
+/// last partial year and the others' shifted end. Returns the partial years
+/// run: 0 where no sea is frozen, `next` unchanged.
+pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
+    model: &M,
+    annual: &Multigrid,
+    (substeps, end): (&[Vec<f64>], &[f64]),
+    next: &mut [f64],
+    insolation_w_m2: &[Vec<f64>; MONTHS],
+) -> u32 {
+    let mask = model.energy_balance().frozen_seas(end, substeps);
+    let frozen = FrozenSeas::new(&mask);
+    if frozen.is_empty() {
+        return 0;
+    }
+    let n = mask.len();
+    assert!(
+        next.len() == n && end.len() == n,
+        "one temperature per cell at the end and the next start"
+    );
+    let m = frozen.len();
+    let hierarchy = model.frozen_hierarchy(&frozen);
+    let others = without_held(annual.matrix(), &mask);
+    // Each cell's shift of the year's record by its step (0 where it is
+    // held), and the frozen seas' cycle: the starts of their sub-steps and
+    // the end of their last year, from the year's shifted record.
+    let mut shift: Vec<f64> = next.iter().zip(end).map(|(t, e)| t - e).collect();
+    let stepped = |values: &[f64]| -> Vec<f64> {
+        frozen
+            .cells()
+            .iter()
+            .map(|&i| values[i] + shift[i])
+            .collect()
+    };
+    let mut cycle: Vec<Vec<f64>> = substeps
+        .iter()
+        .map(|s| stepped(s))
+        .chain(core::iter::once(stepped(end)))
+        .collect();
+    let (mut around_start, mut around_end) = (vec![0.0; n], vec![0.0; n]);
+    let mut years = 0;
+    while years < PARTIAL_YEARS {
+        years += 1;
+        let mut values = cycle[YEAR_SUBSTEPS].clone();
+        let mut new_cycle = Vec::with_capacity(YEAR_SUBSTEPS + 1);
+        new_cycle.push(values.clone());
+        let mut system = None;
+        for s in 0..YEAR_SUBSTEPS {
+            let month = s / SUBSTEPS_PER_MONTH;
+            if s % SUBSTEPS_PER_MONTH == 0 {
+                system = None;
+            }
+            let record_end = substeps.get(s + 1).map_or(end, |v| v.as_slice());
+            for i in 0..n {
+                around_start[i] = substeps[s][i] + shift[i];
+                around_end[i] = record_end[i] + shift[i];
+            }
+            let guess: Vec<f64> = (0..m)
+                .map(|l| values[l] + (cycle[s + 1][l] - cycle[s][l]))
+                .collect();
+            model.frozen_substep(
+                &frozen,
+                (&hierarchy, &mut system),
+                FrozenStep {
+                    month,
+                    insolation_w_m2: &insolation_w_m2[month],
+                    around_k: (&around_start, &around_end),
+                    guess: Some(&guess),
+                },
+                &mut values,
+            );
+            new_cycle.push(values.clone());
+        }
+        // The change of each frozen sea's annual mean, the trapezoid of the
+        // year's sub-steps.
+        let annual_mean = |c: &[Vec<f64>], l: usize| {
+            let mut sum = 0.0;
+            for s in 0..YEAR_SUBSTEPS {
+                sum += 0.5 * (c[s][l] + c[s + 1][l]);
+            }
+            sum / YEAR_SUBSTEPS as f64
+        };
+        let mut change = vec![0.0; n];
+        let mut largest = 0.0_f64;
+        for (l, &i) in frozen.cells().iter().enumerate() {
+            let d = annual_mean(&new_cycle, l) - annual_mean(&cycle, l);
+            change[i] = d;
+            if d.abs() > largest {
+                largest = d.abs();
+            }
+        }
+        cycle = new_cycle;
+        let answer = frozen_answer(model, (&others, annual), &mask, &change);
+        for (s, a) in shift.iter_mut().zip(&answer) {
+            *s += a;
+        }
+        if largest <= PERIODIC_TOLERANCE_K {
+            break;
+        }
+    }
+    for i in 0..n {
+        next[i] = match frozen.local(i) {
+            Some(l) => cycle[YEAR_SUBSTEPS][l],
+            None => end[i] + shift[i],
+        };
+    }
+    debug_assert!(next.iter().all(|t| t.is_finite()));
+    years
+}
+
 /// A model of the seasons that [`periodic_run`] runs to a periodic state:
 /// the energy balance, and the energy balance with the ocean's currents and
 /// upwelling ([`super::sea_surface::SeaSurfaceModel`], ticket M4-05).
@@ -2280,6 +2918,21 @@ pub(crate) trait Seasons {
     );
     /// The surface temperature of the sea-level temperatures `sea_level_k`.
     fn surface_k(&self, sea_level_k: &[f64]) -> Vec<f64>;
+    /// The partial years of the model's frozen seas ([`run_partial_years`])
+    /// after a year whose sub-steps started at `record.0` and which ended at
+    /// `record.1`, on the next start `next` that its balance step and
+    /// damping gave, in place; the partial years run. None by default, for
+    /// a model without a frozen sub-step (the sea surface until ticket
+    /// M4-33).
+    fn partial_years(
+        &self,
+        _annual: &Multigrid,
+        _record: (&[Vec<f64>], &[f64]),
+        _next: &mut [f64],
+        _insolation_w_m2: &[Vec<f64>; MONTHS],
+    ) -> u32 {
+        0
+    }
 }
 
 impl Seasons for EnergyBalance {
@@ -2315,6 +2968,16 @@ impl Seasons for EnergyBalance {
     fn surface_k(&self, sea_level_k: &[f64]) -> Vec<f64> {
         self.surface_temperature_k(sea_level_k)
     }
+
+    fn partial_years(
+        &self,
+        annual: &Multigrid,
+        record: (&[Vec<f64>], &[f64]),
+        next: &mut [f64],
+        insolation_w_m2: &[Vec<f64>; MONTHS],
+    ) -> u32 {
+        run_partial_years(self, annual, record, next, insolation_w_m2)
+    }
 }
 
 /// The periodic state of `model` under the monthly-mean insolation
@@ -2344,8 +3007,10 @@ pub(crate) fn periodic_run<S: Seasons>(
     let mut previous: Option<[Vec<f64>; MONTHS]> = None;
     let mut damping = StepDamping::new(temperature_k.len());
     let mut extrapolation = Extrapolation::new();
-    // The year that settled, kept after its final extrapolation.
+    // The year that settled, kept after its final extrapolation or its
+    // refusal, and the refusals.
     let mut settled = None;
+    let mut refused = 0;
     // The temperatures at the start of the year's sub-steps, for the step.
     let mut substeps = year_substeps(step);
     let mut years = 0;
@@ -2399,10 +3064,27 @@ pub(crate) fn periodic_run<S: Seasons>(
                 insolation_w_m2,
             );
             damping.apply(&start, &end, &mut temperature_k);
+            model.partial_years(
+                &annual,
+                (&substeps, &end),
+                &mut temperature_k,
+                insolation_w_m2,
+            );
             if !finish {
                 extrapolation.apply(&start, &mut temperature_k);
             } else if extrapolation.finish(&start, &mut temperature_k) {
                 settled = Some((result(means.clone(), years, change_k, converged), start));
+            } else if refused + 1 < FINAL_EXTRAPOLATION_TRIES && change_k > 0.0 {
+                // Refused (ticket M4-32): the year is kept, its start
+                // extrapolated as any year's, and the next year that settles
+                // tried again; not a year that repeats the one before, the
+                // periodic state itself.
+                refused += 1;
+                settled = Some((
+                    result(means.clone(), years, change_k, converged),
+                    start.clone(),
+                ));
+                extrapolation.apply(&start, &mut temperature_k);
             } else {
                 return (result(means, years, change_k, converged), start);
             }

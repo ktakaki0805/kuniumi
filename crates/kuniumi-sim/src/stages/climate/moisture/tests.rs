@@ -2092,4 +2092,7 @@ fn golden_fingerprint_of_earth_moisture() {
 /// shift: Earth's fields move within the solvers' tolerance; world-breaking;
 /// was 0x9D77_D68D_0502_1AE3) after the other tests passed and the images of out/M4-31 were
 /// viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x171B_26F8_77F2_93F6;
+/// Recorded again in ticket M4-32 (the partial years of the frozen seas and
+/// the final extrapolation's second try; world-breaking; was 0x171B_26F8_77F2_93F6) after
+/// the other tests passed and the images of out/M4-32 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x1928_6849_2358_7637;

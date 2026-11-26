@@ -82,7 +82,7 @@ use core::f64::consts::PI;
 
 use kuniumi_math::rng::fnv1a64;
 use kuniumi_math::units::deg_to_rad;
-use kuniumi_world::{PlanetParams, Settings};
+use kuniumi_world::{PlanetParams, Settings, World};
 
 use super::*;
 use crate::stages::climate::insolation::{MonthlyInsolation, Orbit, monthly_zenith_cosine};
@@ -1550,6 +1550,434 @@ fn the_step_holds_the_cells_whose_year_freezes() {
 }
 
 #[test]
+fn the_frozen_seas_take_their_own_rows() {
+    // Ticket M4-32, by hand: cells 0 and 2 of the 3 × 3 matrix of
+    // `without_held_takes_the_held_cells_out` frozen, numbered 0 and 1, and
+    // their rows and columns [[4, −2], [−2, 6]] (cell 1's entries, a
+    // Dirichlet value, out).
+    let matrix = SparseMatrix::from_rows(
+        vec![4.0, 5.0, 6.0],
+        &[
+            vec![(1, -1.0), (2, -2.0)],
+            vec![(0, -1.0), (2, -3.0)],
+            vec![(0, -2.0), (1, -3.0)],
+        ],
+    );
+    let frozen = FrozenSeas::new(&[true, false, true]);
+    assert_eq!(frozen.len(), 2);
+    assert_eq!(frozen.cells(), &[0, 2]);
+    assert_eq!(
+        (frozen.local(0), frozen.local(1), frozen.local(2)),
+        (Some(0), None, Some(1))
+    );
+    assert_eq!(gather(&frozen, &[270.0, 280.0, 260.0]), vec![270.0, 260.0]);
+    let rows = frozen.rows_of(&matrix);
+    assert_eq!(rows.diagonal(), &[4.0, 6.0]);
+    assert_eq!(rows.row(0), (&[1_u32][..], &[-2.0][..]));
+    assert_eq!(rows.row(1), (&[0_u32][..], &[-2.0][..]));
+    assert!(FrozenSeas::new(&[false, false]).is_empty());
+}
+
+/// The values of the frozen seas `frozen` among `values` (one per cell), in
+/// their order.
+fn gather(frozen: &FrozenSeas, values: &[f64]) -> Vec<f64> {
+    frozen.cells().iter().map(|&i| values[i]).collect()
+}
+
+/// Earth's world of 2,000 cells (seed 1) with Earth's energy balance, and
+/// its insolation.
+fn earth_2k() -> (World, EnergyBalance, [Vec<f64>; MONTHS]) {
+    let params = PlanetParams::earth();
+    let settings = Settings {
+        cells: 2_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let model = EnergyBalance::new(
+        &EnergyBalanceParams::earth(),
+        &world.grid,
+        heights,
+        world.sea_level_m,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(&params, &world.grid),
+    );
+    let insolation = monthly_insolation(&params, &world.grid);
+    (world, model, insolation)
+}
+
+#[test]
+fn a_frozen_sub_step_is_the_whole_sub_step_on_the_frozen_seas() {
+    // Ticket M4-32: with the other cells at the start and the end that the
+    // whole sub-step gives them, the frozen sub-step is the whole sub-step's
+    // system restricted to the frozen seas' rows, so its solution is the
+    // whole sub-step's there. Earth's world of 2,000 cells, three months
+    // from the warm start, then the first sub-step of April (the northern
+    // sea melting, the southern freezing; the winter inversion over the
+    // dark southern ice): the frozen seas are every ocean cell below T_m at
+    // the start (under the ramp or full ice), some of them changing their
+    // piece in the sub-step. Within 10⁻⁶ K (both solves to 10⁻¹⁰ of their
+    // right-hand sides), from the start's pieces and from a guess, the same
+    // pieces settled; the reference is the model's own sub-step.
+    let (_, model, insolation) = earth_2k();
+    let p = *model.params();
+    let n = model.len();
+    let mut state = model.warm_start(&insolation);
+    for (k, month) in insolation.iter().enumerate().take(3) {
+        model.month(k, &mut state, month);
+    }
+    let month = 3;
+    let mask: Vec<bool> = (0..n)
+        .map(|i| model.ocean()[i] && state[i] < p.melting_temperature_k)
+        .collect();
+    let frozen = FrozenSeas::new(&mask);
+    let mut whole = state.clone();
+    let budget = model.substep(month, &mut whole, &insolation[month]);
+    assert!(budget.settled && budget.solve.converged());
+    let decoupled = frozen
+        .cells()
+        .iter()
+        .filter(|&&i| model.cell_share(month, i, state[i], insolation[month][i]) < 1.0)
+        .count();
+    let crossed = frozen
+        .cells()
+        .iter()
+        .filter(|&&i| p.ocean_piece(state[i]) != p.ocean_piece(whole[i]))
+        .count();
+    let moved = frozen
+        .cells()
+        .iter()
+        .map(|&i| (whole[i] - state[i]).abs())
+        .fold(0.0_f64, f64::max);
+    println!(
+        "{} frozen seas, {decoupled} under the inversion, {crossed} changing their piece; the \
+         sub-step moves them by up to {moved:.2} K",
+        frozen.len()
+    );
+    assert!(frozen.len() > 50 && decoupled > 10 && crossed > 0 && moved > 1.0);
+    let hierarchy = model.frozen_hierarchy(&frozen);
+    let expected = gather(&frozen, &whole);
+    let wrong_guess: Vec<f64> = gather(&frozen, &state).iter().map(|t| t - 3.0).collect();
+    for guess in [
+        None,
+        Some(expected.as_slice()),
+        Some(wrong_guess.as_slice()),
+    ] {
+        let mut values = gather(&frozen, &state);
+        let (iterations, settled) = model.frozen_substep(
+            &frozen,
+            (&hierarchy, &mut None),
+            FrozenStep {
+                month,
+                insolation_w_m2: &insolation[month],
+                around_k: (&state, &whole),
+                guess,
+            },
+            &mut values,
+        );
+        let difference = largest_difference_k(&values, &expected);
+        println!(
+            "guess {}: {iterations} Newton iterations, settled {settled}, {difference:.2e} K from \
+             the whole sub-step",
+            guess.is_some()
+        );
+        assert!(settled);
+        assert!(difference <= 1e-6, "{difference:e}");
+        for (l, &v) in values.iter().enumerate() {
+            assert_eq!(
+                p.ocean_piece(v),
+                p.ocean_piece(expected[l]),
+                "frozen sea {l}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_other_cells_answer_the_frozen_seas() {
+    // Ticket M4-32: after the frozen seas' annual means change by Δh (here
+    // 1 K at the seas under full ice, below T_fz = 271.35 K, in a year from
+    // the warm start on Earth's world of 2,000 cells, which those of
+    // `frozen_seas` are by hand, 0 elsewhere), the other cells' shift δ' closes
+    // their annual balance against them, K_oo δ' + K_oh Δh = 0 with K =
+    // B a + D L: the residual of the other cells' rows within 10⁻⁵ of
+    // ‖K_oh Δh‖ (the solve to 10⁻⁶), δ' = 0 at the frozen seas, and δ' ≥ 0
+    // (the inverse of the M-matrix K_oo has no negative entry), positive at
+    // every neighbour of a frozen sea.
+    let (world, model, insolation) = earth_2k();
+    let n = model.len();
+    let mut t = model.warm_start(&insolation);
+    let mut substeps = vec![Vec::new(); YEAR_SUBSTEPS];
+    for (k, month) in insolation.iter().enumerate() {
+        model.month_recording(
+            k,
+            &mut t,
+            month,
+            &mut substeps[k * SUBSTEPS_PER_MONTH..(k + 1) * SUBSTEPS_PER_MONTH],
+        );
+    }
+    let mask = model.frozen_seas(&t, &substeps);
+    let by_hand: Vec<bool> = (0..n)
+        .map(|i| model.ocean()[i] && (t[i] < 271.35 || substeps.iter().any(|s| s[i] < 271.35)))
+        .collect();
+    assert_eq!(mask, by_hand);
+    let held = model.held_by_ice(&t, &substeps);
+    assert!(
+        (0..n).all(|i| !held[i] || mask[i]),
+        "the held seas are frozen"
+    );
+    let count = mask.iter().filter(|&&f| f).count();
+    let held_count = held.iter().filter(|&&h| h).count();
+    assert!(
+        count > held_count && held_count > 20 && count < n / 4,
+        "{count} frozen, {held_count} held"
+    );
+    let change: Vec<f64> = mask.iter().map(|&h| if h { 1.0 } else { 0.0 }).collect();
+    let annual = model.annual_multigrid();
+    let others = without_held(annual.matrix(), &mask);
+    let answer = frozen_answer(&model, (&others, &annual), &mask, &change);
+    let matrix = annual.matrix();
+    let (mut with, mut coupled) = (vec![0.0; n], vec![0.0; n]);
+    let total: Vec<f64> = (0..n).map(|i| answer[i] + change[i]).collect();
+    matrix.apply(&total, &mut with);
+    matrix.apply(&change, &mut coupled);
+    let (mut residual, mut norm) = (0.0, 0.0);
+    for i in (0..n).filter(|&i| !mask[i]) {
+        residual += with[i] * with[i];
+        norm += coupled[i] * coupled[i];
+    }
+    let relative = (residual / norm).sqrt();
+    let next_to_frozen: Vec<usize> = (0..n)
+        .filter(|&i| {
+            !mask[i]
+                && world
+                    .grid
+                    .neighbors(i as u32)
+                    .iter()
+                    .any(|&j| mask[j as usize])
+        })
+        .collect();
+    let smallest = next_to_frozen
+        .iter()
+        .map(|&i| answer[i])
+        .fold(f64::INFINITY, f64::min);
+    println!(
+        "{count} frozen seas ({held_count} held); relative residual {relative:.2e}; the answer next to them at least \
+         {smallest:.3} K"
+    );
+    assert!(relative <= 1e-5, "{relative:e}");
+    for i in 0..n {
+        if mask[i] {
+            assert_same(answer[i], 0.0, "the answer at a frozen sea");
+        } else {
+            assert!(answer[i] >= -1e-9, "cell {i}: {}", answer[i]);
+        }
+    }
+    assert!(smallest > 0.0);
+}
+
+/// The annual mean of each frozen sea of the cycle `cycle` (the starts of
+/// the year's sub-steps and its end, one value per frozen sea each): the
+/// trapezoid of the sub-steps.
+fn annual_mean_of(cycle: &[Vec<f64>], l: usize) -> f64 {
+    let mut sum = 0.0;
+    for s in 0..YEAR_SUBSTEPS {
+        sum += 0.5 * (cycle[s][l] + cycle[s + 1][l]);
+    }
+    sum / YEAR_SUBSTEPS as f64
+}
+
+#[test]
+fn partial_years_run_the_frozen_seas_and_the_others_answer() {
+    // Ticket M4-32 (review): from a state far from periodic (Earth's world
+    // of 2,000 cells, a year from the warm start and its balance step), the
+    // partial years by hand: the frozen seas' cycle the year's record
+    // shifted by the step; each partial year the chain of the 48 frozen
+    // sub-steps from the end of the one before, the other cells on the
+    // record shifted by the step and the answers so far; after each the
+    // frozen seas' change of annual mean from their cycle before and the
+    // others' answer; the years stop at the tolerance or at PARTIAL_YEARS.
+    // The next start is `run_partial_years`'s, bit for bit: the frozen seas
+    // at the end of their last partial year, the others at the year's end
+    // shifted by the step and the answers. And, whatever the rounds: the
+    // others' shift beyond the step `x` closes their annual balance against
+    // the frozen seas' whole change of annual mean `ΔH` from their stepped
+    // cycle, `K_oo x + K_oh ΔH = 0`, within 10⁻⁵ of `‖K_oh ΔH‖` (each answer
+    // solved to 10⁻⁶; the answers are linear in the changes).
+    let (_, model, insolation) = earth_2k();
+    let n = model.len();
+    let annual = model.annual_multigrid();
+    let start = model.warm_start(&insolation);
+    let mut t = start.clone();
+    let mut substeps = vec![Vec::new(); YEAR_SUBSTEPS];
+    for (k, month) in insolation.iter().enumerate() {
+        model.month_recording(
+            k,
+            &mut t,
+            month,
+            &mut substeps[k * SUBSTEPS_PER_MONTH..(k + 1) * SUBSTEPS_PER_MONTH],
+        );
+    }
+    let end = t.clone();
+    model.balance(&annual, &start, &mut t, &substeps, &insolation);
+    let stepped = t;
+    let mut next = stepped.clone();
+    let years = run_partial_years(&model, &annual, (&substeps, &end), &mut next, &insolation);
+    // By hand.
+    let mask = model.frozen_seas(&end, &substeps);
+    let frozen = FrozenSeas::new(&mask);
+    let m = frozen.len();
+    let hierarchy = model.frozen_hierarchy(&frozen);
+    let others = without_held(annual.matrix(), &mask);
+    let record = |s: usize| -> &[f64] {
+        if s < YEAR_SUBSTEPS {
+            &substeps[s]
+        } else {
+            &end
+        }
+    };
+    let mut shift: Vec<f64> = (0..n).map(|i| stepped[i] - end[i]).collect();
+    let first_cycle: Vec<Vec<f64>> = (0..=YEAR_SUBSTEPS)
+        .map(|s| {
+            frozen
+                .cells()
+                .iter()
+                .map(|&i| record(s)[i] + shift[i])
+                .collect()
+        })
+        .collect();
+    let mut cycle = first_cycle.clone();
+    let mut by_hand = 0;
+    let mut changes = Vec::new();
+    while by_hand < PARTIAL_YEARS {
+        by_hand += 1;
+        let mut values = cycle[YEAR_SUBSTEPS].clone();
+        let mut new_cycle = vec![values.clone()];
+        let mut system = None;
+        for s in 0..YEAR_SUBSTEPS {
+            let month = s / SUBSTEPS_PER_MONTH;
+            if s % SUBSTEPS_PER_MONTH == 0 {
+                system = None;
+            }
+            let around_start: Vec<f64> = (0..n).map(|i| record(s)[i] + shift[i]).collect();
+            let around_end: Vec<f64> = (0..n).map(|i| record(s + 1)[i] + shift[i]).collect();
+            let guess: Vec<f64> = (0..m)
+                .map(|l| values[l] + (cycle[s + 1][l] - cycle[s][l]))
+                .collect();
+            let (_, settled) = model.frozen_substep(
+                &frozen,
+                (&hierarchy, &mut system),
+                FrozenStep {
+                    month,
+                    insolation_w_m2: &insolation[month],
+                    around_k: (&around_start, &around_end),
+                    guess: Some(&guess),
+                },
+                &mut values,
+            );
+            assert!(settled);
+            new_cycle.push(values.clone());
+        }
+        let mut change = vec![0.0; n];
+        let mut largest = 0.0_f64;
+        for (l, &i) in frozen.cells().iter().enumerate() {
+            change[i] = annual_mean_of(&new_cycle, l) - annual_mean_of(&cycle, l);
+            largest = largest.max(change[i].abs());
+        }
+        changes.push(largest);
+        cycle = new_cycle;
+        let answer = frozen_answer(&model, (&others, &annual), &mask, &change);
+        for (s, a) in shift.iter_mut().zip(&answer) {
+            *s += a;
+        }
+        if largest <= PERIODIC_TOLERANCE_K {
+            break;
+        }
+    }
+    assert_eq!(years, by_hand);
+    for i in 0..n {
+        let expected = match frozen.local(i) {
+            Some(l) => cycle[YEAR_SUBSTEPS][l],
+            None => end[i] + shift[i],
+        };
+        assert_same(next[i], expected, "the next start");
+    }
+    // The others' shift beyond the step against the frozen seas' change.
+    let (mut total, mut change) = (vec![0.0; n], vec![0.0; n]);
+    for i in 0..n {
+        match frozen.local(i) {
+            Some(l) => {
+                change[i] = annual_mean_of(&cycle, l) - annual_mean_of(&first_cycle, l);
+                total[i] = change[i];
+            }
+            None => total[i] = next[i] - stepped[i],
+        }
+    }
+    let (mut with, mut coupled) = (vec![0.0; n], vec![0.0; n]);
+    annual.matrix().apply(&total, &mut with);
+    annual.matrix().apply(&change, &mut coupled);
+    let (mut residual, mut norm) = (0.0, 0.0);
+    for i in (0..n).filter(|&i| !mask[i]) {
+        residual += with[i] * with[i];
+        norm += coupled[i] * coupled[i];
+    }
+    let relative = (residual / norm).sqrt();
+    let moved = frozen
+        .cells()
+        .iter()
+        .map(|&i| (next[i] - stepped[i]).abs())
+        .fold(0.0_f64, f64::max);
+    println!(
+        "{m} frozen seas, {years} partial years (largest changes {changes:.2?} K); the frozen \
+         seas moved by up to {moved:.2} K; relative residual of the others' balance {relative:.2e}"
+    );
+    assert!(years > 1 && moved > 0.1);
+    assert!(relative <= 1e-5, "{relative:e}");
+}
+
+#[test]
+fn partial_years_keep_a_periodic_state() {
+    // Ticket M4-32: at a periodic state the frozen seas' partial year is
+    // their year and the other cells' answer 0, so the partial years stop
+    // after one and leave the next start where the year ends: Earth's world
+    // of 2,000 cells run to 10⁻⁶ K, its last year again from its start, its
+    // balance step, then the partial years: one, every cell within 10⁻⁵ K
+    // of the year's end.
+    let (_, model, insolation) = earth_2k();
+    let (state, start) = periodic_run(&model, &insolation, None, true, 1e-6, 1_000);
+    assert!(state.converged);
+    let annual = model.annual_multigrid();
+    let mut t = start.clone();
+    let mut substeps = vec![Vec::new(); YEAR_SUBSTEPS];
+    for (k, month) in insolation.iter().enumerate() {
+        model.month_recording(
+            k,
+            &mut t,
+            month,
+            &mut substeps[k * SUBSTEPS_PER_MONTH..(k + 1) * SUBSTEPS_PER_MONTH],
+        );
+    }
+    let end = t.clone();
+    model.balance(&annual, &start, &mut t, &substeps, &insolation);
+    let frozen = model
+        .frozen_seas(&end, &substeps)
+        .iter()
+        .filter(|&&h| h)
+        .count();
+    let years = run_partial_years(&model, &annual, (&substeps, &end), &mut t, &insolation);
+    let moved = largest_difference_k(&end, &t);
+    println!(
+        "{} years to 10⁻⁶ K; {frozen} frozen seas, {years} partial years, the next start within \
+         {moved:.2e} K of the year's end",
+        state.years
+    );
+    assert!(frozen > 20);
+    assert_eq!(years, 1);
+    assert!(moved <= 1e-5, "{moved:e}");
+}
+
+#[test]
 fn the_step_adds_no_sea_ice() {
     // Ticket M4-31: in the balance step's sunlight S(T + δ) a shift may
     // take ice from a sea but not add any; land keeps its snow both ways.
@@ -1938,6 +2366,135 @@ fn the_final_extrapolation_waits_as_the_others() {
     assert_eq!(moved, [3, 7]);
 }
 
+/// A model of two cells whose year turns their state about `centre_k` by
+/// the angle of cosine and sine `turn` and shrinks it by `factor`: every
+/// monthly mean of a year is the state at its start, the balance step moves
+/// nothing and there are no partial years. Two successive changes of the
+/// start then have the turn's cosine and the ratio `factor` times it.
+struct Turning {
+    centre_k: [f64; 2],
+    start_k: [f64; 2],
+    factor: f64,
+    turn: (f64, f64),
+}
+
+impl Turning {
+    /// The state a year after `t`, by hand.
+    fn year(&self, t: [f64; 2]) -> [f64; 2] {
+        let (c, s) = self.turn;
+        let (u, v) = (t[0] - self.centre_k[0], t[1] - self.centre_k[1]);
+        [
+            self.centre_k[0] + self.factor * (c * u - s * v),
+            self.centre_k[1] + self.factor * (s * u + c * v),
+        ]
+    }
+}
+
+impl Seasons for Turning {
+    fn annual(&self) -> Multigrid {
+        Multigrid::new(SparseMatrix::from_rows(vec![1.0, 1.0], &[vec![], vec![]]))
+    }
+
+    fn start(&self, _annual: &Multigrid, _insolation_w_m2: &[Vec<f64>; MONTHS]) -> Vec<f64> {
+        self.start_k.to_vec()
+    }
+
+    fn step_month(
+        &self,
+        month: usize,
+        temperature_k: &mut [f64],
+        _insolation_w_m2: &[f64],
+        starts: &mut [Vec<f64>],
+    ) -> Vec<f64> {
+        let mean = temperature_k.to_vec();
+        for start in starts.iter_mut().take(SUBSTEPS_PER_MONTH) {
+            start.clear();
+            start.extend_from_slice(temperature_k);
+        }
+        if month + 1 == MONTHS {
+            let next = self.year([temperature_k[0], temperature_k[1]]);
+            temperature_k.copy_from_slice(&next);
+        }
+        mean
+    }
+
+    fn balance_year(
+        &self,
+        _annual: &Multigrid,
+        _start: &[f64],
+        _temperature_k: &mut [f64],
+        _substeps: &[Vec<f64>],
+        _insolation_w_m2: &[Vec<f64>; MONTHS],
+    ) {
+    }
+
+    fn surface_k(&self, sea_level_k: &[f64]) -> Vec<f64> {
+        sea_level_k.to_vec()
+    }
+}
+
+#[test]
+fn the_final_extrapolation_is_tried_again() {
+    // Ticket M4-32: where the year that first settles is refused its final
+    // extrapolation, the run goes on for a year and tries again at the next
+    // year that settles, which it returns, extrapolated or not
+    // (FINAL_EXTRAPOLATION_TRIES = 2). On a model whose changes never are
+    // parallel (`Turning`: a turn of 30°, cosine 0.866, below both cosines
+    // of the extrapolation, and a factor of 0.5 a year about (280, 270) K,
+    // from (281, 270) K) every try is refused, so the run returns the year
+    // after the first that settles, its change by hand (ticket M4-29
+    // returned that first year).
+    let model = Turning {
+        centre_k: [280.0, 270.0],
+        start_k: [281.0, 270.0],
+        factor: 0.5,
+        turn: (0.75_f64.sqrt(), 0.5),
+    };
+    let (first, starts, change) = turning_by_hand(&model);
+    let insolation: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![0.0; 2]);
+    assert!(change[first + 1] <= PERIODIC_TOLERANCE_K);
+    let (t, start) = periodic_run(
+        &model,
+        &insolation,
+        None,
+        true,
+        PERIODIC_TOLERANCE_K,
+        MAX_YEARS,
+    );
+    println!(
+        "first settled year {first} (change {:.3e} K); returned year {} (change {:.3e} K)",
+        change[first], t.years, t.change_k
+    );
+    assert!(t.converged);
+    assert_eq!(t.years as usize, first + 1);
+    assert_same(t.change_k, change[first + 1], "the returned year's change");
+    assert_eq!(start, starts[first].to_vec());
+}
+
+/// The years of `model` by hand until its first extrapolation, which a turn
+/// whose cosine is below [`EXTRAPOLATION_COSINE`] never allows: the first
+/// year whose largest change from the year before (every month's mean
+/// being the year's start) is at most [`PERIODIC_TOLERANCE_K`], the starts
+/// of the years (year `y` at `y − 1`) and the changes (year `y` at `y`; 0
+/// for the first, which has none).
+fn turning_by_hand(model: &Turning) -> (usize, Vec<[f64; 2]>, Vec<f64>) {
+    let mut starts = vec![model.start_k];
+    for _ in 0..MAX_YEARS {
+        let last = *starts.last().expect("a start");
+        starts.push(model.year(last));
+    }
+    let mut change = vec![0.0; 2];
+    for year in 2..starts.len() {
+        let (a, b) = (starts[year - 2], starts[year - 1]);
+        let (x, y) = ((b[0] - a[0]).abs(), (b[1] - a[1]).abs());
+        change.push(if x > y { x } else { y });
+    }
+    let first = (2..change.len())
+        .find(|&y| change[y] <= PERIODIC_TOLERANCE_K)
+        .expect("a year that settles");
+    (first, starts, change)
+}
+
 #[test]
 fn the_balance_step_keeps_the_fixed_point() {
     // Earth's world on 2,000 cells, run with and without the balance step
@@ -1947,8 +2504,9 @@ fn the_balance_step_keeps_the_fixed_point() {
     // ticket M4-30 the months with the step start their sub-steps from the
     // year before's prediction, whose solves leave the years' changes at a
     // floor of a few 10⁻⁷ K: the run with the step to 10⁻⁶ K (the owner's
-    // decision; measured 19 years, where it took 540 to 10⁻⁷ K), the run
-    // without it, which records nothing, to 10⁻⁷ K as before (84 years).
+    // decision; measured 19 years, where it took 540 to 10⁻⁷ K; 18 since the
+    // partial years of ticket M4-32), the run without it, which records
+    // nothing, to 10⁻⁷ K as before (84 years).
     let params = PlanetParams::earth();
     let settings = Settings {
         cells: 2_000,
@@ -2283,17 +2841,16 @@ fn slow_planets_reach_a_stable_periodic_state_with_little_heat_transport() {
     // since the sea ice (the bounds 80, 60 and 40), and 23, 12 and 24 on
     // 2,000. The rest is the retreat of the ice edge from the warm start, a
     // cell every two to three years, as in the model's own years (163, 107
-    // and 73 years without the step; follow-up M4-32).
-    let caps: [u32; 3] = if cfg!(debug_assertions) {
-        [40, 40, 40]
-    } else {
-        [80, 60, 40]
-    };
-    for (obliquity, cap) in [45.0, 60.0, 90.0].into_iter().zip(caps) {
+    // and 73 years without the step; follow-up M4-32). Since the partial
+    // years of the frozen seas of ticket M4-32 within 40 again in both
+    // builds (measured 20, 17 and 16 years on 10,000 cells, 14, 13 and 13 on
+    // 2,000; at seeds 2 and 3 on 10,000 cells 17, 15 and 12 and 23, 23 and
+    // 17).
+    for obliquity in [45.0, 60.0, 90.0] {
         let params = slow_planet(8.0, 1e4, obliquity, 1361.0);
         let name = format!("8 h, 0.1 bar, {obliquity}°");
         let years = assert_stable_periodic_state(&name, &params, 1, slow_cells());
-        assert!(years <= cap, "{name}: {years} years");
+        assert!(years <= 40, "{name}: {years} years");
     }
 }
 
@@ -2312,7 +2869,8 @@ fn slow_planets_reach_a_stable_periodic_state_at_twelve_hours() {
     // 36), the bound of release builds raised to 60 (accepted with the
     // owner; follow-up M4-29). Since the extrapolation of the year's change
     // of ticket M4-29 within 40 again in both builds (37 years on 10,000
-    // cells, 26 on 2,000).
+    // cells, 26 on 2,000). Since the partial years of ticket M4-32 19 and
+    // 14.
     let params = slow_planet(12.0, 3e4, 60.0, 1361.0);
     let years = assert_stable_periodic_state("12 h, 0.3 bar, 60°", &params, 1, slow_cells());
     let cap = 40;
@@ -2343,7 +2901,10 @@ fn slow_planets_reach_a_stable_periodic_state_near_a_bifurcation() {
     // builds (18 and 15 years); Earth at 1,282 W/m² now takes 4. Since the
     // extrapolation of the year's change of ticket M4-29 within 30 again
     // in both builds (20 and 22 years on 10,000 cells, 25 and 20 on
-    // 2,000); Earth at 1,282 W/m² 5 (the final extrapolation's year).
+    // 2,000); Earth at 1,282 W/m² 5 (the final extrapolation's year). Since
+    // the partial years of ticket M4-32 16 and 15 years on 10,000 cells, 14
+    // and 14 on 2,000; Earth at 1,282 W/m², a snowball whose seas all run
+    // partial years, 7 in both.
     let years = assert_stable_periodic_state("Earth at 1,282 W/m²", &earth, 1, slow_cells());
     assert!(years <= 25, "{years} years");
     let cap = 30;
@@ -2550,53 +3111,35 @@ fn a_mountain_in_the_snow_ramp_settles() {
     assert!(years <= 20, "{years} years");
 }
 
-/// Corner 64 of the bounds tests (`lib.rs`, `bound_planets`): Earth with
-/// the lower bounds of the radius, the rotation period, the orbital period,
-/// the stellar flux (400 W/m²) and the ocean volume, the upper bound of the
-/// surface pressure (10 bar), and the lower bound of the gravity moved just
-/// inside the bulk density of 3,000 kg/m³, as the bounds tests move it.
-fn corner_64() -> PlanetParams {
-    let mut params = PlanetParams {
-        radius_m: PlanetParams::MIN_RADIUS_M,
-        surface_gravity_m_s2: PlanetParams::MIN_SURFACE_GRAVITY_M_S2,
-        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
-        orbital_period_s: PlanetParams::MIN_ORBITAL_PERIOD_S,
-        stellar_flux_w_m2: PlanetParams::MIN_STELLAR_FLUX_W_M2,
-        ocean_volume_m3: 0.0,
-        surface_pressure_pa: PlanetParams::MAX_SURFACE_PRESSURE_PA,
-        ..PlanetParams::earth()
-    };
-    let density = params.bulk_density_kg_m3();
-    assert!(density < PlanetParams::MIN_BULK_DENSITY_KG_M3);
-    params.surface_gravity_m_s2 *= PlanetParams::MIN_BULK_DENSITY_KG_M3 / density * (1.0 + 1e-12);
-    assert_eq!(params.validate(), Ok(()));
-    params
-}
-
 #[test]
 fn a_run_that_settled_is_not_undone_by_its_final_extrapolation() {
-    // Ticket M4-29 (review): corner 64 of the bounds tests on their world
-    // (1,000 cells, seed 3) settles in year 35; its final extrapolation
-    // (a ratio of 0.85) makes year 36 change by about 5.5 × 10⁻³ K, and it
-    // settles again in year 38. With `max_years` 36 the run returns year
-    // 35, settled, rather than year 36, unsettled; with MAX_YEARS year 38.
-    let params = corner_64();
-    let settings = Settings {
-        cells: 1_000,
-        allow_partial: true,
-        ..Settings::default()
+    // Ticket M4-29 (review): a run whose final extrapolation unsettles the
+    // year after it, and which settles again later, returns the year that
+    // settled where it stops before (corner 64 of the bounds tests on their
+    // world, 1,000 cells, seed 3, settled in year 35, its final
+    // extrapolation at a ratio of 0.85 made year 36 change by about
+    // 5.5 × 10⁻³ K, and it settled again in year 38; since the partial years
+    // of ticket M4-32 it settles in 11 years without). Here `Turning`, a
+    // turn of 15° (cosine 0.966: the final extrapolation's cosine, not the
+    // others') and a factor of 0.8 a year about (280, 270) K, from
+    // (281, 270) K: its first settled year by hand is extrapolated (the
+    // ratio 0.77, its change and the one before parallel within the
+    // cosine), the next does not settle, so a run cut there returns the
+    // first settled year, the same bit for bit as a run cut at it, and the
+    // whole run settles later.
+    let (c, s) = (0.75_f64.sqrt(), 0.5);
+    let model = Turning {
+        centre_k: [280.0, 270.0],
+        start_k: [281.0, 270.0],
+        factor: 0.8,
+        // Half the turn of 30°: cos 15° = √((1 + cos 30°)/2), sin 15° = sin 30° / (2 cos 15°).
+        turn: (
+            ((1.0 + c) / 2.0).sqrt(),
+            s / (2.0 * ((1.0 + c) / 2.0).sqrt()),
+        ),
     };
-    let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
-    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
-    let model = EnergyBalance::new(
-        &EnergyBalanceParams::for_planet(&params),
-        &world.grid,
-        heights,
-        world.sea_level_m,
-        params.orbital_period_s,
-        &monthly_zenith_cosine(&params, &world.grid),
-    );
-    let insolation = monthly_insolation(&params, &world.grid);
+    let (first, _, change) = turning_by_hand(&model);
+    let insolation: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![0.0; 2]);
     let run = |max_years| {
         periodic_run(
             &model,
@@ -2609,18 +3152,32 @@ fn a_run_that_settled_is_not_undone_by_its_final_extrapolation() {
         .0
     };
     let full = run(MAX_YEARS);
-    let cut = run(36);
+    let cut = run(first as u32 + 1);
     println!(
-        "{} years, change {:e} K; cut at 36: {} years, change {:e} K",
-        full.years, full.change_k, cut.years, cut.change_k
+        "first settled year {first} (change {:.3e} K); the whole run {} years, change {:e} K; cut \
+         at {}: {} years, change {:e} K",
+        change[first],
+        full.years,
+        full.change_k,
+        first + 1,
+        cut.years,
+        cut.change_k
     );
-    assert!(full.converged && full.years == 38, "{}", full.years);
-    assert!(cut.converged && cut.years == 35, "{}", cut.years);
-    assert!(cut.change_k <= PERIODIC_TOLERANCE_K);
-    // Year 35 of the cut run is year 35 of the full run's, bit for bit.
-    let year_35 = run(35);
-    assert!(year_35.converged && year_35.years == 35);
-    assert_eq!(cut, year_35);
+    assert!(
+        full.converged && full.years as usize > first + 1,
+        "{}",
+        full.years
+    );
+    assert!(
+        cut.converged && cut.years as usize == first,
+        "{}",
+        cut.years
+    );
+    assert_same(cut.change_k, change[first], "the settled year's change");
+    // The year that settled is the run cut at it, bit for bit.
+    let at_first = run(first as u32);
+    assert!(at_first.converged && at_first.years as usize == first);
+    assert_eq!(cut, at_first);
 }
 
 #[test]
@@ -2643,7 +3200,10 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
     // 15 years). Since the year before's prediction of the sub-steps of
     // ticket M4-30 the reference runs to 10⁻⁶ K: the years' changes stay
     // at a floor of a few 10⁻⁷ K, the solves' tolerance (the owner's
-    // decision; to 10⁻⁷ K the prototype took 46 and 73 years).
+    // decision; to 10⁻⁷ K the prototype took 46 and 73 years). Since the
+    // partial years of the frozen seas and the final extrapolation's second
+    // try of ticket M4-32 3.16 × 10⁻⁵ K on 40,000 cells and 1.25 × 10⁻⁵ K
+    // on 10,000, 13 years each.
     let run = earth_reference();
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let converged = run.model.periodic_state_with(&insolation, true, 1e-6, 400);
@@ -2910,7 +3470,8 @@ fn an_unfinished_run_reports_its_last_year() {
     }
     // The third year by hand: the same steps from the warm start, each
     // balance step on the temperatures at the start of the year's 48
-    // sub-steps (ticket M4-24), with its damping; the months recording
+    // sub-steps (ticket M4-24), with its damping and the partial years of
+    // the frozen seas (ticket M4-32); the months recording
     // those starts (`month_recording`, whose sub-steps follow the pieces
     // their predecessors predict, ticket M4-11, or since ticket M4-30 the
     // year before's starts, which the record holds until it is
@@ -2934,6 +3495,7 @@ fn an_unfinished_run_reports_its_last_year() {
             let end = t.clone();
             model.balance(&annual, &start, &mut t, &substeps, &insolation);
             damping.apply(&start, &end, &mut t);
+            run_partial_years(&model, &annual, (&substeps, &end), &mut t, &insolation);
         } else {
             third = means.to_vec();
         }
@@ -3382,4 +3944,7 @@ fn golden_fingerprint_of_earth_temperature() {
 /// shift: Earth's fields move within the solvers' tolerance; world-breaking;
 /// was 0x383E_0F3F_AB1F_6A1E) after the other tests passed and the images of out/M4-31 were
 /// viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x9689_988F_2CF1_6A57;
+/// Recorded again in ticket M4-32 (the partial years of the frozen seas and
+/// the final extrapolation's second try; world-breaking; was 0x9689_988F_2CF1_6A57) after
+/// the other tests passed and the images of out/M4-32 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x400A_FAF3_3E4A_5BAF;

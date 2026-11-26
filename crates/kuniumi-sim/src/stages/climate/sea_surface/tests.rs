@@ -1325,12 +1325,57 @@ fn upwelling_cools_its_cell_and_returns_the_heat_by_area() {
     assert!(budget.storage_w_m2.abs() <= 1e-9 * taken);
 }
 
+/// The energy balance `0` without the partial years of its frozen seas
+/// (ticket M4-32), which the sea surface runs from ticket M4-33 only: its
+/// own seasons otherwise.
+struct WithoutPartialYears<'a>(&'a EnergyBalance);
+
+impl Seasons for WithoutPartialYears<'_> {
+    fn annual(&self) -> Multigrid {
+        self.0.annual()
+    }
+
+    fn start(&self, annual: &Multigrid, insolation_w_m2: &[Vec<f64>; MONTHS]) -> Vec<f64> {
+        self.0.start(annual, insolation_w_m2)
+    }
+
+    fn step_month(
+        &self,
+        month: usize,
+        temperature_k: &mut [f64],
+        insolation_w_m2: &[f64],
+        starts: &mut [Vec<f64>],
+    ) -> Vec<f64> {
+        self.0
+            .step_month(month, temperature_k, insolation_w_m2, starts)
+    }
+
+    fn balance_year(
+        &self,
+        annual: &Multigrid,
+        start: &[f64],
+        temperature_k: &mut [f64],
+        substeps: &[Vec<f64>],
+        insolation_w_m2: &[Vec<f64>; MONTHS],
+    ) {
+        self.0
+            .balance_year(annual, start, temperature_k, substeps, insolation_w_m2);
+    }
+
+    fn surface_k(&self, sea_level_k: &[f64]) -> Vec<f64> {
+        self.0.surface_k(sea_level_k)
+    }
+}
+
 #[test]
 fn without_currents_it_is_the_energy_balance() {
     // With no transport and no upwelling the sea surface is the energy
     // balance of ticket M4-02 solved by another method (BiCGSTAB for the
     // conjugate gradient): Earth's world on 2,000 cells, the same years and
-    // the same periodic state within 10⁻⁴ K.
+    // the same periodic state within 10⁻⁴ K. Since ticket M4-32 the energy
+    // balance runs the partial years of its frozen seas, which the sea
+    // surface does from ticket M4-33 on: until then the energy balance
+    // without them.
     let params = PlanetParams::earth();
     let settings = Settings {
         cells: 2_000,
@@ -1348,7 +1393,15 @@ fn without_currents_it_is_the_energy_balance() {
         &monthly_zenith_cosine(&params, &world.grid),
     );
     let insolation = monthly_insolation(&params, &world.grid);
-    let alone = balance.periodic_state(&insolation);
+    let alone = energy_balance::periodic_run(
+        &WithoutPartialYears(&balance),
+        &insolation,
+        None,
+        true,
+        PERIODIC_TOLERANCE_K,
+        MAX_YEARS,
+    )
+    .0;
     let entries: usize = (0..world.grid.len())
         .map(|i| world.grid.neighbors(i as u32).len())
         .sum();
@@ -1804,7 +1857,11 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
     // of the Climate stage, which starts the sea surface from the same warm
     // start under the circulation of the energy balance's state, settled in
     // 61 years, unrelaxed (review of ticket M4-31). Measured since: Earth at
-    // 1,282 W/m² 5 years, 60° on 2,000 cells 15.
+    // 1,282 W/m² 5 years, 60° on 2,000 cells 15. Since the partial years of
+    // the energy balance's frozen seas (ticket M4-32) that energy balance
+    // settles in 17 years; the sea surface runs its own partial years from
+    // ticket M4-33, and its run of 60° on 10,000 cells stays out until then
+    // (Earth at 1,282 W/m² 5 years, 60° on 2,000 cells 16).
     let cells = if cfg!(debug_assertions) {
         2_000
     } else {
@@ -2323,4 +2380,7 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// shift: Earth's fields move within the solvers' tolerance; world-breaking;
 /// was 0xA9AF_0AC3_FFC0_E3C7) after the other tests passed and the images of out/M4-31 were
 /// viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x3D9B_4C17_30EB_E9A2;
+/// Recorded again in ticket M4-32 (the partial years of the frozen seas and
+/// the final extrapolation's second try; world-breaking; was 0x3D9B_4C17_30EB_E9A2) after
+/// the other tests passed and the images of out/M4-32 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xA566_238C_A8E7_A1D2;

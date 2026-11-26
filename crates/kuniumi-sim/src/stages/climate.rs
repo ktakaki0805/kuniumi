@@ -203,7 +203,18 @@
 //! [`sea_surface`], "Time stepping") take the cost of a year under ice back
 //! down, in the same years: 65.8 → 21.3 s on 10,000 cells, 253.5 → 93.1 s
 //! on 40,000 and 1,339.8 → 505.0 s on 160,000, 2.48, 2.33 and 2.35 times
-//! the stage's time before the sea ice (release, this machine). Before the
+//! the stage's time before the sea ice (release, this machine). The partial
+//! years of the frozen seas of ticket M4-32 ([`energy_balance`], "The
+//! partial years") take the thin, fast planets to the energy balance's
+//! periodic state in fewer years and cost Earth's polar seas, which are
+//! strongly coupled to the open sea around them, about their share of a
+//! year in each partial year: 21.4 → 22.5 s on 10,000 cells (the energy
+//! balance 7.7 → 8.9 s, 15 → 13 years) and 94.3 → 107.0 s on 40,000 (32.1 →
+//! 46.0 s, 13 years both), the coupled loop the same; 8-hour days at
+//! 0.1 bar and 60° on 10,000 cells 65.1 → 55.6 s (the energy balance 21.6 →
+//! 13.5 s, 51 → 17 years; the coupled loop, whose sea surface runs no
+//! partial years until ticket M4-33, 61 and 62 years) (release, this
+//! machine, one run at a time). Before the
 //! sea ice: the energy balance 184 s (7 years), the coupled sea surface,
 //! winds and currents 926 s (11 years), the moisture 75 s (3 years) (ticket
 //! M4-17; 9.0 minutes with the models composed once, tickets M4-07 and

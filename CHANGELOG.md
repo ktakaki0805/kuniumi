@@ -1296,6 +1296,26 @@ section: every change after which an existing seed produces a different world
   in 24, 22 and 22 years instead of 14, 10 and 12, the coupled loops of
   corners 49 and 51 relaxed at seeds 1 and 3 (32 to 38 years instead of 13
   or 14); every planet of the bounds tests still settles.
+- The partial years of the frozen seas (`energy_balance`, "The partial
+  years"; M4-32): after the balance step and its damping, the seas under
+  full ice at some point of the year (below the freezing point of sea
+  water, those the step holds among them) run up to `PARTIAL_YEARS` = 10
+  years of their own, the other cells fixed on their stepped seasonal
+  cycle (each sub-step the energy balance's restricted to the frozen seas'
+  rows, `EnergyBalance::frozen_substep`), and after each the other cells
+  answer the frozen seas' change of annual mean through the annual operator
+  (`frozen_answer`); a partial year costs about the frozen seas' share of a
+  year, and a periodic state is kept. The planets of 8-hour days and 0.1 bar
+  (10,000 cells, seed 1) are periodic in 20, 17 and 16 years at obliquities
+  45°, 60° and 90° (65, 51 and 33), the tests' bounds 40 again; 12 h at
+  0.3 bar and 60° in 19 (37), Earth with a year of 90 days (2,000 cells) in
+  17 (27), Earth's energy balance in 13 years on 40,000 cells, 3.2 × 10⁻⁵ K
+  from its state (1.77 × 10⁻⁴ K). The sea surface runs no partial years
+  until M4-33. Where the year that first settles is refused its final
+  extrapolation, the run goes on and tries again at the next year that
+  settles (`FINAL_EXTRAPOLATION_TRIES` = 2), in both drivers: with the
+  partial years Earth's last two changes were less often parallel, and a run
+  stopped at the tolerance lay up to 1.2 × 10⁻³ K from its state.
 
 ### Removed
 
@@ -1424,6 +1444,24 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-32: every world with a sea under full ice in its energy balance's
+  year (the partial years of its frozen seas), and every world whose final
+  extrapolation of a periodic state was refused (tried again a year later),
+  ends its periodic states elsewhere within their tolerance: Earth's world
+  of 10,000 cells, whose climate is the coupled sea surface's, moves by at
+  most 1.0 × 10⁻¹¹ K in its monthly temperatures, 1.7 × 10⁻¹² m/s in its
+  winds, 6 × 10⁻¹⁵ m/s in its currents and 8 × 10⁻¹³ of its
+  precipitation. Where a planet has several stable
+  periodic states it may settle on another: the 8-hour planets at 0.1 bar
+  (10,000 cells, seed 1) now end with a few seas fewer under ice at their
+  ice edges (at 60° four held seas fewer, 98 cells' annual means more than
+  1 K warmer, up to 7.2 K; at 45° and 90° 20 and 14 cells), each state
+  stable under 30 years without the step. The golden values of the energy
+  balance, the circulation of its temperatures (smoothed and not), the
+  currents, the sea surface, the moisture, the relaxed loop, the hottest
+  orbit, the Climate stage's 30 fields and the CLI's world's 30 climate
+  fields are recorded again; the other 16 fields, the sea level and the
+  erosion's are unchanged.
 - M4-31: every world whose balance step shifted a sea into its ice (Earth's
   among them) ends its periodic states elsewhere within their tolerance:
   the climate's temperatures, winds, currents and precipitation (Earth's

@@ -208,6 +208,12 @@ impl Laplacian {
         &self.weights[self.range(i as usize)]
     }
 
+    /// The neighbours of cell `i`, in the order of [`SphereGrid::neighbors`]
+    /// and of [`weights`](Self::weights).
+    pub(crate) fn neighbors(&self, i: u32) -> &[u32] {
+        &self.neighbors[self.range(i as usize)]
+    }
+
     /// `Σ_j w_ij` of each cell, summed in neighbour order: the diagonal of
     /// [`matrix`](Self::matrix) is `mass_i + coupling Σ_j w_ij` with these
     /// sums (the sea ice of ticket M4-11 changes the masses of some cells).

@@ -34,14 +34,18 @@
 //!    from the temperatures that drove the year's circulation (the same
 //!    number until the loop is relaxed, below), or after [`MAX_YEARS`]
 //!    years, and keeps year `y`; otherwise the balance step of ticket
-//!    M4-15 with this year's model, its damping and the extrapolation of
-//!    the year's change of ticket M4-29, as in the periodic state of the
-//!    energy balance ([`super::energy_balance`], "The periodic state" and
-//!    "The extrapolation"), and year `y + 1`. The first year that settles
-//!    is followed, once a run, by its step, its damping and the final
-//!    extrapolation where the last two changes of the start allow it, and
-//!    the loop goes on for a year (ticket M4-29); a loop that does not
-//!    settle again within its years keeps the year that settled.
+//!    M4-15 with this year's model, its damping, the partial years of the
+//!    model's frozen seas (ticket M4-32; none for the sea surface until
+//!    ticket M4-33) and the extrapolation of the year's change of ticket
+//!    M4-29, as in the periodic state of the energy balance
+//!    ([`super::energy_balance`], "The periodic state", "The partial years"
+//!    and "The extrapolation"), and year `y + 1`. The first year that
+//!    settles is followed, once a run, by its step, its damping and the
+//!    final extrapolation where the last two changes of the start allow it,
+//!    and the loop goes on for a year (ticket M4-29); where they do not, the
+//!    year is kept, the loop goes on, and the next year that settles is
+//!    tried again and kept (ticket M4-32); a loop that does not settle again
+//!    within its years keeps the year that settled.
 //!
 //! One criterion: when the temperatures stop changing, so do the winds,
 //! the upwelling and the currents made from them. The winds and currents
@@ -252,8 +256,9 @@ use kuniumi_world::PlanetParams;
 
 use super::circulation::{Circulation, CirculationModel, CirculationParams};
 use super::energy_balance::{
-    EXTRAPOLATION_WAIT_YEARS, EnergyBalance, Extrapolation, MAX_YEARS, PERIODIC_TOLERANCE_K,
-    Seasons, StepDamping, Temperature, largest_change_k, month_substeps, year_substeps,
+    EXTRAPOLATION_WAIT_YEARS, EnergyBalance, Extrapolation, FINAL_EXTRAPOLATION_TRIES, MAX_YEARS,
+    PERIODIC_TOLERANCE_K, Seasons, StepDamping, Temperature, largest_change_k, month_substeps,
+    year_substeps,
 };
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{
@@ -417,8 +422,10 @@ pub(crate) fn coupled_run(
     let mut extrapolation = Extrapolation::new();
     // The years after an extrapolation whose residuals are not compared.
     let mut digesting = 0;
-    // The year that settled, kept after its final extrapolation.
+    // The year that settled, kept after its final extrapolation or its
+    // refusal, and the refusals.
     let mut settled = None;
+    let mut refused = 0;
     // The temperatures at the start of the year's sub-steps, for the step.
     let mut substeps = year_substeps(true);
     // The state at the end of the year before, and its monthly means.
@@ -522,6 +529,7 @@ pub(crate) fn coupled_run(
             &insolation,
         );
         damping.apply(&year_start, &end, &mut temperature_k);
+        model.partial_years(&annual, (&substeps, &end), &mut temperature_k, &insolation);
         let extrapolated = if !finish {
             extrapolation.apply(&year_start, &mut temperature_k)
         } else if extrapolation.finish(&year_start, &mut temperature_k) {
@@ -533,13 +541,29 @@ pub(crate) fn coupled_run(
                 upwelling_m3_s,
             ));
             true
+        } else if refused + 1 < FINAL_EXTRAPOLATION_TRIES && change_k > 0.0 {
+            // Refused (ticket M4-32): the year is kept, its start
+            // extrapolated as any year's, and the next year that settles
+            // tried again; not a year that repeats the one before, the
+            // periodic state itself.
+            refused += 1;
+            settled = Some(result(
+                circulation,
+                currents,
+                means.clone(),
+                ocean.clone(),
+                upwelling_m3_s,
+            ));
+            extrapolation.apply(&year_start, &mut temperature_k)
         } else {
             return result(circulation, currents, means, ocean, upwelling_m3_s);
         };
         state_k = Some(temperature_k);
-        // A year that settled, extrapolated by the final extrapolation, is
-        // not tested for an oscillation (its residual is within the
-        // tolerance), nor are the years while an extrapolation is digested:
+        // A year that settled, extrapolated by the final extrapolation or
+        // refused it (ticket M4-32; the next year is then compared with the
+        // year before it), is not tested for an oscillation (its residual is
+        // within the tolerance), nor are the years while an extrapolation is
+        // digested:
         // the residuals of the next EXTRAPOLATION_WAIT_YEARS + 1 years (the
         // jump, then the winds' answer to it) start the comparison again,
         // which resumes when the extrapolation's own does (module
