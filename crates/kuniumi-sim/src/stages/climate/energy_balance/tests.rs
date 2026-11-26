@@ -60,6 +60,12 @@
 //! surface's `frozen_polar_oceans_swing_like_land`, since ticket M4-28
 //! `the_frozen_polar_ocean_swings_as_observed`).
 //!
+//! Ticket M4-30 (the month's hierarchy and the year before's prediction):
+//! `the_year_before_predicts_the_sub_step` (by hand),
+//! `the_months_take_the_year_before_s_prediction`; and the references of
+//! `earth_stays_within_the_tolerance_of_its_periodic_state` and
+//! `the_balance_step_keeps_the_fixed_point` with the step to 10⁻⁶ K.
+//!
 //! The Earth tests share one run of the Earth-parameter world of seed 1:
 //! on 40,000 cells, the world of the calibration, in release builds (about
 //! 12 s), and on 10,000 cells in debug builds, where the world differs
@@ -1346,6 +1352,129 @@ fn a_substep_decouples_dark_snow_and_ice() {
 }
 
 #[test]
+fn the_year_before_predicts_the_sub_step() {
+    // Ticket M4-30, by hand: with the year before's starts T'_s of a
+    // month's sub-steps and the next month's in the record, the end of
+    // sub-step s from its start T is predicted as T + (T'_{s+1} − T'_s);
+    // nothing without both (the record of the year's last month, an empty
+    // record, the first year's empty starts).
+    let starts: Vec<Vec<f64>> = (0..2 * SUBSTEPS_PER_MONTH)
+        .map(|s| {
+            let s = s as f64;
+            vec![270.0 + s, 271.5 - 0.25 * s, 290.0 + 0.125 * s * s]
+        })
+        .collect();
+    let t = [272.0, 269.0, 300.0];
+    for step in 0..SUBSTEPS_PER_MONTH {
+        let predicted = year_before(&starts, step, &t).expect("a prediction");
+        for i in 0..3 {
+            let by_hand = t[i] + (starts[step + 1][i] - starts[step][i]);
+            assert_same(predicted[i], by_hand, "the prediction");
+        }
+    }
+    // The 4th sub-step of the year's last month: no next start.
+    let last = &starts[SUBSTEPS_PER_MONTH..];
+    assert!(year_before(last, SUBSTEPS_PER_MONTH - 1, &t).is_none());
+    assert!(year_before(last, SUBSTEPS_PER_MONTH - 2, &t).is_some());
+    assert!(year_before(&[], 0, &t).is_none());
+    let first = vec![Vec::new(); 2 * SUBSTEPS_PER_MONTH];
+    assert!(year_before(&first, 0, &t).is_none());
+    let mut half = starts.clone();
+    half[2].clear();
+    assert!(year_before(&half, 1, &t).is_none());
+    assert!(year_before(&half, 2, &t).is_none());
+    assert!(year_before(&half, 0, &t).is_some());
+}
+
+#[test]
+fn the_months_take_the_year_before_s_prediction() {
+    // Ticket M4-30: Earth's world of 10,000 cells, a year from the warm
+    // start recorded by the months, then the next year's sub-steps along
+    // the months' path (the month's hierarchy under ice or the winter
+    // inversion kept, each Newton iteration started from the year before's
+    // prediction where it exists, else from the month's extrapolation)
+    // against each sub-step solved afresh from the same start: within
+    // 10⁻⁵ K (the solves stop at a relative residual of 10⁻¹⁰), every one
+    // converged and settled and its budget closing to 10⁻⁵ W/m²
+    // (`energy_is_conserved_in_every_substep`). The path is the months'
+    // own: `month_recording` with the same record gives the same months
+    // and end, bit for bit. All but the year's last sub-step are
+    // predicted by the year before.
+    let run = earth_10k();
+    let model = &run.model;
+    let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
+    let n = model.len();
+    let mut t = model.warm_start(&insolation);
+    let mut record = vec![Vec::new(); YEAR_SUBSTEPS];
+    for (k, q) in insolation.iter().enumerate() {
+        model.month_recording(k, &mut t, q, &mut record[k * SUBSTEPS_PER_MONTH..]);
+    }
+    let start = t.clone();
+    let mut recorded = record.clone();
+    let (mut worst, mut imbalance) = (0.0_f64, 0.0_f64);
+    let (mut path_iterations, mut fresh_iterations, mut predicted) = (0, 0, 0);
+    let mut means = Vec::new();
+    for (k, q) in insolation.iter().enumerate() {
+        let (mut system, mut previous): (_, Option<Vec<f64>>) = (None, None);
+        let mut sum: Vec<f64> = t.iter().map(|x| 0.5 * x).collect();
+        for step in 0..SUBSTEPS_PER_MONTH {
+            let from_year = year_before(&record[k * SUBSTEPS_PER_MONTH..], step, &t);
+            predicted += usize::from(from_year.is_some());
+            let guess = from_year.or_else(|| previous.as_ref().map(|p| extrapolate(p, &t)));
+            record[k * SUBSTEPS_PER_MONTH + step] = t.clone();
+            previous = Some(t.clone());
+            let mut fresh = t.clone();
+            let alone = model.substep(k, &mut fresh, q);
+            let b = model.substep_from(k, &mut t, q, (&mut system, guess.as_deref()));
+            for budget in [&b, &alone] {
+                assert!(budget.solve.converged() && budget.settled, "{budget:?}");
+                let off = budget.storage_w_m2 - (budget.absorbed_w_m2 - budget.emitted_w_m2);
+                imbalance = imbalance.max(off.abs());
+            }
+            path_iterations += b.iterations;
+            fresh_iterations += alone.iterations;
+            for i in 0..n {
+                worst = worst.max((t[i] - fresh[i]).abs());
+            }
+            let weight = if step + 1 == SUBSTEPS_PER_MONTH {
+                0.5
+            } else {
+                1.0
+            };
+            for (s, &x) in sum.iter_mut().zip(t.iter()) {
+                *s += weight * x;
+            }
+        }
+        means.push(
+            sum.iter()
+                .map(|s| s / SUBSTEPS_PER_MONTH as f64)
+                .collect::<Vec<f64>>(),
+        );
+    }
+    println!(
+        "{predicted} sub-steps predicted by the year before; within {worst:.2e} K of the \
+         sub-steps solved afresh, budgets within {imbalance:.2e} W/m², {path_iterations} \
+         Newton iterations against {fresh_iterations}"
+    );
+    assert_eq!(predicted, YEAR_SUBSTEPS - 1);
+    assert!(worst <= 1e-5, "{worst:e}");
+    assert!(imbalance <= 1e-5, "{imbalance:e}");
+    let mut u = start;
+    for (k, q) in insolation.iter().enumerate() {
+        let mean = model.month_recording(k, &mut u, q, &mut recorded[k * SUBSTEPS_PER_MONTH..]);
+        for (a, b) in mean.iter().zip(&means[k]) {
+            assert_same(*a, *b, "the month's mean");
+        }
+    }
+    for (a, b) in u.iter().zip(&t) {
+        assert_same(*a, *b, "the year's end");
+    }
+    for (a, b) in recorded.iter().flatten().zip(record.iter().flatten()) {
+        assert_same(*a, *b, "the sub-step's start");
+    }
+}
+
+#[test]
 fn without_held_takes_the_held_cells_out() {
     // Ticket M4-11, by hand: the 3 × 3 matrix [[4, −1, −2], [−1, 5, −3],
     // [−2, −3, 6]] with cell 1 held keeps every diagonal entry and drops
@@ -1734,9 +1863,15 @@ fn the_final_extrapolation_waits_as_the_others() {
 
 #[test]
 fn the_balance_step_keeps_the_fixed_point() {
-    // Earth's world on 2,000 cells, to 10⁻⁷ K with and without the balance
-    // step (ticket M4-15; the annual correction of ticket M4-02 before):
-    // the same periodic state within 10⁻⁵ K, in fewer years with it.
+    // Earth's world on 2,000 cells, run with and without the balance step
+    // (ticket M4-15; the annual correction of ticket M4-02 before), both to
+    // 10⁻⁷ K until ticket M4-30: the same periodic state within 10⁻⁵ K, in
+    // fewer years with it. Since
+    // ticket M4-30 the months with the step start their sub-steps from the
+    // year before's prediction, whose solves leave the years' changes at a
+    // floor of a few 10⁻⁷ K: the run with the step to 10⁻⁶ K (the owner's
+    // decision; measured 19 years, where it took 540 to 10⁻⁷ K), the run
+    // without it, which records nothing, to 10⁻⁷ K as before (84 years).
     let params = PlanetParams::earth();
     let settings = Settings {
         cells: 2_000,
@@ -1754,7 +1889,7 @@ fn the_balance_step_keeps_the_fixed_point() {
         &monthly_zenith_cosine(&params, &world.grid),
     );
     let insolation = monthly_insolation(&params, &world.grid);
-    let with = model.periodic_state_with(&insolation, true, 1e-7, 1_000);
+    let with = model.periodic_state_with(&insolation, true, 1e-6, 1_000);
     let without = model.periodic_state_with(&insolation, false, 1e-7, 1_000);
     let difference = largest_change_k(&with.sea_level_k, &without.sea_level_k);
     println!(
@@ -2228,8 +2363,9 @@ fn the_step_takes_its_sunlight_at_the_sub_steps_mean_temperatures() {
         let insolation = monthly_insolation(&params, &world.grid);
         let warm = model.warm_start(&insolation);
         // The year by hand, sub-step by sub-step, each but a month's first
-        // from the pieces its predecessor predicts, with the month's last
-        // hierarchy under ice (ticket M4-11).
+        // from the pieces its predecessor predicts (ticket M4-11), with the
+        // month's hierarchy under ice or the winter inversion (ticket
+        // M4-30).
         let mut t = warm.clone();
         let mut starts = Vec::new();
         for (k, q) in insolation.iter().enumerate() {
@@ -2450,13 +2586,16 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
     // M4-29). Since the extrapolation of the year's change and the final
     // extrapolation of ticket M4-29 within 3 × 10⁻⁴ K again (measured
     // 1.83 × 10⁻⁴ K on 40,000 cells, 13 years, and 3.58 × 10⁻⁵ K on 10,000,
-    // 15 years).
+    // 15 years). Since the year before's prediction of the sub-steps of
+    // ticket M4-30 the reference runs to 10⁻⁶ K: the years' changes stay
+    // at a floor of a few 10⁻⁷ K, the solves' tolerance (the owner's
+    // decision; to 10⁻⁷ K the prototype took 46 and 73 years).
     let run = earth_reference();
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
-    let converged = run.model.periodic_state_with(&insolation, true, 1e-7, 400);
+    let converged = run.model.periodic_state_with(&insolation, true, 1e-6, 400);
     let difference = largest_change_k(&run.temperature.sea_level_k, &converged.sea_level_k);
     println!(
-        "{} cells: {} years; to 10⁻⁷ K in {} years, {difference:.2e} K away",
+        "{} cells: {} years; to 10⁻⁶ K in {} years, {difference:.2e} K away",
         run.world.grid.len(),
         run.temperature.years,
         converged.years
@@ -2719,20 +2858,22 @@ fn an_unfinished_run_reports_its_last_year() {
     // balance step on the temperatures at the start of the year's 48
     // sub-steps (ticket M4-24), with its damping; the months recording
     // those starts (`month_recording`, whose sub-steps follow the pieces
-    // their predecessors predict, ticket M4-11).
+    // their predecessors predict, ticket M4-11, or since ticket M4-30 the
+    // year before's starts, which the record holds until it is
+    // overwritten).
     let annual = model.annual_multigrid();
     let mut t = model.warm_start(&insolation);
     let mut damping = StepDamping::new(t.len());
     let mut third = Vec::new();
+    let mut substeps = vec![Vec::new(); YEAR_SUBSTEPS];
     for year in 0..3 {
         let start = t.clone();
-        let mut substeps = vec![Vec::new(); YEAR_SUBSTEPS];
         let means: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
             model.month_recording(
                 k,
                 &mut t,
                 &insolation[k],
-                &mut substeps[k * SUBSTEPS_PER_MONTH..(k + 1) * SUBSTEPS_PER_MONTH],
+                &mut substeps[k * SUBSTEPS_PER_MONTH..],
             )
         });
         if year < 2 {
@@ -3178,4 +3319,9 @@ fn golden_fingerprint_of_earth_temperature() {
 /// Recorded again in ticket M4-29 (the extrapolation of the year's change
 /// and the final extrapolation; world-breaking; was 0x89FE_BE22_EDD7_49E3) after the
 /// other tests passed and the images of out/M4-29 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xA409_C6C2_700C_7B3B;
+/// Recorded again in ticket M4-30 (the month's hierarchy under ice, the year
+/// before's prediction of the sub-steps and the return inside BiCGSTAB:
+/// Earth's fields move within the solvers' tolerance; world-breaking; was
+/// 0xA409_C6C2_700C_7B3B) after the other tests passed and the images of out/M4-30 were
+/// viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x383E_0F3F_AB1F_6A1E;

@@ -185,30 +185,34 @@
 //!
 //! # Cost
 //!
-//! About 10 s on 10,000 cells (release) and
-//! 19.7 minutes on 650,000 (Earth, seed 1, release) before the sea ice of
-//! ticket M4-11, which makes the stage about 6 times as long (8.6 → 54 s
-//! on 10,000 cells, 40 → 237 s on 40,000 and 215 → 1,124 s on 160,000;
-//! more years, 2.65 Newton iterations a sub-step and under ice a matrix,
-//! its coarse levels and the return's `z` in each; follow-up M4-29). The
-//! winter inversion of ticket M4-28 builds a matrix and its coarse levels in
-//! each Newton iteration of most sub-steps, and Earth takes more years:
-//! 55 → 79 s on 10,000 cells, 242 → 326 s on 40,000 and 1,124 → 1,785 s on
-//! 160,000 (1.4 to 1.6 times; release, this machine). The extrapolation of
-//! the year's change of ticket M4-29 takes Earth to its periodic states in
-//! fewer years (the energy balance 20 → 15 and 13, the coupled loop 22 →
-//! 19 and 18): 79 → 66 s on 10,000 cells and 334 → 255 s on 40,000; the
-//! cost of a year under ice is follow-up M4-30. Before the sea ice:
-//! the energy balance
-//! 184 s (7 years), the coupled sea surface, winds and currents 926 s (11
-//! years), the moisture 75 s (3 years) (ticket M4-17; 9.0 minutes with the
-//! models composed once, tickets M4-07 and M4-15; the models' own costs in
-//! tickets M4-09 and M4-14). The moisture's two balance steps (ticket
-//! M4-22) add about 90 % to its periodic state on 160,000 cells (from 8.3
-//! to 15.7 s) and 74 % on 650,000 (from 61.5 to 106.8 s), and the
-//! Newton–Krylov steps they precondition (ticket M4-23) a linearised year
-//! each, 26 to 38 % more on 10,000 to 650,000 cells (on 650,000 from 103.5
-//! to 141.9 s).
+//! About 10 s on 10,000 cells (release) and 19.7 minutes on 650,000 (Earth,
+//! seed 1, release) before the sea ice of ticket M4-11, which makes the
+//! stage about 6 times as long (8.6 → 54 s on 10,000 cells, 40 → 237 s on
+//! 40,000 and 215 → 1,124 s on 160,000; more years, 2.65 Newton iterations
+//! a sub-step and under ice a matrix, its coarse levels and the return's
+//! `z` in each; follow-up M4-29). The winter inversion of ticket M4-28
+//! builds a matrix and its coarse levels in each Newton iteration of most
+//! sub-steps, and Earth takes more years: 55 → 79 s on 10,000 cells, 242 →
+//! 326 s on 40,000 and 1,124 → 1,785 s on 160,000 (1.4 to 1.6 times;
+//! release, this machine). The extrapolation of the year's change of ticket
+//! M4-29 takes Earth to its periodic states in fewer years (the energy
+//! balance 20 → 15 and 13, the coupled loop 22 → 19 and 18): 79 → 66 s on
+//! 10,000 cells and 334 → 255 s on 40,000. The month's hierarchy under ice,
+//! the year before's prediction of each sub-step and the sea surface's
+//! return inside BiCGSTAB of ticket M4-30 ([`energy_balance`] and
+//! [`sea_surface`], "Time stepping") take the cost of a year under ice back
+//! down, in the same years: 65.8 → 21.3 s on 10,000 cells, 253.5 → 93.1 s
+//! on 40,000 and 1,339.8 → 505.0 s on 160,000, 2.48, 2.33 and 2.35 times
+//! the stage's time before the sea ice (release, this machine). Before the
+//! sea ice: the energy balance 184 s (7 years), the coupled sea surface,
+//! winds and currents 926 s (11 years), the moisture 75 s (3 years) (ticket
+//! M4-17; 9.0 minutes with the models composed once, tickets M4-07 and
+//! M4-15; the models' own costs in tickets M4-09 and M4-14). The moisture's
+//! two balance steps (ticket M4-22) add about 90 % to its periodic state on
+//! 160,000 cells (from 8.3 to 15.7 s) and 74 % on 650,000 (from 61.5 to
+//! 106.8 s), and the Newton–Krylov steps they precondition (ticket M4-23) a
+//! linearised year each, 26 to 38 % more on 10,000 to 650,000 cells (on
+//! 650,000 from 103.5 to 141.9 s).
 //! [`climate`] reports the progress [`PROGRESS`] after each model.
 
 pub mod circulation;

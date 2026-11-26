@@ -2083,4 +2083,9 @@ fn golden_fingerprint_of_earth_moisture() {
 /// Recorded again in ticket M4-29 (the extrapolation of the year's change
 /// and the final extrapolation; world-breaking; was 0x3BC3_E35D_71C6_822C) after the
 /// other tests passed and the images of out/M4-29 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x5D6F_B917_21F8_5D82;
+/// Recorded again in ticket M4-30 (the month's hierarchy under ice, the year
+/// before's prediction of the sub-steps and the return inside BiCGSTAB:
+/// Earth's fields move within the solvers' tolerance; world-breaking; was
+/// 0x5D6F_B917_21F8_5D82) after the other tests passed and the images of out/M4-30 were
+/// viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x9D77_D68D_0502_1AE3;

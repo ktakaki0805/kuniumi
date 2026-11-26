@@ -7,7 +7,10 @@
 //! aggregation and its W-cycle (ticket M4-27): the prolongator and the
 //! coarse operators against their definitions, the signs of the coarse
 //! levels of a skew-dominated M-matrix, the W-cycle against its composition
-//! done here, and solutions against Gaussian elimination.
+//! done here, and solutions against Gaussian elimination. The rank-one
+//! BiCGSTAB (ticket M4-30): solutions of random systems with a rank-one
+//! term against Gaussian elimination and the Sherman–Morrison formula done
+//! here, the plain BiCGSTAB without the term, and the panics.
 #![allow(clippy::disallowed_methods)]
 
 use std::sync::OnceLock;
@@ -1118,6 +1121,134 @@ fn the_stops() {
     let solve = bicgstab(&d, &md, &[1.0, 1.0, 1.0], 1e-12, 100, &mut x);
     assert_eq!(solve.iterations, 0);
     assert_eq!(x, vec![0.5, 0.25, 0.125]);
+}
+
+/// A system with a rank-one term like the sea surface's under ice (ticket
+/// M4-30): `A` a random symmetric M-matrix of `n` rows with a random
+/// advection (`with_advection`) and the couplings `u` on its diagonal, `s`
+/// a share over about half of the rows summing to 1, `u` non-negative on
+/// about a tenth, up to a typical mass; with the hierarchy of `A` on the
+/// prolongators of its symmetric part. The columns of `A − s uᵀ` sum to the
+/// masses, as the sea surface's (the upwelled heat returned).
+fn rank_one_system(n: usize, rng: &mut Rng) -> (SparseMatrix, Multigrid, Vec<f64>, Vec<f64>) {
+    let symmetric = random_spd(n, 0.001, 0.1, rng);
+    let advected = with_advection(&symmetric, 1.0, rng);
+    let u: Vec<f64> = (0..n)
+        .map(|_| {
+            if rng.below(10) == 0 {
+                rng.range_f64(0.0, 0.1)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let base = advected.diagonal();
+    let a = advected.with_diagonal((0..n).map(|i| base[i] + u[i]).collect());
+    let mut share: Vec<f64> = (0..n)
+        .map(|_| {
+            if rng.below(2) == 0 {
+                rng.range_f64(0.5, 1.5)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let total: f64 = share.iter().sum();
+    for x in &mut share {
+        *x /= total;
+    }
+    let mg = Multigrid::with_prolongators_of(a.clone(), &Multigrid::new(symmetric));
+    (a, mg, share, u)
+}
+
+#[test]
+fn bicgstab_rank_one_matches_a_dense_solution() {
+    // Systems of 50 rows (one level, its cycle the exact inverse of `A`)
+    // and 900 (several levels), to a relative residual of 10⁻¹³: within
+    // 10⁻⁹ of the largest value of the dense solution of `A − s uᵀ` by
+    // Gaussian elimination and of the Sherman–Morrison formula
+    // `x = y + z (u·y) / (1 − u·z)` with `y = A⁻¹ b`, `z = A⁻¹ s` (dense).
+    let mut rng = Rng::for_stream(16, "test/multigrid/rank_one");
+    for n in [50, 900] {
+        let (a, mg, share, u) = rank_one_system(n, &mut rng);
+        assert!(u.iter().any(|&x| x > 0.0), "n = {n}");
+        let b: Vec<f64> = (0..n).map(|_| rng.range_f64(-1.0, 1.0)).collect();
+        let mut x = vec![0.0; n];
+        let solve = bicgstab_rank_one(&a, &mg, (&share, &u), &b, 1e-13, 1_000, &mut x);
+        assert!(solve.converged(), "n = {n}: {solve:?}");
+        let mut dense = dense_of(&a);
+        for (i, row) in dense.iter_mut().enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                *v -= share[i] * u[j];
+            }
+        }
+        let (worst, largest) = error(&x, &dense_solve(dense, b.clone()));
+        assert!(worst <= 1e-9 * largest, "n = {n}: {worst:e} of {largest:e}");
+        let y = dense_solve(dense_of(&a), b.clone());
+        let z = dense_solve(dense_of(&a), share.clone());
+        let uy: f64 = u.iter().zip(&y).map(|(p, q)| p * q).sum();
+        let uz: f64 = u.iter().zip(&z).map(|(p, q)| p * q).sum();
+        let formula: Vec<f64> = y
+            .iter()
+            .zip(&z)
+            .map(|(p, q)| p + q * uy / (1.0 - uz))
+            .collect();
+        let (worst, largest) = error(&x, &formula);
+        println!(
+            "n = {n}: {} iterations, u·z = {uz:.4}, within {worst:.1e} of Sherman–Morrison",
+            solve.iterations
+        );
+        assert!(worst <= 1e-9 * largest, "n = {n}: {worst:e} of {largest:e}");
+    }
+}
+
+#[test]
+fn bicgstab_rank_one_without_its_term_is_bicgstab() {
+    // With `s` = 0 every product is `A x − 0`, the matrix's own: the
+    // iterates of `bicgstab`, bit for bit.
+    let mut rng = Rng::for_stream(17, "test/multigrid/rank_one/none");
+    let (a, mg, share, u) = rank_one_system(900, &mut rng);
+    let n = a.len();
+    let none = vec![0.0; share.len()];
+    let b: Vec<f64> = (0..n).map(|_| rng.range_f64(-1.0, 1.0)).collect();
+    let (mut x, mut y) = (vec![0.0; n], vec![0.0; n]);
+    let with = bicgstab_rank_one(&a, &mg, (&none, &u), &b, 1e-10, 1_000, &mut x);
+    let plain = bicgstab(&a, &mg, &b, 1e-10, 1_000, &mut y);
+    assert_eq!(with, plain);
+    assert!(x.iter().zip(&y).all(|(p, q)| p.to_bits() == q.to_bits()));
+}
+
+#[test]
+#[should_panic(expected = "one value of s and of u per row")]
+fn bicgstab_rank_one_needs_one_share_per_row() {
+    let mut rng = Rng::for_stream(18, "test/multigrid/rank_one/sizes");
+    let (a, mg, share, u) = rank_one_system(20, &mut rng);
+    bicgstab_rank_one(
+        &a,
+        &mg,
+        (&share[1..], &u),
+        &[1.0; 20],
+        1e-10,
+        100,
+        &mut [0.0; 20],
+    );
+}
+
+#[test]
+#[should_panic(expected = "finite rank-one term")]
+fn bicgstab_rank_one_needs_a_finite_term() {
+    let mut rng = Rng::for_stream(19, "test/multigrid/rank_one/finite");
+    let (a, mg, share, mut u) = rank_one_system(20, &mut rng);
+    u[4] = f64::INFINITY;
+    bicgstab_rank_one(
+        &a,
+        &mg,
+        (&share, &u),
+        &[1.0; 20],
+        1e-10,
+        100,
+        &mut [0.0; 20],
+    );
 }
 
 #[test]

@@ -269,22 +269,41 @@
 //! the multigrid of [`crate::multigrid`] (ticket M4-09) to a relative
 //! residual of [`SOLVER_TOLERANCE`] ([`EnergyBalance::substep`]), the
 //! hierarchy of the matrix of open water and land built once
-//! ([`EnergyBalance::new`]); under ice only the diagonal changes, and the
-//! iteration's matrix gets coarse levels of its own on the same aggregates
-//! ([`Multigrid::with_prolongators_of`]), kept for the month's next
-//! sub-steps in the same pieces. Where a cell takes less than its whole
-//! transport (the winter inversion, ticket M4-28) the off-diagonal entries
-//! change too: each iteration's matrix is made again from the Laplacian
-//! with the shares ([`crate::operators::Laplacian::matrix_with_factors`])
-//! with coarse levels on the same aggregates, and none is kept (the shares
-//! change from one sub-step to the next): on Earth most sub-steps, the
-//! Climate stage about 1.5 times as long (ticket M4-28). Within a month each sub-step but the
-//! first starts its iteration from the pieces of `T + (T − T_before)`, the
-//! end that the sub-step before predicts (at that point, where they differ
-//! from the start's): the same step, in fewer iterations (2.65 a sub-step
-//! instead of 3.16 for the coupled sea surface of Earth's world of 10,000
-//! cells, ticket M4-11). The
-//! storage is accounted as `a (H(T') − H(T))/Δt`, so the global energy
+//! ([`EnergyBalance::new`]). Under ice only the diagonal changes; where a
+//! cell takes less than its whole transport (the winter inversion, ticket
+//! M4-28) the off-diagonal entries change too, the iteration's matrix made
+//! from the Laplacian with the shares
+//! ([`crate::operators::Laplacian::matrix_with_factors`]). Each such
+//! iteration solves its own matrix, but its coarse levels are those of the
+//! month's first iteration that left the open hierarchy, made on the same
+//! aggregates ([`Multigrid::with_prolongators_of`]) and kept for the
+//! month's later iterations and sub-steps (ticket M4-30; the cycle smooths
+//! the iteration's own matrix on the finest level, as the sea surface's
+//! twelve months share one hierarchy). Until ticket M4-30 each iteration
+//! under the inversion, on Earth most sub-steps, made coarse levels of its
+//! own (the Climate stage about 1.5 times as long, ticket M4-28): in the 15
+//! years of Earth's energy balance of 10,000 cells 1,950 hierarchies, 180
+//! with the month's, whose solves take 7.43 conjugate-gradient iterations
+//! instead of 7.29 (ticket M4-30, release). Each sub-step starts its
+//! iteration from the pieces of a predicted end (at that point, where they
+//! differ from the start's): `T + (T'_{s+1} − T'_s)` from the starts `T'`
+//! of the same sub-step and the next in the year before, which the balance
+//! step's record of the year's sub-steps holds until the months overwrite
+//! it (`year_before`; ticket M4-30), or, in a run's first year, at the
+//! year's last sub-step and in runs without the step, `T + (T − T_before)`,
+//! the end that the month's sub-step before predicts (none for a month's
+//! first sub-step; ticket M4-11). The same step, in fewer iterations: on
+//! the coupled sea surface of Earth's world of 10,000 cells 3.16 a sub-step
+//! from the start's pieces and 2.65 with the month's prediction (ticket
+//! M4-11); in Earth's energy balance and coupled loop of 10,000 cells 2.71
+//! and 2.72 with the month's, 1.88 and 1.79 with the year before's (ticket
+//! M4-30). The years then depend, within the solves' tolerance, on the year
+//! before's record, and their changes stop falling at a floor of a few
+//! 10⁻⁷ K (between 2 × 10⁻⁷ and 3 × 10⁻⁶ K from about the 22nd year of
+//! Earth's runs; ticket M4-30): a thousandth of [`PERIODIC_TOLERANCE_K`],
+//! but the tests' references, which ran to 10⁻⁷ K, run to 10⁻⁶ K since (the
+//! owner's decision; Earth's sea surface of 10,000 cells did not settle to
+//! 10⁻⁷ K within 400 years). The storage is accounted as `a (H(T') − H(T))/Δt`, so the global energy
 //! budget of a sub-step, the latent heat included, closes to about
 //! 10⁻⁶ W/m². Backward Euler damps the seasonal harmonic of land, whose
 //! time constant is about a month, by about 3 % with these sub-steps (by
@@ -693,7 +712,12 @@
 //!   iteration of most sub-steps, and Earth takes 20 years instead of 16:
 //!   the Climate stage 1.4 to 1.6 times as long again (ticket M4-28;
 //!   [`super`], "Cost"). The extrapolation of ticket M4-29 brings Earth's
-//!   years down to 13; the cost of a year under ice is follow-up M4-30.
+//!   years down to 13, and the month's hierarchy and the year before's
+//!   prediction of ticket M4-30 ("Time stepping") the cost of a year under
+//!   ice: Earth's energy balance of 10,000 cells in 1.88 Newton iterations
+//!   a sub-step instead of 2.71, with 180 hierarchies instead of 1,950
+//!   in its 15 years (the Climate stage 2.3 to 2.5 times as long as
+//!   before the sea ice; [`super`], "Cost").
 //!
 //! Everything runs sequentially over the cells in index order; the one
 //! transcendental function, the exponential of [`EnergyBalance::memory`],
@@ -786,10 +810,20 @@ pub(crate) const BALANCE_SOLVER_TOLERANCE: f64 = 1e-6;
 /// Casulli 2008), a few in practice.
 pub const ENTHALPY_ITERATIONS: u32 = 50;
 
-/// The hierarchy of the last sub-step's matrix under ice and the pieces it
-/// was made for, which the month's next sub-step takes again where its
-/// cells start in the same pieces ([`EnergyBalance::substep_from`]).
-pub(crate) type IcedHierarchy = Option<(Vec<Piece>, Multigrid)>;
+/// The hierarchy of a month under ice or the winter inversion (module
+/// documentation, "Time stepping"; ticket M4-30): made from the matrix of
+/// the month's first Newton iteration whose matrix is not the open one,
+/// with the pieces it was made for and whether its diffusion was
+/// decoupled; it preconditions the month's later iterations and
+/// sub-steps, each solving its own matrix, which is the hierarchy's own
+/// where its pieces are the same and neither is decoupled
+/// ([`EnergyBalance::substep_from`]).
+#[derive(Clone, Debug)]
+pub(crate) struct IcedHierarchy {
+    pieces: Vec<Piece>,
+    decoupled: bool,
+    multigrid: Multigrid,
+}
 
 /// The piece of the enthalpy of an ocean cell that holds a temperature
 /// (module documentation, "Sea ice"): each has its own heat capacity.
@@ -1674,16 +1708,17 @@ impl EnergyBalance {
     /// [`substep`](Self::substep), its Newton iteration started from the
     /// pieces of `guess` (K, sea level, one per cell; module documentation,
     /// "Time stepping") where they differ from those of the start, at
-    /// `guess` itself; from the start's otherwise, as `substep`; and the
-    /// hierarchy of a matrix under ice taken from `system` where it was
-    /// made for the same pieces (and kept there). The step it solves is
-    /// the same: only the iterations to it differ.
+    /// `guess` itself; from the start's otherwise, as `substep`; and each
+    /// iteration under ice or the winter inversion preconditioned by the
+    /// month's hierarchy in `system`, made there by the first such
+    /// iteration if it holds none (ticket M4-30). The step it solves is the
+    /// same: only the iterations to it differ.
     pub(crate) fn substep_from(
         &self,
         month: usize,
         temperature_k: &mut [f64],
         insolation_w_m2: &[f64],
-        (system, guess): (&mut IcedHierarchy, Option<&[f64]>),
+        (system, guess): (&mut Option<IcedHierarchy>, Option<&[f64]>),
     ) -> Budget {
         let n = self.len();
         assert!(month < MONTHS, "a month is 0 to 11, got {month}");
@@ -1721,35 +1756,49 @@ impl EnergyBalance {
                     self.storage_term(i, (start[i], before[i]), (pieces[i], temperature_k[i]), c);
                 rhs[i] = self.areas_sr[i] * (stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K);
             }
-            let decoupled;
-            let hierarchy = if let Some(factors) = &factors {
-                // The winter inversion: the matrix of the iteration's
-                // masses with the transport of each edge scaled, made
-                // again in every iteration (the factors change from one
-                // sub-step to the next), on the aggregates of the open
-                // matrix as under ice.
-                let mass: Vec<f64> = (0..n)
-                    .map(|i| self.areas_sr[i] * (self.capacity_in(i, pieces[i]) / dt + b))
-                    .collect();
-                let matrix = self
-                    .laplacian
-                    .matrix_with_factors(&mass, p.diffusion_w_m2_k, factors);
-                decoupled = Multigrid::with_prolongators_of(matrix, &self.step);
-                &decoupled
-            } else if pieces.iter().all(|&p| p == Piece::Open) {
-                &self.step
+            let mut own = None;
+            let (matrix, hierarchy) = if factors.is_none()
+                && pieces.iter().all(|&p| p == Piece::Open)
+            {
+                (self.step.matrix(), &self.step)
             } else {
-                if system.as_ref().is_none_or(|(made, _)| *made != pieces) {
-                    let matrix = self.step.matrix().with_diagonal(self.diagonal_in(&pieces));
-                    *system = Some((
-                        pieces.clone(),
-                        Multigrid::with_prolongators_of(matrix, &self.step),
-                    ));
+                let decoupled = factors.is_some();
+                let same = |h: &IcedHierarchy| !decoupled && !h.decoupled && h.pieces == pieces;
+                if !system.as_ref().is_some_and(same) {
+                    // The iteration's own matrix: under the winter
+                    // inversion that of its masses with the transport of
+                    // each edge scaled, otherwise the open matrix with its
+                    // masses on the diagonal.
+                    let matrix = if let Some(factors) = &factors {
+                        let mass: Vec<f64> = (0..n)
+                            .map(|i| self.areas_sr[i] * (self.capacity_in(i, pieces[i]) / dt + b))
+                            .collect();
+                        self.laplacian
+                            .matrix_with_factors(&mass, p.diffusion_w_m2_k, factors)
+                    } else {
+                        self.step.matrix().with_diagonal(self.diagonal_in(&pieces))
+                    };
+                    if system.is_none() {
+                        *system = Some(IcedHierarchy {
+                            pieces: pieces.clone(),
+                            decoupled,
+                            multigrid: Multigrid::with_prolongators_of(matrix, &self.step),
+                        });
+                    } else {
+                        own = Some(matrix);
+                    }
                 }
-                &system.as_ref().expect("the system was just made").1
+                let kept = &system
+                    .as_ref()
+                    .expect("the hierarchy was just made")
+                    .multigrid;
+                match &own {
+                    Some(matrix) => (matrix, kept),
+                    None => (kept.matrix(), kept),
+                }
             };
             let solve = multigrid::conjugate_gradient(
-                hierarchy.matrix(),
+                matrix,
                 hierarchy,
                 &rhs,
                 SOLVER_TOLERANCE,
@@ -1853,7 +1902,12 @@ impl EnergyBalance {
     /// [`SUBSTEPS_PER_MONTH`] sub-steps in order, the temperatures at which
     /// each takes its albedo), the balance step's year (module
     /// documentation, "The periodic state"); none if `starts` is empty.
-    /// The same months, bit for bit.
+    /// `starts` is the record from the month's first sub-step to the
+    /// year's last ([`month_substeps`]): before the month overwrites a
+    /// start it predicts the sub-step's end from the year before's starts
+    /// there ([`year_before`]; module documentation, "Time stepping"). The
+    /// months of the same record, bit for bit; without the year before's
+    /// starts (empty vectors) the same months as [`month`](Self::month).
     pub(crate) fn month_recording(
         &self,
         month: usize,
@@ -1866,14 +1920,15 @@ impl EnergyBalance {
         // The start of the sub-step before, whose change predicts the
         // pieces of the next sub-step's end.
         let mut previous: Option<Vec<f64>> = None;
-        // The hierarchy of the last matrix under ice.
+        // The month's hierarchy under ice or the winter inversion.
         let mut system = None;
         for step in 0..SUBSTEPS_PER_MONTH {
+            let guess = year_before(starts, step, temperature_k)
+                .or_else(|| previous.as_ref().map(|p| extrapolate(p, temperature_k)));
             if let Some(start) = starts.get_mut(step) {
                 start.clear();
                 start.extend_from_slice(temperature_k);
             }
-            let guess = previous.as_ref().map(|p| extrapolate(p, temperature_k));
             previous = Some(temperature_k.to_vec());
             self.substep_from(
                 month,
@@ -2309,25 +2364,55 @@ pub(crate) fn year_substeps(step: bool) -> Vec<Vec<f64>> {
     }
 }
 
-/// The part of the buffer `substeps` ([`year_substeps`]) of month `month`
-/// (0 to 11): its [`SUBSTEPS_PER_MONTH`] vectors, or none if the buffer is
-/// empty.
+/// The part of the buffer `substeps` ([`year_substeps`]) from month
+/// `month` (0 to 11) on: the month's [`SUBSTEPS_PER_MONTH`] vectors, which
+/// it records, and those of the later months, the year before's starts
+/// (ticket M4-30); or none if the buffer is empty.
 pub(crate) fn month_substeps(substeps: &mut [Vec<f64>], month: usize) -> &mut [Vec<f64>] {
     if substeps.is_empty() {
         substeps
     } else {
-        &mut substeps[month * SUBSTEPS_PER_MONTH..(month + 1) * SUBSTEPS_PER_MONTH]
+        &mut substeps[month * SUBSTEPS_PER_MONTH..]
     }
 }
 
-/// Checks that `starts`, the buffer of a month's sub-steps, holds none or
-/// [`SUBSTEPS_PER_MONTH`] vectors.
+/// Checks that `starts`, the buffer of a month's sub-steps and the year's
+/// later ones, holds none or a positive multiple of [`SUBSTEPS_PER_MONTH`]
+/// vectors, at most [`YEAR_SUBSTEPS`].
 pub(crate) fn check_starts(starts: &[Vec<f64>]) {
     assert!(
-        starts.is_empty() || starts.len() == SUBSTEPS_PER_MONTH,
-        "a month records none or {SUBSTEPS_PER_MONTH} sub-steps, got {}",
+        starts.len() % SUBSTEPS_PER_MONTH == 0 && starts.len() <= YEAR_SUBSTEPS,
+        "a month records none or its {SUBSTEPS_PER_MONTH} sub-steps and the year's later ones, \
+         got {}",
         starts.len()
     );
+}
+
+/// The prediction of the end of sub-step `step` of a month from its start
+/// `temperature_k` (K, sea level) by the year before (module
+/// documentation, "Time stepping"; ticket M4-30): `T + (T'_{s+1} − T'_s)`
+/// with `T'_s` and `T'_{s+1}` the year before's starts of this sub-step and
+/// the next in `starts` (the record from the month on, [`month_substeps`],
+/// read before the month overwrites them), cell by cell; none where the
+/// record does not hold both with one value per cell (a run's first year,
+/// whose record is empty, and the year's last sub-step, whose end is not
+/// recorded).
+pub(crate) fn year_before(
+    starts: &[Vec<f64>],
+    step: usize,
+    temperature_k: &[f64],
+) -> Option<Vec<f64>> {
+    let n = temperature_k.len();
+    match (starts.get(step), starts.get(step + 1)) {
+        (Some(this), Some(next)) if this.len() == n && next.len() == n => Some(
+            temperature_k
+                .iter()
+                .zip(this.iter().zip(next))
+                .map(|(t, (a, b))| t + (b - a))
+                .collect(),
+        ),
+        _ => None,
+    }
 }
 
 /// The damping of the balance step of each cell (module documentation,

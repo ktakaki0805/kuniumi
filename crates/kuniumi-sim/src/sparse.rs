@@ -14,7 +14,9 @@
 //! advection–diffusion system of the streamfunction is a non-symmetric
 //! M-matrix, solved with [`bicgstab`] until ticket M4-25) are solved with
 //! the multigrid of [`crate::multigrid`] (ticket M4-09), whose BiCGSTAB is
-//! this one with the V-cycle for the preconditioner.
+//! this one with the V-cycle for the preconditioner, and for the sea
+//! surface under ice the same with an operator of a matrix and a rank-one
+//! term ([`crate::multigrid::bicgstab_rank_one`], ticket M4-30).
 //!
 //! # The downwind order
 //!
@@ -455,7 +457,14 @@ pub fn bicgstab(
             z[k] = r[k] / d[k];
         }
     };
-    bicgstab_with(matrix, rhs, tolerance, max_iterations, values, &mut jacobi)
+    bicgstab_with(
+        &mut |x, y| matrix.apply(x, y),
+        rhs,
+        tolerance,
+        max_iterations,
+        values,
+        &mut jacobi,
+    )
 }
 
 /// Solves `A x = b` by the BiCGSTAB method of [`bicgstab`] (the same
@@ -512,7 +521,14 @@ pub fn bicgstab_gauss_seidel(
             z[q] = sum / matrix.diagonal[q];
         }
     };
-    bicgstab_with(matrix, rhs, tolerance, max_iterations, values, &mut sweep)
+    bicgstab_with(
+        &mut |x, y| matrix.apply(x, y),
+        rhs,
+        tolerance,
+        max_iterations,
+        values,
+        &mut sweep,
+    )
 }
 
 /// Checks the right-hand side, the start and the tolerance of a solve by
@@ -533,20 +549,24 @@ pub(crate) fn check_system(what: &str, rhs: &[f64], values: &[f64], tolerance: f
     );
 }
 
-/// The BiCGSTAB method of [`bicgstab`] with the right preconditioner
-/// `precondition`, which sets its second argument to `M⁻¹` times its first
-/// (`p̂ = M⁻¹ p`, `ŝ = M⁻¹ s` in Barrett et al.); with the diagonal of `A`
-/// for `M` it is [`bicgstab`], bit for bit. The inputs are checked by the
-/// caller (one entry per row, finite, `tolerance` in `(0, 1)`).
+/// The BiCGSTAB method of [`bicgstab`] for the operator `operator`, which
+/// sets its second argument to `A` times its first (a matrix's
+/// [`SparseMatrix::apply`], or a matrix with a rank-one term, ticket
+/// M4-30), with the right preconditioner `precondition`, which sets its
+/// second argument to `M⁻¹` times its first (`p̂ = M⁻¹ p`, `ŝ = M⁻¹ s` in
+/// Barrett et al.); with a matrix's product and the diagonal of `A` for
+/// `M` it is [`bicgstab`], bit for bit. The inputs are checked by the
+/// caller (one entry per row of the operator, finite, `tolerance` in
+/// `(0, 1)`).
 pub(crate) fn bicgstab_with(
-    matrix: &SparseMatrix,
+    operator: &mut dyn FnMut(&[f64], &mut [f64]),
     rhs: &[f64],
     tolerance: f64,
     max_iterations: u32,
     values: &mut [f64],
     precondition: &mut dyn FnMut(&[f64], &mut [f64]),
 ) -> Solve {
-    let n = matrix.len();
+    let n = rhs.len();
     let bb = dot(rhs, rhs);
     if bb == 0.0 {
         values.fill(0.0);
@@ -555,7 +575,7 @@ pub(crate) fn bicgstab_with(
     let limit = tolerance * tolerance * bb;
     let x = values;
     let mut r = vec![0.0; n];
-    matrix.apply(x, &mut r);
+    operator(x, &mut r);
     for (ri, bi) in r.iter_mut().zip(rhs) {
         *ri = bi - *ri;
     }
@@ -589,7 +609,7 @@ pub(crate) fn bicgstab_with(
             }
             rho = rho_next;
             precondition(&p, &mut p_hat);
-            matrix.apply(&p_hat, &mut v);
+            operator(&p_hat, &mut v);
             let sv = dot(&shadow, &v);
             if !(sv != 0.0 && sv.is_finite()) {
                 breakdown = true;
@@ -610,7 +630,7 @@ pub(crate) fn bicgstab_with(
                     break;
                 }
                 precondition(&s, &mut s_hat);
-                matrix.apply(&s_hat, &mut t);
+                operator(&s_hat, &mut t);
                 let tt = dot(&t, &t);
                 if !(tt > 0.0 && tt.is_finite()) {
                     for k in 0..n {
@@ -636,7 +656,7 @@ pub(crate) fn bicgstab_with(
             }
             // Restart from the current iterate, with its true residual as
             // the residual and the new shadow residual.
-            matrix.apply(x, &mut r);
+            operator(x, &mut r);
             for (ri, bi) in r.iter_mut().zip(rhs) {
                 *ri = bi - *ri;
             }

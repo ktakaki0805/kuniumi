@@ -131,8 +131,11 @@
 //! symmetric sub-step matrix (the V-cycle smooths each month's own matrix
 //! on the finest level). The return is
 //! a rank-one term, `A − s uᵀ`, solved exactly by the Sherman–Morrison
-//! formula with the vector `z = A⁻¹ s` of each month, computed once in
-//! [`SeaSurfaceModel::new`]: `T' = y + z (u·y) / (1 − u·z)` with
+//! formula with the vector `z = A⁻¹ s` of each month, computed the first
+//! time the month's open water takes it (ticket M4-30; in
+//! [`SeaSurfaceModel::new`] until then, though on Earth some cell is under
+//! ice in every month, so that the 12 solves of each year's model were
+//! never used): `T' = y + z (u·y) / (1 − u·z)` with
 //! `y = A⁻¹ (b − s Σu T_fz)`. The columns of the diffusion and of the
 //! advection sum to zero, so `1 − u·z` equals the sum of the masses
 //! `a_i (C_i/Δt + B)` times `z_i`, which is how it is computed (a sum of
@@ -151,28 +154,36 @@
 //! cells colder than `T_fz` with their water at `T_fz`, which takes their
 //! advective outflow off their diagonal and their inflow into their
 //! neighbours off the neighbours' rows (`q_e T_fz` goes to the right-hand
-//! side) and their upwelling out of `u`; the columns still sum to zero, so
-//! the return is still solved by Sherman–Morrison, with `z = A⁻¹ s` of the
-//! iteration's matrix. The iteration stops when no cell has changed its
-//! piece or the state of its water (exact), or after
+//! side) and their upwelling out of `u`. The return is solved inside
+//! BiCGSTAB, whose operator is `A − s uᵀ`, a product with the matrix and a
+//! dot product, preconditioned by the multigrid of `A`
+//! ([`crate::multigrid::bicgstab_rank_one`]; ticket M4-30): the
+//! preconditioned operator is the identity but for a rank one, which costs
+//! about one more iteration, where Sherman–Morrison needed `z = A⁻¹ s` of
+//! each iteration's matrix, a second solve to 10⁻¹² (until ticket M4-30;
+//! below). The iteration stops when no cell has changed its piece or the
+//! state of its water (exact), or after
 //! [`super::energy_balance::ENTHALPY_ITERATIONS`]; the matrix is not
 //! symmetric and the masks act off the diagonal, so Brugnano & Casulli's
 //! finite termination is not proven here, but on Earth's world of 10,000
 //! cells every sub-step of a year from the warm start settles within 4
-//! iterations. A sub-step without ice is the
-//! system above, bit for bit; an iteration under ice builds its matrix, its
-//! coarse levels on the aggregates of the energy balance's
-//! ([`Multigrid::with_prolongators_of`]) and its `z` (another solve, from
-//! the last system's `z`), which a month's next sub-step takes again where
-//! its cells start in the same pieces; and each sub-step but a month's
-//! first starts from the pieces its predecessor predicts, as the energy
-//! balance's. On Earth's world of 10,000 cells the coupled sea surface
-//! takes 2.65 iterations a sub-step, each solve 5.1 iterations of
-//! BiCGSTAB and each `z` 8.8 (ticket M4-11). Under the winter inversion
-//! (ticket M4-28) the diffusion's entries change too
-//! (`operator_with`, with the shares): each iteration builds its matrix,
-//! coarse levels and `z` again, and no system is kept for the next
-//! sub-step.
+//! iterations. A sub-step without ice is the system above, bit for bit. An
+//! iteration under ice, or under the winter inversion of ticket M4-28,
+//! whose diffusion's entries change too (`operator_with`, with the shares),
+//! builds its own matrix and solves it with the coarse levels of the
+//! month's first such iteration, made on the aggregates of the energy
+//! balance's ([`Multigrid::with_prolongators_of`]) and kept for the month's
+//! later iterations and sub-steps, as the energy balance's
+//! ([`super::energy_balance`], "Time stepping"; ticket M4-30); and each
+//! sub-step starts from the pieces that the year before predicts, or the
+//! month's sub-step before, as the energy balance's. On Earth's world of
+//! 10,000 cells the coupled sea surface took 2.65 iterations a sub-step,
+//! each solve 5.1 iterations of BiCGSTAB and each `z` 8.8 (ticket M4-11);
+//! in its coupled loop of 19 years 2.72 iterations a sub-step, each solving
+//! its system in 5.22 iterations of BiCGSTAB and its `z` in 8.30 (and the
+//! 12 `z` of each year's model, 228 in all, unused); with the month's
+//! hierarchy, the year before's prediction and the return inside BiCGSTAB
+//! 1.79, each solve 4.40, and no `z` (ticket M4-30, release).
 //!
 //! # The periodic state
 //!
@@ -283,6 +294,8 @@
 //! Everything runs sequentially over the cells in index order with IEEE
 //! arithmetic; transcendental functions are not needed; there is no
 //! randomness.
+
+use std::sync::OnceLock;
 
 use kuniumi_math::units::ZERO_CELSIUS_K;
 use kuniumi_sphere::{SphereGrid, coords};
@@ -558,22 +571,20 @@ pub struct SeaSurfaceBudget {
     pub settled: bool,
 }
 
-/// The system of a sub-step of the sea surface with some cells under ice
-/// or under the winter inversion (module documentation, "Time stepping"):
-/// the pieces of the enthalpy and the frozen water it was made for,
-/// whether its diffusion was decoupled, its matrix, masses and the
-/// return's `z = A⁻¹ s`. A month's sub-steps keep the last one, which the
-/// next sub-step's first iteration takes again where its cells start in
-/// the same pieces and no cell is decoupled (the same system, bit for bit,
-/// without its solves).
+/// The hierarchy of a month of the sea surface under ice or the winter
+/// inversion (module documentation, "Time stepping"; ticket M4-30): made
+/// from the matrix of the month's first Newton iteration that is not of
+/// open water, with the pieces of the enthalpy and the frozen water it was
+/// made for and whether its diffusion was decoupled; it preconditions the
+/// month's later iterations and sub-steps, each solving its own matrix,
+/// which is the hierarchy's own where its pieces and frozen water are the
+/// same and neither is decoupled.
 #[derive(Clone, Debug)]
 struct IcedSystem {
     pieces: Vec<Piece>,
     frozen: Vec<bool>,
     decoupled: bool,
     multigrid: Multigrid,
-    mass: Vec<f64>,
-    z: Vec<f64>,
 }
 
 /// The energy balance of a planet with the heat carried by its ocean
@@ -608,11 +619,13 @@ pub struct SeaSurfaceModel {
     step_mass: Vec<f64>,
     /// The multigrid of the sub-step's matrix with the annual-mean
     /// upwelling, with the prolongators of the energy balance's sub-step
-    /// matrix: the preconditioner of every month's sub-steps and returns.
+    /// matrix: the preconditioner of every month's sub-steps of open water
+    /// and their returns.
     step_multigrid: Multigrid,
-    /// `z = A⁻¹ s` of each month's sub-step matrix, empty where the month
-    /// has no upwelling or the planet no ocean.
-    returns: [Vec<f64>; MONTHS],
+    /// `z = A⁻¹ s` of each month's sub-step matrix of open water, empty
+    /// where the month has no upwelling or the planet no ocean; computed the
+    /// first time the month's open-water path takes it (ticket M4-30).
+    returns: [OnceLock<Vec<f64>>; MONTHS],
 }
 
 impl SeaSurfaceModel {
@@ -791,7 +804,7 @@ impl SeaSurfaceModel {
             )
         };
         let step_multigrid = Multigrid::with_prolongators_of(mean_matrix, balance.step_multigrid());
-        let mut model = Self {
+        Self {
             balance,
             params: *params,
             offsets,
@@ -805,15 +818,19 @@ impl SeaSurfaceModel {
             share,
             step_mass,
             step_multigrid,
-            returns: core::array::from_fn(|_| Vec::new()),
-        };
-        let returns: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
-            let u = &model.upwelling_coupling[k];
-            let matrix = model.matrix(&model.step_mass, u);
-            model.return_vector(&matrix, &model.step_multigrid, u, &[])
-        });
-        model.returns = returns;
-        model
+            returns: core::array::from_fn(|_| OnceLock::new()),
+        }
+    }
+
+    /// `z = A⁻¹ s` of month `month`'s sub-step matrix of open water,
+    /// computed the first time it is asked for (module documentation,
+    /// "Time stepping"), from the month's own matrix, whoever asks first.
+    fn open_return(&self, month: usize) -> &[f64] {
+        self.returns[month].get_or_init(|| {
+            let u = &self.upwelling_coupling[month];
+            let matrix = self.matrix(&self.step_mass, u);
+            self.return_vector(&matrix, &self.step_multigrid, u)
+        })
     }
 
     /// The energy balance.
@@ -966,24 +983,20 @@ impl SeaSurfaceModel {
         Multigrid::with_prolongators_of(self.matrix(mass, u), &symmetric)
     }
 
+    /// Whether the upwelling couplings `u` return heat: some cell upwells
+    /// and the planet has an ocean.
+    fn returns_heat(&self, u: &[f64]) -> bool {
+        !(u.iter().all(|&x| x == 0.0) || self.share.iter().all(|&s| s == 0.0))
+    }
+
     /// `z = A⁻¹ s` for the matrix `matrix` with the upwelling couplings `u`
-    /// (preconditioned by `multigrid`), or nothing where there is no
-    /// upwelling or no ocean.
-    fn return_vector(
-        &self,
-        matrix: &SparseMatrix,
-        multigrid: &Multigrid,
-        u: &[f64],
-        start: &[f64],
-    ) -> Vec<f64> {
-        if u.iter().all(|&x| x == 0.0) || self.share.iter().all(|&s| s == 0.0) {
+    /// (preconditioned by `multigrid`, from zero), or nothing where there is
+    /// no upwelling or no ocean.
+    fn return_vector(&self, matrix: &SparseMatrix, multigrid: &Multigrid, u: &[f64]) -> Vec<f64> {
+        if !self.returns_heat(u) {
             return Vec::new();
         }
-        let mut z = if start.is_empty() {
-            vec![0.0; self.len()]
-        } else {
-            start.to_vec()
-        };
+        let mut z = vec![0.0; self.len()];
         multigrid::bicgstab(
             matrix,
             multigrid,
@@ -1040,6 +1053,48 @@ impl SeaSurfaceModel {
             }
         }
         solve
+    }
+
+    /// Solves the system of `matrix` under ice (upwelling couplings `u`),
+    /// preconditioned by `multigrid`, with the return of the upwelled heat
+    /// inside BiCGSTAB, whose operator is `A − s uᵀ`
+    /// ([`multigrid::bicgstab_rank_one`]; module documentation, "Time
+    /// stepping"), for the right-hand side `rhs` (which holds `u_i T_fz`),
+    /// starting from and into `values`.
+    fn solve_iced(
+        &self,
+        (matrix, multigrid): (&SparseMatrix, &Multigrid),
+        u: &[f64],
+        rhs: &mut [f64],
+        values: &mut [f64],
+    ) -> Solve {
+        if !self.returns_heat(u) {
+            return multigrid::bicgstab(
+                matrix,
+                multigrid,
+                rhs,
+                SOLVER_TOLERANCE,
+                SOLVER_MAX_ITERATIONS,
+                values,
+            );
+        }
+        let mut total = 0.0;
+        for &x in u {
+            total += x;
+        }
+        let returned = total * self.params.freezing_temperature_k;
+        for (r, s) in rhs.iter_mut().zip(&self.share) {
+            *r -= s * returned;
+        }
+        multigrid::bicgstab_rank_one(
+            matrix,
+            multigrid,
+            (&self.share, u),
+            rhs,
+            SOLVER_TOLERANCE,
+            SOLVER_MAX_ITERATIONS,
+            values,
+        )
     }
 
     /// One sub-step of month `month` (0 to 11) from the sea-level
@@ -1141,23 +1196,23 @@ impl SeaSurfaceModel {
                 }
             }
             let solve = if plain {
+                let z = self.open_return(month);
                 self.solve_with_return(
                     (matrix, &self.step_multigrid),
                     &self.step_mass,
                     u,
-                    &self.returns[month],
+                    z,
                     &mut rhs,
                     temperature_k,
                 )
             } else {
-                let reuse = factors.is_none()
-                    && system
-                        .as_ref()
-                        .is_some_and(|s| !s.decoupled && s.pieces == pieces && s.frozen == frozen);
-                if !reuse {
-                    let mass: Vec<f64> = (0..n)
-                        .map(|i| areas[i] * (balance.capacity_in(i, pieces[i]) / dt + b))
-                        .collect();
+                let decoupled = factors.is_some();
+                let same = |s: &IcedSystem| {
+                    !decoupled && !s.decoupled && s.pieces == pieces && s.frozen == frozen
+                };
+                let mut own = None;
+                if !system.as_ref().is_some_and(same) {
+                    // The iteration's own matrix.
                     let masked;
                     let operator = if any_frozen || factors.is_some() {
                         masked = self.operator_with(&frozen, factors.as_deref());
@@ -1166,32 +1221,32 @@ impl SeaSurfaceModel {
                         &self.operator
                     };
                     let base = operator.diagonal();
-                    let matrix = operator
-                        .with_diagonal((0..n).map(|i| base[i] + mass[i] + couplings[i]).collect());
-                    // From the last system's z, or the month's of open
-                    // water: the systems differ in a few cells.
-                    let from = system.as_ref().map_or(&self.returns[month], |s| &s.z);
-                    let multigrid =
-                        Multigrid::with_prolongators_of(matrix, self.balance.step_multigrid());
-                    let z = self.return_vector(multigrid.matrix(), &multigrid, &couplings, from);
-                    *system = Some(IcedSystem {
-                        pieces: pieces.clone(),
-                        frozen: frozen.clone(),
-                        decoupled: factors.is_some(),
-                        multigrid,
-                        mass,
-                        z,
-                    });
+                    let matrix = operator.with_diagonal(
+                        (0..n)
+                            .map(|i| {
+                                base[i]
+                                    + areas[i] * (balance.capacity_in(i, pieces[i]) / dt + b)
+                                    + couplings[i]
+                            })
+                            .collect(),
+                    );
+                    if system.is_none() {
+                        *system = Some(IcedSystem {
+                            pieces: pieces.clone(),
+                            frozen: frozen.clone(),
+                            decoupled,
+                            multigrid: Multigrid::with_prolongators_of(
+                                matrix,
+                                self.balance.step_multigrid(),
+                            ),
+                        });
+                    } else {
+                        own = Some(matrix);
+                    }
                 }
-                let iced = system.as_ref().expect("the system was just made");
-                self.solve_with_return(
-                    (iced.multigrid.matrix(), &iced.multigrid),
-                    &iced.mass,
-                    &couplings,
-                    &iced.z,
-                    &mut rhs,
-                    temperature_k,
-                )
+                let kept = &system.as_ref().expect("the system was just made").multigrid;
+                let matrix = own.as_ref().unwrap_or(kept.matrix());
+                self.solve_iced((matrix, kept), &couplings, &mut rhs, temperature_k)
             };
             balance.pieces_into(temperature_k, &mut next_pieces);
             frozen_into(temperature_k, &mut next_frozen);
@@ -1250,7 +1305,13 @@ impl SeaSurfaceModel {
     /// [`month`](Self::month), which also copies the temperatures at the
     /// start of its sub-steps into `starts` (K, sea level; none if it is
     /// empty), as [`EnergyBalance::month_recording`] does, for the balance
-    /// step. The same months, bit for bit.
+    /// step. `starts` is the record from the month's first sub-step to the
+    /// year's last: before the month overwrites a start it predicts the
+    /// sub-step's end from the year before's starts there
+    /// (`energy_balance::year_before`; module documentation, "Time
+    /// stepping"). The months of the same record, bit for bit; without the
+    /// year before's starts (empty vectors) the same months as
+    /// [`month`](Self::month).
     pub(crate) fn month_recording(
         &self,
         month: usize,
@@ -1263,19 +1324,21 @@ impl SeaSurfaceModel {
         let matrix = self.matrix(&self.step_mass, &self.upwelling_coupling[month]);
         let steps = energy_balance::SUBSTEPS_PER_MONTH;
         let mut sum: Vec<f64> = temperature_k.iter().map(|t| 0.5 * t).collect();
-        // The system of the last iteration under ice, which the next
-        // sub-step's first iteration usually takes again, and the start of
-        // the sub-step before, whose change predicts the next one's pieces.
+        // The month's hierarchy under ice or the winter inversion, and the
+        // start of the sub-step before, whose change predicts the next
+        // one's pieces where the year before has no prediction.
         let mut system = None;
         let mut previous: Option<Vec<f64>> = None;
         for step in 0..steps {
+            let guess = energy_balance::year_before(starts, step, temperature_k).or_else(|| {
+                previous
+                    .as_ref()
+                    .map(|p| energy_balance::extrapolate(p, temperature_k))
+            });
             if let Some(start) = starts.get_mut(step) {
                 start.clear();
                 start.extend_from_slice(temperature_k);
             }
-            let guess = previous
-                .as_ref()
-                .map(|p| energy_balance::extrapolate(p, temperature_k));
             previous = Some(temperature_k.to_vec());
             self.step(
                 &matrix,
@@ -1327,7 +1390,7 @@ impl SeaSurfaceModel {
         let t_fz = self.params.freezing_temperature_k;
         let mass: Vec<f64> = areas.iter().map(|s| s * b).collect();
         let matrix = warm.matrix();
-        let z = self.return_vector(matrix, warm, u, &[]);
+        let z = self.return_vector(matrix, warm, u);
         let (free_w_m2, lost_w_m2) = self.balance.annual_sunlight_w_m2(insolation_w_m2);
         let mut temperature_k = Vec::with_capacity(n);
         let mut rhs = Vec::with_capacity(n);

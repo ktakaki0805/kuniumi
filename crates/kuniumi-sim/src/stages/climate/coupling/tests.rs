@@ -600,7 +600,12 @@ fn golden_fingerprint_of_a_relaxed_loop() {
 /// Recorded again in ticket M4-29 (the extrapolation of the year's change
 /// and the final extrapolation; world-breaking; was 0xA706_6AB4_9175_D551) after the
 /// other tests passed and the images of out/M4-29 were viewed.
-const RELAXED_GOLDEN_FINGERPRINT: u64 = 0xE5C2_2769_6C2B_4364;
+/// Recorded again in ticket M4-30 (the month's hierarchy under ice, the year
+/// before's prediction of the sub-steps and the return inside BiCGSTAB:
+/// Earth's fields move within the solvers' tolerance; world-breaking; was
+/// 0xE5C2_2769_6C2B_4364) after the other tests passed and the images of out/M4-30 were
+/// viewed.
+const RELAXED_GOLDEN_FINGERPRINT: u64 = 0xD142_5995_FD6A_B935;
 
 #[test]
 fn an_oscillating_loop_settles_relaxed() {
@@ -646,8 +651,11 @@ fn an_oscillating_loop_settles_relaxed() {
     // again in tickets M4-21, M4-10, M4-24 and M4-25 for corner 72, for
     // corner 80 in ticket M4-11, and for corner 83 in ticket M4-28). Since
     // the extrapolation of ticket M4-29 the larger of the two in year 46,
-    // 9.17 × 10⁻⁴ K, recorded again from the test's run.
-    assert_eq!(t.change_k.to_bits(), 9.166304067775854e-4_f64.to_bits());
+    // 9.17 × 10⁻⁴ K, recorded again from the test's run, and again with the
+    // sub-steps of ticket M4-30 (the month's hierarchy, the year before's
+    // prediction, the return inside BiCGSTAB), which moved it by 3 × 10⁻¹²
+    // K, within the solvers' tolerance (was 9.166304067775854e-4).
+    assert_eq!(t.change_k.to_bits(), 9.166304099039735e-4_f64.to_bits());
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
         assert!(month.iter().all(|v| v.is_finite() && *v > 0.0));
     }
@@ -860,4 +868,9 @@ fn golden_fingerprint_of_the_hottest_orbit() {
 /// Recorded again in ticket M4-29 (the extrapolation of the year's change
 /// and the final extrapolation; world-breaking; was 0x254F_6239_41DC_C0C4) after the
 /// other tests passed and the images of out/M4-29 were viewed.
-const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x36CE_FFEA_BAFE_C850;
+/// Recorded again in ticket M4-30 (the month's hierarchy under ice, the year
+/// before's prediction of the sub-steps and the return inside BiCGSTAB:
+/// Earth's fields move within the solvers' tolerance; world-breaking; was
+/// 0x36CE_FFEA_BAFE_C850) after the other tests passed and the images of out/M4-30 were
+/// viewed.
+const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0xD809_A503_931F_D406;

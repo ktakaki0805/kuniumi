@@ -1514,7 +1514,12 @@ fn circulation_fingerprint(c: &Circulation) -> u64 {
 /// Recorded again in ticket M4-29 (the extrapolation of the year's change
 /// and the final extrapolation; world-breaking; was 0xC899_A70F_CBCD_3C57) after the
 /// other tests passed and the images of out/M4-29 were viewed.
-const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x1F8F_0B47_1680_A7E6;
+/// Recorded again in ticket M4-30 (the month's hierarchy under ice, the year
+/// before's prediction of the sub-steps and the return inside BiCGSTAB:
+/// Earth's fields move within the solvers' tolerance; world-breaking; was
+/// 0x1F8F_0B47_1680_A7E6) after the other tests passed and the images of out/M4-30 were
+/// viewed.
+const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x24AF_CF08_925F_F642;
 
 // ---------------------------------------------------------------------------
 // Golden fingerprint.
@@ -1561,4 +1566,9 @@ fn golden_fingerprint_of_earth_circulation() {
 /// Recorded again in ticket M4-29 (the extrapolation of the year's change
 /// and the final extrapolation; world-breaking; was 0x38BF_AD31_7965_D049) after the
 /// other tests passed and the images of out/M4-29 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xC38F_2BBE_C66C_6DDF;
+/// Recorded again in ticket M4-30 (the month's hierarchy under ice, the year
+/// before's prediction of the sub-steps and the return inside BiCGSTAB:
+/// Earth's fields move within the solvers' tolerance; world-breaking; was
+/// 0xC38F_2BBE_C66C_6DDF) after the other tests passed and the images of out/M4-30 were
+/// viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xF784_E9AC_26E2_413C;

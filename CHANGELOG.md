@@ -655,6 +655,9 @@ section: every change after which an existing seed produces a different world
   `Laplacian::matrix_with_factors`, the matrix `M + c L` with each edge's
   weight scaled by the harmonic mean of its two cells' factors, symmetric
   bit for bit.
+- `multigrid::bicgstab_rank_one`: BiCGSTAB for a sparse matrix with a
+  rank-one term, `(A − s uᵀ) x = b`, its products `A x − s (u · x)`,
+  preconditioned by the multigrid of `A` (M4-30).
 
 ### Changed
 
@@ -1252,6 +1255,28 @@ section: every change after which an existing seed produces a different world
   seeds 1 to 3 (corner 16's coupled loop at seed 1 did not); the CLI's
   warnings test takes corner 80 at seed 7. The cost of a year under ice is
   follow-up M4-30.
+- The cost of the sea ice (`energy_balance` and `sea_surface`, "Time
+  stepping"; M4-30). Under ice or the winter inversion each Newton iteration
+  of a sub-step solves its own matrix with the coarse levels of the month's
+  first such iteration, kept for the month (in Earth's energy balance of
+  10,000 cells 180 hierarchies instead of 1,950); each sub-step's iteration
+  starts from the year before's prediction `T + (T'_{s+1} − T'_s)`, read from
+  the balance step's record of the sub-steps before the months overwrite it
+  (1.88 Newton iterations a sub-step instead of 2.71 in the energy balance,
+  1.79 instead of 2.72 in the coupled loop); the sea surface solves the return
+  of the upwelled heat under ice inside BiCGSTAB, whose operator is
+  `A − s uᵀ`, instead of Sherman–Morrison's second solve of `z = A⁻¹ s` in
+  each iteration; and each month's open-water `z` is solved the first time it is
+  used, not in `SeaSurfaceModel::new` (on Earth never).
+  `sparse::bicgstab_with` takes the operator as a closure. The Climate stage
+  (Earth, seed 1, release): 65.8 → 21.3 s on 10,000 cells, 253.5 → 93.1 s on
+  40,000 and 1,339.8 → 505.0 s on 160,000 (2.48, 2.33 and 2.35 times M4-10's).
+  The periodic states are those of before within the solvers' tolerance (the
+  same years; Earth's monthly temperatures within 1.05 × 10⁻⁶ K in the energy
+  balance and 6.2 × 10⁻⁶ K in the coupled sea surface on 2,000 to 40,000
+  cells); the years' changes now stop at a floor of a few 10⁻⁷ K, and the
+  tests' references with the balance step run to 10⁻⁶ K instead of 10⁻⁷ K (the
+  owner's decision).
 
 ### Removed
 
@@ -1379,6 +1404,17 @@ section: every change after which an existing seed produces a different world
   4.8 × 10⁻⁶ after its 20,000 iterations (296 s) (M4-27).
 
 ### World-breaking
+
+- M4-30: every world with sea ice or snow and ice in the dark (Earth's
+  among them) changes within the solvers' tolerance (the month's
+  hierarchy, the year before's prediction, the return inside BiCGSTAB):
+  the climate's temperatures, winds, currents and precipitation (Earth's
+  world of 10,000 cells: its monthly temperatures by at most 1.5 ×
+  10⁻⁶ K). The golden values of the energy balance, the circulation of
+  its temperatures (smoothed and not), the currents, the sea surface, the
+  moisture, the relaxed loop, the hottest orbit, the Climate stage's 30
+  fields and the CLI's world's 30 climate fields are recorded again; the
+  other 16 fields, the sea level and the erosion's are unchanged.
 
 - M4-29: every world whose energy balance, sea surface or coupled loop
   extrapolates the change of its years (Earth's among them) ends its

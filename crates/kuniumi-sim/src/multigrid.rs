@@ -2,7 +2,8 @@
 //! ever coarser systems that preconditions the conjugate gradient method
 //! for the symmetric systems of the climate model ([`conjugate_gradient`])
 //! and BiCGSTAB for its non-symmetric ones, the sea surface's and the
-//! ocean's ([`bicgstab`]; ticket M4-25 for the ocean); and unsmoothed
+//! ocean's ([`bicgstab`]; ticket M4-25 for the ocean), also with a rank-one
+//! term ([`bicgstab_rank_one`]; ticket M4-30); and unsmoothed
 //! aggregation with a W-cycle for the ocean's basins that the smoothed one
 //! does not solve ([`Multigrid::unsmoothed`]; ticket M4-27).
 //!
@@ -75,7 +76,11 @@
 //! balance's) and forms the coarse operators `Pᵀ A P` of the non-symmetric
 //! one, with the same smoothers: a preconditioner for [`bicgstab`]
 //! (10 iterations per sub-step on 650,000 cells against 771 with the
-//! Jacobi preconditioner; ticket M4-09, prototype). The ocean's Stommel
+//! Jacobi preconditioner; ticket M4-09, prototype). Under sea ice the sea
+//! surface's matrix has a rank-one term, the return of the heat that
+//! upwelling takes, `A − s uᵀ`: [`bicgstab_rank_one`] solves it with the
+//! cycle of `A`'s hierarchy, its products `A x − s (u · x)`, instead of the
+//! Sherman–Morrison formula's second solve (ticket M4-30). The ocean's Stommel
 //! model ([`crate::stages::climate::ocean`], ticket M4-25) builds the
 //! hierarchy of each basin's matrix in the same way, from the matrix's
 //! own symmetric part ([`crate::sparse::SparseMatrix::symmetric_part`]):
@@ -1196,7 +1201,67 @@ pub fn bicgstab(
     let mut work = multigrid.cycle_space();
     let mut precondition = |r: &[f64], z: &mut [f64]| multigrid.cycle(&mut work, matrix, r, z);
     bicgstab_with(
-        matrix,
+        &mut |x, y| matrix.apply(x, y),
+        rhs,
+        tolerance,
+        max_iterations,
+        values,
+        &mut precondition,
+    )
+}
+
+/// Solves `(A − s uᵀ) x = b`, a sparse matrix with a rank-one term, by
+/// BiCGSTAB ([`crate::sparse::bicgstab`], the same method, stops,
+/// breakdowns and restarts) right-preconditioned by one cycle of
+/// `multigrid`, the hierarchy of `A` or of a matrix close to it, as
+/// [`bicgstab`]: `A = matrix`, `s` and `u` the vectors of the rank-one
+/// term, `b = rhs`, `values` hold the start and become the solution. Each
+/// product is `A x − s (u · x)`, the dot product summed in index order
+/// (ticket M4-30: the sea surface's return of the upwelled heat under ice,
+/// instead of the Sherman–Morrison formula and its second solve). Where
+/// `M⁻¹ ≈ A⁻¹` the preconditioned operator `I − M⁻¹ s uᵀ` is the identity
+/// but for a rank-one term, which a Krylov method resolves in about one
+/// more iteration. The system must be non-singular (`u · A⁻¹ s ≠ 1`, as
+/// for the sea surface, whose columns of `A − s uᵀ` sum to its masses);
+/// with `s` = 0 it is [`bicgstab`], bit for bit.
+///
+/// # Panics
+///
+/// As [`bicgstab`]; and if `s` or `u` does not hold one finite value per
+/// row.
+pub fn bicgstab_rank_one(
+    matrix: &SparseMatrix,
+    multigrid: &Multigrid,
+    (s, u): (&[f64], &[f64]),
+    rhs: &[f64],
+    tolerance: f64,
+    max_iterations: u32,
+    values: &mut [f64],
+) -> Solve {
+    check_sizes("bicgstab_rank_one", matrix, multigrid, rhs, values);
+    check_system("bicgstab_rank_one", rhs, values, tolerance);
+    let n = matrix.len();
+    assert!(
+        s.len() == n && u.len() == n,
+        "bicgstab_rank_one needs one value of s and of u per row: {} and {} for {n} rows",
+        s.len(),
+        u.len()
+    );
+    assert!(
+        s.iter().chain(u).all(|v| v.is_finite()),
+        "bicgstab_rank_one needs a finite rank-one term"
+    );
+    let mut operator = |x: &[f64], y: &mut [f64]| {
+        matrix.apply(x, y);
+        let ux = dot(u, x);
+        for (yi, si) in y.iter_mut().zip(s) {
+            *yi -= si * ux;
+        }
+    };
+    let mut work = multigrid.cycle_space();
+    let mut precondition = |r: &[f64], z: &mut [f64]| multigrid.cycle(&mut work, matrix, r, z);
+    bicgstab_with(
+        &mut operator,
         rhs,
         tolerance,
         max_iterations,

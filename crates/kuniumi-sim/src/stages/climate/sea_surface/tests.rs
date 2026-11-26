@@ -31,6 +31,15 @@
 //! `a_frozen_cell_takes_no_upwelling`, `currents_melt_the_ice_they_flow_under`,
 //! `the_budget_closes_in_every_substep`; `without_ice_it_is_m4_05`.
 //!
+//! Ticket M4-30 (the month's hierarchy, the year before's prediction, the
+//! return inside BiCGSTAB and the open-water returns made when first
+//! taken): `the_months_take_the_year_before_s_prediction`,
+//! `the_return_under_ice_is_solved_inside_bicgstab` (against
+//! Sherman–Morrison by hand), `the_open_water_returns_are_made_when_first_taken`
+//! and `without_ice_it_is_m4_05` (the solve of M4-05 by hand); the
+//! reference of `earth_stays_within_the_tolerance_of_its_periodic_state`
+//! to 10⁻⁶ K.
+//!
 //! The Earth tests share one run of the Earth-parameter world of seed 1
 //! with its M4-02 temperatures, M4-03 winds and M4-04 currents: 40,000
 //! cells in release builds, the world of the calibration (about half a
@@ -736,17 +745,11 @@ fn a_frozen_cell_takes_no_upwelling() {
     assert!(t.iter().zip(&start).all(|(a, b)| (a - b).abs() <= 1e-9));
 }
 
-#[test]
-fn without_ice_it_is_m4_05() {
-    // Ticket M4-11: where no cell lies below `T_m` or `T_fz`, every
-    // sub-step takes one solve of the system of ticket M4-05 (the month's
-    // matrix of open water, its multigrid and the return of the upwelled
-    // heat by Sherman–Morrison with the month's `z`; the right-hand side
-    // `a C T / Δt + u T_fz`), bit for bit. The closed basin of
-    // `the_advection_conserves_heat_in_a_closed_basin` (no sunlight,
-    // radiation or diffusion) with 1 Sv of upwelling at one cell and the
-    // thresholds of the ice far below its temperatures (275 to 300 K), a
-    // year from a random sea.
+/// The closed basin of `the_advection_conserves_heat_in_a_closed_basin`
+/// (no sunlight, radiation or diffusion) with 1 Sv of upwelling at one
+/// cell and the thresholds of the ice far below its temperatures (275 to
+/// 300 K): its ocean, the model and the cell that upwells.
+fn warm_basin() -> (Vec<bool>, SeaSurfaceModel, usize) {
     let g = grid_10k();
     let n = g.len();
     let (ocean, _, currents) = closed_basin();
@@ -785,6 +788,39 @@ fn without_ice_it_is_m4_05() {
         &currents.transport_m3_s,
         upwelling,
     );
+    (ocean, model, upwelled)
+}
+
+/// `z = A⁻¹ s` of month `month`'s matrix of open water by hand: the solve of
+/// ticket M4-05 (BiCGSTAB with the model's hierarchy, from zero, to
+/// 10⁻¹²).
+fn open_return_by_hand(model: &SeaSurfaceModel, month: usize) -> Vec<f64> {
+    let matrix = model.matrix(&model.step_mass, &model.upwelling_coupling[month]);
+    let mut z = vec![0.0; model.len()];
+    let solve = multigrid::bicgstab(
+        &matrix,
+        &model.step_multigrid,
+        &model.share,
+        1e-12,
+        SOLVER_MAX_ITERATIONS,
+        &mut z,
+    );
+    assert!(solve.converged(), "{solve:?}");
+    z
+}
+
+#[test]
+fn without_ice_it_is_m4_05() {
+    // Ticket M4-11: where no cell lies below `T_m` or `T_fz`, every
+    // sub-step takes one solve of the system of ticket M4-05 (the month's
+    // matrix of open water, its multigrid and the return of the upwelled
+    // heat by Sherman–Morrison with the month's `z`; the right-hand side
+    // `a C T / Δt + u T_fz`), bit for bit: the warm basin (`warm_basin`), a
+    // year from a random sea. Since ticket M4-30 the month's `z` is made
+    // when first taken, the solve of ticket M4-05 by hand.
+    let g = grid_10k();
+    let n = g.len();
+    let (ocean, model, upwelled) = warm_basin();
     let mut rng = Rng::for_stream(1, "test/sea_surface/without_ice");
     let mut t: Vec<f64> = (0..n)
         .map(|i| {
@@ -802,6 +838,7 @@ fn without_ice_it_is_m4_05() {
     for month in 0..MONTHS {
         let u = &model.upwelling_coupling[month];
         let matrix = model.matrix(&model.step_mass, u);
+        let z = open_return_by_hand(&model, month);
         for _ in 0..energy_balance::SUBSTEPS_PER_MONTH {
             let mut rhs: Vec<f64> = (0..n)
                 .map(|i| areas[i] * (capacity[i] * t[i] / dt) + u[i] * 5.0)
@@ -811,7 +848,7 @@ fn without_ice_it_is_m4_05() {
                 (&matrix, &model.step_multigrid),
                 &model.step_mass,
                 u,
-                &model.returns[month],
+                &z,
                 &mut rhs,
                 &mut by_hand,
             );
@@ -824,6 +861,241 @@ fn without_ice_it_is_m4_05() {
         }
     }
     assert!(t[upwelled] < 275.0 && t.iter().all(|&x| x > 20.0));
+}
+
+#[test]
+fn the_open_water_returns_are_made_when_first_taken() {
+    // Ticket M4-30: `SeaSurfaceModel::new` solves no month's `z`; each is
+    // made the first time the month's open-water path takes it, the solve
+    // of ticket M4-05 bit for bit (the warm basin, a sub-step of each
+    // month). Earth's sea surface, some cell of which is under ice or the
+    // winter inversion in every month, never takes one through its years
+    // (10,000 cells, its periodic state run).
+    let (_, model, _) = warm_basin();
+    assert!(model.returns.iter().all(|z| z.get().is_none()));
+    let dark = vec![0.0; model.len()];
+    let mut t = vec![290.0; model.len()];
+    for month in 0..MONTHS {
+        assert!(model.returns[month].get().is_none(), "month {month}");
+        model.substep(month, &mut t, &dark);
+        let made = model.returns[month].get().expect("the month's z");
+        let by_hand = open_return_by_hand(&model, month);
+        assert_eq!(made.len(), by_hand.len());
+        for (a, b) in made.iter().zip(&by_hand) {
+            assert_same(*a, *b);
+        }
+        assert!(model.returns[month + 1..].iter().all(|z| z.get().is_none()));
+    }
+    let earth = &earth_sea_10k().model;
+    assert!(earth_sea_10k().temperature.years > 1);
+    assert!(earth.returns.iter().all(|z| z.get().is_none()));
+}
+
+#[test]
+fn the_return_under_ice_is_solved_inside_bicgstab() {
+    // Ticket M4-30: the system of a January sub-step of Earth's sea surface
+    // (10,000 cells, a year from the warm start) under ice and the winter
+    // inversion, with the return of the upwelled heat,
+    // `(A − s uᵀ) T' = b − s Σ u T_fz` (the frozen cells' water at T_fz,
+    // the decoupled diffusion, the couplings of the cells that upwell):
+    // solved inside BiCGSTAB with the rank-one term (`solve_iced`) and by
+    // Sherman–Morrison by hand, `T' = y + z (u·y) / (1 − u·z)` with `y` and
+    // `z = A⁻¹ s` solved to 10⁻¹⁰ and 10⁻¹² as ticket M4-11 did. Within
+    // 10⁻⁵ K of each other, both with a true residual of the system within
+    // 10⁻⁹ of its right-hand side (the solves stop at 10⁻¹⁰).
+    let run = earth_10k();
+    let model = &earth_sea_10k().model;
+    let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
+    let mut t = model.warm_start(&insolation);
+    for (k, q) in insolation.iter().enumerate() {
+        model.month(k, &mut t, q);
+    }
+    let balance = model.balance();
+    let p = balance.params();
+    let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
+    let dt = balance.substep_s();
+    let areas = balance.areas_sr();
+    let ocean = balance.ocean();
+    let n = model.len();
+    let t_fz = model.params.freezing_temperature_k;
+    let albedos = balance.albedos(0, &t);
+    let absorbed: Vec<f64> = (0..n)
+        .map(|i| insolation[0][i] * (1.0 - albedos[i]))
+        .collect();
+    let factors = balance
+        .inversion_factors(&t, &absorbed)
+        .expect("the winter inversion");
+    let mut pieces = Vec::new();
+    balance.pieces_into(&t, &mut pieces);
+    let frozen: Vec<bool> = (0..n).map(|i| ocean[i] && t[i] < t_fz).collect();
+    let u = &model.upwelling_coupling[0];
+    let couplings: Vec<f64> = (0..n).map(|i| if frozen[i] { 0.0 } else { u[i] }).collect();
+    let operator = model.operator_with(&frozen, Some(&factors));
+    let base = operator.diagonal();
+    let matrix = operator.with_diagonal(
+        (0..n)
+            .map(|i| {
+                base[i] + areas[i] * (balance.capacity_in(i, pieces[i]) / dt + b) + couplings[i]
+            })
+            .collect(),
+    );
+    let hierarchy = Multigrid::with_prolongators_of(matrix.clone(), balance.step_multigrid());
+    let rhs: Vec<f64> = (0..n)
+        .map(|i| {
+            let c = balance.capacity_in(i, pieces[i]);
+            areas[i] * (c * t[i] / dt + absorbed[i] - a + b * ZERO_CELSIUS_K)
+                + couplings[i] * t_fz
+                + model.frozen_inflow(i, &frozen)
+        })
+        .collect();
+    let returned = couplings.iter().sum::<f64>() * t_fz;
+    let shifted: Vec<f64> = rhs
+        .iter()
+        .zip(&model.share)
+        .map(|(r, s)| r - s * returned)
+        .collect();
+    // Inside BiCGSTAB.
+    let mut inside = t.clone();
+    let mut b_inside = rhs.clone();
+    let solve = model.solve_iced(
+        (&matrix, &hierarchy),
+        &couplings,
+        &mut b_inside,
+        &mut inside,
+    );
+    assert!(solve.converged(), "{solve:?}");
+    // Sherman–Morrison by hand.
+    let mut z = vec![0.0; n];
+    let zs = multigrid::bicgstab(&matrix, &hierarchy, &model.share, 1e-12, 20_000, &mut z);
+    let mut y = t.clone();
+    let ys = multigrid::bicgstab(&matrix, &hierarchy, &shifted, 1e-10, 20_000, &mut y);
+    assert!(zs.converged() && ys.converged());
+    let uy: f64 = couplings.iter().zip(&y).map(|(p, q)| p * q).sum();
+    let uz: f64 = couplings.iter().zip(&z).map(|(p, q)| p * q).sum();
+    let formula: Vec<f64> = y
+        .iter()
+        .zip(&z)
+        .map(|(p, q)| p + q * uy / (1.0 - uz))
+        .collect();
+    let residual = |x: &[f64]| -> f64 {
+        let mut ax = vec![0.0; n];
+        matrix.apply(x, &mut ax);
+        let ux: f64 = couplings.iter().zip(x).map(|(p, q)| p * q).sum();
+        let (mut rr, mut bb) = (0.0, 0.0);
+        for i in 0..n {
+            let r = ax[i] - model.share[i] * ux - shifted[i];
+            rr += r * r;
+            bb += shifted[i] * shifted[i];
+        }
+        (rr / bb).sqrt()
+    };
+    let worst = inside
+        .iter()
+        .zip(&formula)
+        .map(|(p, q)| (p - q).abs())
+        .fold(0.0_f64, f64::max);
+    let (r_inside, r_formula) = (residual(&inside), residual(&formula));
+    let frozen_cells = frozen.iter().filter(|&&f| f).count();
+    let upwelling = couplings.iter().filter(|&&c| c > 0.0).count();
+    println!(
+        "{frozen_cells} frozen cells, {upwelling} upwelling, u·z = {uz:.3e}: {} iterations \
+         inside against {} + {}; within {worst:.2e} K; residuals {r_inside:.1e} and \
+         {r_formula:.1e}",
+        solve.iterations, ys.iterations, zs.iterations
+    );
+    assert!(frozen_cells > 0 && upwelling > 0);
+    for (a, b) in b_inside.iter().zip(&shifted) {
+        assert_same(*a, *b);
+    }
+    assert!(worst <= 1e-5, "{worst:e}");
+    assert!(
+        r_inside <= 1e-9 && r_formula <= 1e-9,
+        "{r_inside:e}, {r_formula:e}"
+    );
+}
+
+#[test]
+fn the_months_take_the_year_before_s_prediction() {
+    // Ticket M4-30, as the energy balance's test of the same name: Earth's
+    // sea surface (10,000 cells), a year from the warm start recorded by
+    // the months, then the next year's sub-steps along the months' path
+    // (the month's hierarchy under ice or the winter inversion kept, the
+    // year before's prediction, the return inside BiCGSTAB) against each
+    // sub-step solved afresh from the same start: within 10⁻⁵ K, every one
+    // converged and settled and its budget closing to 10⁻⁵ W/m²
+    // (`the_budget_closes_in_every_substep`); `month_recording` with the
+    // same record the same months and end, bit for bit (the prototype:
+    // within 1.9 × 10⁻⁶ K, 149 Newton iterations against 156).
+    let run = earth_10k();
+    let model = &earth_sea_10k().model;
+    let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
+    let steps = energy_balance::SUBSTEPS_PER_MONTH;
+    let n = model.len();
+    let mut t = model.warm_start(&insolation);
+    let mut record = vec![Vec::new(); MONTHS * steps];
+    for (k, q) in insolation.iter().enumerate() {
+        model.month_recording(k, &mut t, q, &mut record[k * steps..]);
+    }
+    let start = t.clone();
+    let mut recorded = record.clone();
+    let (mut worst, mut imbalance) = (0.0_f64, 0.0_f64);
+    let (mut path_iterations, mut fresh_iterations, mut predicted) = (0, 0, 0);
+    let mut means = Vec::new();
+    for (k, q) in insolation.iter().enumerate() {
+        let matrix = model.matrix(&model.step_mass, &model.upwelling_coupling[k]);
+        let (mut system, mut previous): (_, Option<Vec<f64>>) = (None, None);
+        let mut sum: Vec<f64> = t.iter().map(|x| 0.5 * x).collect();
+        for step in 0..steps {
+            let from_year = energy_balance::year_before(&record[k * steps..], step, &t);
+            predicted += usize::from(from_year.is_some());
+            let guess = from_year.or_else(|| {
+                previous
+                    .as_ref()
+                    .map(|p| energy_balance::extrapolate(p, &t))
+            });
+            record[k * steps + step] = t.clone();
+            previous = Some(t.clone());
+            let mut fresh = t.clone();
+            let alone = model.substep(k, &mut fresh, q);
+            let b = model.step(&matrix, k, &mut t, q, (&mut system, guess.as_deref()));
+            for budget in [&b, &alone] {
+                assert!(budget.solve.converged() && budget.settled, "{budget:?}");
+                let off = budget.storage_w_m2 - (budget.absorbed_w_m2 - budget.emitted_w_m2);
+                imbalance = imbalance.max(off.abs());
+            }
+            path_iterations += b.iterations;
+            fresh_iterations += alone.iterations;
+            for i in 0..n {
+                worst = worst.max((t[i] - fresh[i]).abs());
+            }
+            let weight = if step + 1 == steps { 0.5 } else { 1.0 };
+            for (s, &x) in sum.iter_mut().zip(t.iter()) {
+                *s += weight * x;
+            }
+        }
+        means.push(sum.iter().map(|s| s / steps as f64).collect::<Vec<f64>>());
+    }
+    println!(
+        "{predicted} sub-steps predicted by the year before; within {worst:.2e} K of the \
+         sub-steps solved afresh, budgets within {imbalance:.2e} W/m², {path_iterations} \
+         Newton iterations against {fresh_iterations}"
+    );
+    assert_eq!(predicted, MONTHS * steps - 1);
+    assert!(worst <= 1e-5, "{worst:e}");
+    assert!(imbalance <= 1e-5, "{imbalance:e}");
+    let mut u = start;
+    for (k, q) in insolation.iter().enumerate() {
+        let mean = model.month_recording(k, &mut u, q, &mut recorded[k * steps..]);
+        for (a, b) in mean.iter().zip(&means[k]) {
+            assert_same(*a, *b);
+        }
+    }
+    for (a, b) in u.iter().zip(&t) {
+        assert_same(*a, *b);
+    }
+    for (a, b) in recorded.iter().flatten().zip(record.iter().flatten()) {
+        assert_same(*a, *b);
+    }
 }
 
 #[test]
@@ -1367,53 +1639,63 @@ fn the_months_record_the_starts_of_their_sub_steps() {
     // its warm start, each month run by hand sub-step by sub-step (the
     // starts copied before each sub-step, the mean summed as `month` sums
     // it; since ticket M4-11 each sub-step but a month's first from the
-    // pieces its predecessor predicts, with the month's last system under
-    // ice) and again with `month_recording` and `month`: the same starts,
+    // pieces its predecessor predicts, with the month's hierarchy under ice
+    // or the winter inversion, ticket M4-30) and again with `month_recording` and `month`: the same starts,
     // means and ends, bit for bit. Then two years of the driver against
     // the same two years by hand, the first followed by the balance step on
     // the hand's starts and its damping: the second year's months bit for
-    // bit. Each sub-step by hand settles and its budget closes within
+    // bit (since ticket M4-30 its sub-steps from the first year's
+    // prediction). Each sub-step by hand settles and its budget closes within
     // 10⁻⁵ W/m² (review of ticket M4-11).
     let run = earth_10k();
     let model = &earth_sea_10k().model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let steps = energy_balance::SUBSTEPS_PER_MONTH;
-    // One year by hand: its sub-steps' starts and its monthly means.
-    let by_hand = |start: &[f64]| -> (Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<f64>) {
-        let mut t = start.to_vec();
-        let (mut starts, mut means) = (Vec::new(), Vec::new());
-        for (k, q) in insolation.iter().enumerate() {
-            let mut sum: Vec<f64> = t.iter().map(|x| 0.5 * x).collect();
-            let matrix = model.matrix(&model.step_mass, &model.upwelling_coupling[k]);
-            let (mut system, mut previous): (_, Option<Vec<f64>>) = (None, None);
-            for step in 0..steps {
-                starts.push(t.clone());
-                let guess = previous
-                    .as_ref()
-                    .map(|p| energy_balance::extrapolate(p, &t));
-                previous = Some(t.clone());
-                let b = model.step(&matrix, k, &mut t, q, (&mut system, guess.as_deref()));
-                // The budget of the path the months take, with the
-                // predicted pieces and the kept system (review of ticket
-                // M4-11): as `the_budget_closes_in_every_substep`'s.
-                let imbalance = b.storage_w_m2 - (b.absorbed_w_m2 - b.emitted_w_m2);
-                assert!(b.solve.converged() && b.settled, "{b:?}");
-                assert!(imbalance.abs() <= 1e-5, "{imbalance:e}");
-                let weight = if step + 1 == steps { 0.5 } else { 1.0 };
-                for (s, &x) in sum.iter_mut().zip(t.iter()) {
-                    *s += weight * x;
+    // One year by hand after the year whose sub-steps started at `before`
+    // (empty vectors for none): its sub-steps' starts and its monthly
+    // means, each sub-step from the year before's prediction where it has
+    // one (ticket M4-30).
+    let by_hand =
+        |start: &[f64], before: &[Vec<f64>]| -> (Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<f64>) {
+            let mut t = start.to_vec();
+            let (mut starts, mut means) = (Vec::new(), Vec::new());
+            let mut record = before.to_vec();
+            for (k, q) in insolation.iter().enumerate() {
+                let mut sum: Vec<f64> = t.iter().map(|x| 0.5 * x).collect();
+                let matrix = model.matrix(&model.step_mass, &model.upwelling_coupling[k]);
+                let (mut system, mut previous): (_, Option<Vec<f64>>) = (None, None);
+                for step in 0..steps {
+                    starts.push(t.clone());
+                    let guess = energy_balance::year_before(&record[k * steps..], step, &t)
+                        .or_else(|| {
+                            previous
+                                .as_ref()
+                                .map(|p| energy_balance::extrapolate(p, &t))
+                        });
+                    record[k * steps + step] = t.clone();
+                    previous = Some(t.clone());
+                    let b = model.step(&matrix, k, &mut t, q, (&mut system, guess.as_deref()));
+                    // The budget of the path the months take, with the
+                    // predicted pieces and the kept system (review of ticket
+                    // M4-11): as `the_budget_closes_in_every_substep`'s.
+                    let imbalance = b.storage_w_m2 - (b.absorbed_w_m2 - b.emitted_w_m2);
+                    assert!(b.solve.converged() && b.settled, "{b:?}");
+                    assert!(imbalance.abs() <= 1e-5, "{imbalance:e}");
+                    let weight = if step + 1 == steps { 0.5 } else { 1.0 };
+                    for (s, &x) in sum.iter_mut().zip(t.iter()) {
+                        *s += weight * x;
+                    }
                 }
+                means.push(sum.iter().map(|s| s / steps as f64).collect());
             }
-            means.push(sum.iter().map(|s| s / steps as f64).collect());
-        }
-        (starts, means, t)
-    };
+            (starts, means, t)
+        };
     let warm = model.warm_start(&insolation);
-    let (starts, means, end) = by_hand(&warm);
+    let (starts, means, end) = by_hand(&warm, &vec![Vec::new(); MONTHS * steps]);
     let mut recorded = vec![Vec::new(); MONTHS * steps];
     let (mut u, mut plain) = (warm.clone(), warm.clone());
     for (k, q) in insolation.iter().enumerate() {
-        let mean = model.month_recording(k, &mut u, q, &mut recorded[k * steps..(k + 1) * steps]);
+        let mean = model.month_recording(k, &mut u, q, &mut recorded[k * steps..]);
         let expected = model.month(k, &mut plain, q);
         for ((a, b), c) in mean.iter().zip(&expected).zip(&means[k]) {
             assert_same(*a, *b);
@@ -1433,7 +1715,7 @@ fn the_months_record_the_starts_of_their_sub_steps() {
     model.balance_step(&annual, &warm, &mut stepped, &starts, &insolation);
     let mut damping = energy_balance::StepDamping::new(model.len());
     damping.apply(&warm, &end, &mut stepped);
-    let (_, second, _) = by_hand(&stepped);
+    let (_, second, _) = by_hand(&stepped, &starts);
     let driver = model.periodic_state_with(&insolation, 0.0, 2);
     assert_eq!(driver.years, 2);
     for (a, b) in driver
@@ -1463,11 +1745,15 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
     // change and the final extrapolation of ticket M4-29 within 3 × 10⁻⁴ K
     // again (measured 1.06 × 10⁻⁴ K on 40,000 cells, 16 years, and
     // 2.92 × 10⁻⁴ K on 10,000, 15 years, where the last two changes are not
-    // parallel enough for the final extrapolation).
+    // parallel enough for the final extrapolation). Since the year before's
+    // prediction of the sub-steps of ticket M4-30 the reference runs to
+    // 10⁻⁶ K: the years' changes stay at a floor of a few 10⁻⁷ K, the
+    // solves' tolerance (the owner's decision; to 10⁻⁷ K the prototype took
+    // 158 years on 40,000 cells and did not settle within 400 on 10,000).
     let sea = earth_sea_reference();
     let grid = &earth_reference().world.grid;
     let insolation = monthly_insolation(&PlanetParams::earth(), grid);
-    let converged = sea.model.periodic_state_with(&insolation, 1e-7, 400);
+    let converged = sea.model.periodic_state_with(&insolation, 1e-6, 400);
     let mut difference = 0.0_f64;
     for (a, b) in sea
         .temperature
@@ -1480,7 +1766,7 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
         }
     }
     println!(
-        "{} cells: {} years; to 10⁻⁷ K in {} years, {difference:.2e} K away",
+        "{} cells: {} years; to 10⁻⁶ K in {} years, {difference:.2e} K away",
         grid.len(),
         sea.temperature.years,
         converged.years
@@ -2016,4 +2302,9 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// Recorded again in ticket M4-29 (the extrapolation of the year's change
 /// and the final extrapolation; world-breaking; was 0xE116_EDA5_B601_43DF) after the
 /// other tests passed and the images of out/M4-29 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xF7F6_96AA_C106_BC13;
+/// Recorded again in ticket M4-30 (the month's hierarchy under ice, the year
+/// before's prediction of the sub-steps and the return inside BiCGSTAB:
+/// Earth's fields move within the solvers' tolerance; world-breaking; was
+/// 0xF7F6_96AA_C106_BC13) after the other tests passed and the images of out/M4-30 were
+/// viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xA9AF_0AC3_FFC0_E3C7;

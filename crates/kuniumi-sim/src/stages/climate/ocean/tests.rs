@@ -1539,4 +1539,9 @@ fn golden_fingerprint_of_earth_currents() {
 /// Recorded again in ticket M4-29 (the extrapolation of the year's change
 /// and the final extrapolation; world-breaking; was 0x9AF0_B7F6_3A23_CD00) after the
 /// other tests passed and the images of out/M4-29 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x3C08_2738_60CF_9223;
+/// Recorded again in ticket M4-30 (the month's hierarchy under ice, the year
+/// before's prediction of the sub-steps and the return inside BiCGSTAB:
+/// Earth's fields move within the solvers' tolerance; world-breaking; was
+/// 0x3C08_2738_60CF_9223) after the other tests passed and the images of out/M4-30 were
+/// viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xECBB_1A8A_AB89_7F6B;
