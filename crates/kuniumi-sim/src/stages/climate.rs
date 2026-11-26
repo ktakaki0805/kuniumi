@@ -214,7 +214,17 @@
 //! 0.1 bar and 60° on 10,000 cells 65.1 → 55.6 s (the energy balance 21.6 →
 //! 13.5 s, 51 → 17 years; the coupled loop, whose sea surface runs no
 //! partial years until ticket M4-33, 61 and 62 years) (release, this
-//! machine, one run at a time). Before the
+//! machine, one run at a time). The sea surface's partial years of ticket
+//! M4-33 ([`sea_surface`], "The periodic state") run in each counted year
+//! of the coupled loop, which takes fewer years but more time where the
+//! frozen seas are strongly coupled to the open sea: Earth on 10,000 cells
+//! 23.0 → 24.4 s (the loop 13.3 → 14.7 s, 19 → 14 years) and on 40,000
+//! 110.5 → 127.0 s (58.4 → 76.3 s, 18 → 15 years); 8-hour days at 0.1 bar
+//! and 60° on 10,000 cells 57.1 → 74.8 s (42.2 → 59.9 s, 62 → 59 years);
+//! Earth at 1,282 W/m², a snowball, 16.6 → 28.2 s (3.2 → 14.8 s, 5 → 7
+//! years); the 129 planets of the bounds tests on 1,000 cells, the whole
+//! pipeline, 77.9 → 81.2 s (release, this machine, one run at a time;
+//! follow-up M4-34). Before the
 //! sea ice: the energy balance 184 s (7 years), the coupled sea surface,
 //! winds and currents 926 s (11 years), the moisture 75 s (3 years) (ticket
 //! M4-17; 9.0 minutes with the models composed once, tickets M4-07 and

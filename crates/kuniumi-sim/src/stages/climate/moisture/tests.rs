@@ -2095,4 +2095,7 @@ fn golden_fingerprint_of_earth_moisture() {
 /// Recorded again in ticket M4-32 (the partial years of the frozen seas and
 /// the final extrapolation's second try; world-breaking; was 0x171B_26F8_77F2_93F6) after
 /// the other tests passed and the images of out/M4-32 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x1928_6849_2358_7637;
+/// Recorded again in ticket M4-33 (the partial years of the sea surface's
+/// frozen seas; world-breaking; was 0x1928_6849_2358_7637) after the other tests passed
+/// and the images of out/M4-33 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xEB81_91C2_8BD1_9D73;

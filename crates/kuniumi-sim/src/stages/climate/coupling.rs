@@ -35,9 +35,9 @@
 //!    number until the loop is relaxed, below), or after [`MAX_YEARS`]
 //!    years, and keeps year `y`; otherwise the balance step of ticket
 //!    M4-15 with this year's model, its damping, the partial years of the
-//!    model's frozen seas (ticket M4-32; none for the sea surface until
-//!    ticket M4-33) and the extrapolation of the year's change of ticket
-//!    M4-29, as in the periodic state of the energy balance
+//!    model's frozen seas (tickets M4-32 and M4-33; [`super::sea_surface`],
+//!    "The periodic state") and the extrapolation of the year's change of
+//!    ticket M4-29, as in the periodic state of the energy balance
 //!    ([`super::energy_balance`], "The periodic state", "The partial years"
 //!    and "The extrapolation"), and year `y + 1`. The first year that
 //!    settles is followed, once a run, by its step, its damping and the
@@ -201,8 +201,21 @@
 //! and 3 (corner 16 at seed 1 in 99 years), 17, 8 and 18 of them relaxed,
 //! in 1,513, 1,158 and 1,531 years summed over Earth and the 128 corners
 //! (1,516, 1,151 and 1,521 before); at seeds 4 to 8 corners 80 and 82 at
-//! seed 7 do not, as before (a scratch tool of ticket M4-29). Those that do
-//! not settle keep their last year, which [`super::Climate::warnings`]
+//! seed 7 do not, as before (a scratch tool of ticket M4-29). With the
+//! partial years of the sea surface's frozen seas (ticket M4-33) Earth's
+//! loop settles in 15 years on 40,000 cells and 14 on 10,000, 5.8 × 10⁻⁴ K
+//! and 1.6 × 10⁻⁴ K from the loop run on to 10⁻⁵ K (18 and 19 years,
+//! 9.5 × 10⁻⁵ and 7.0 × 10⁻⁵ K, with the energy balance's partial years of
+//! ticket M4-32 alone), never relaxed; of the bounds tests' planets (1,000
+//! cells) every loop settles at seeds 1, 2 and 3, 18, 8 and 18 of them
+//! relaxed (19, 8 and 20 before: corners 49 and 51 no longer at seed 3, 49
+//! at seed 1), in 1,461, 1,116 and 1,473 years summed over Earth and the 128
+//! corners (1,641, 1,248 and 1,671): corner 96 in 10 years instead of 99 at
+//! each seed, corner 64 in 15, 13 and 13 instead of 66, 49 and 62, while
+//! most corners of 400 W/m² without water (0–15 and 70–79, whose only seas,
+//! the cells at the sea level, lie under ice) take a year or two more (a
+//! scratch scan of the ticket). Those
+//! that do not settle keep their last year, which [`super::Climate::warnings`]
 //! reports; every value stays finite.
 //!
 //! # Cost

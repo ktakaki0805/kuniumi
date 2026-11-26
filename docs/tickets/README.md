@@ -153,7 +153,7 @@ parallel with later milestones.
 | [M4-31](M4-31-thin-fast-planets-sea-ice.md) | The thin, fast planets under sea ice | M4-29 |
 | [M4-32](M4-32-ice-edge-retreat.md) | The retreat of the ice edge: partial years of the frozen seas | M4-31 |
 | [M4-33](M4-33-sea-surface-partial-years.md) | Partial years of the sea surface's frozen seas | M4-32 |
-| [M4-34](M4-34-partial-years-cost.md) | The cost of the partial years where the frozen seas are strongly coupled | M4-32 |
+| [M4-34](M4-34-partial-years-cost.md) | The cost of the partial years where the frozen seas are strongly coupled | M4-32, M4-33 |
 | [M4-12](M4-12-mixed-layer.md) | Sea-surface fronts: a mixed layer under the atmosphere | M4-05 |
 | [M4-13](M4-13-latent-heat.md) | Latent heat: evaporation paid by the energy balance | M4-06 |
 | [M4-18](M4-18-climate-maps.md) | Climate maps on shared scales | M4-07 |

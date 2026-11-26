@@ -230,7 +230,11 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     // follow-up M4-29). Since the extrapolation of the year's change and the
     // final extrapolation of ticket M4-29 within 10⁻³ K again (measured
     // 8.90 × 10⁻⁵ K on 40,000 cells, 18 years, and 6.67 × 10⁻⁵ K on 10,000,
-    // 19 years).
+    // 19 years). With the partial years of the sea surface's frozen seas
+    // (ticket M4-33) 5.81 × 10⁻⁴ K on 40,000 cells, 15 years, and
+    // 1.63 × 10⁻⁴ K on 10,000, 14 years, within the bound (9.49 × 10⁻⁵ K
+    // and 18 years on 40,000 cells with the energy balance's partial years
+    // of ticket M4-32 alone).
     assert!(difference <= 1e-3, "{difference:e}");
     assert!(winds <= 2e-3);
     assert!(current_difference <= 1e-5);
@@ -389,18 +393,18 @@ fn earth_s_loop_is_never_relaxed() {
     }
 }
 
-/// Corner 64 of the bounds tests (`lib.rs`, `bound_planets`): 1,500 km,
-/// 8-hour days, a 90-day year, 400 W/m², no water, 10 bar, and the lower
-/// bound of the gravity moved just inside the bulk density of 3,000 kg/m³,
-/// as the bounds tests move it.
-fn corner_64() -> PlanetParams {
+/// Corner 97 of the bounds tests (`lib.rs`, `bound_planets`): 13,000 km,
+/// 8-hour days, a 90-day year, 400 W/m², the most water, 10 bar, and the
+/// lower bound of the gravity moved just inside the bulk density of
+/// 3,000 kg/m³, as the bounds tests move it.
+fn corner_97() -> PlanetParams {
     let mut p = PlanetParams {
-        radius_m: PlanetParams::MIN_RADIUS_M,
+        radius_m: PlanetParams::MAX_RADIUS_M,
         surface_gravity_m_s2: PlanetParams::MIN_SURFACE_GRAVITY_M_S2,
         rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
         orbital_period_s: PlanetParams::MIN_ORBITAL_PERIOD_S,
         stellar_flux_w_m2: PlanetParams::MIN_STELLAR_FLUX_W_M2,
-        ocean_volume_m3: 0.0,
+        ocean_volume_m3: PlanetParams::MAX_OCEAN_VOLUME_M3,
         surface_pressure_pa: PlanetParams::MAX_SURFACE_PRESSURE_PA,
         ..PlanetParams::earth()
     };
@@ -413,12 +417,18 @@ fn corner_64() -> PlanetParams {
 
 #[test]
 fn a_loop_that_settled_is_not_undone_by_its_final_extrapolation() {
-    // Ticket M4-29 (review): corner 64's coupled loop on the 1,000 cells of
-    // the bounds tests (seed 3) settles in year 59, and after its final
-    // extrapolation again in year 62 (a scratch run of the review). Cut at
-    // 60 years it returns year 59, settled, the same as the loop cut at 59,
-    // rather than year 60, unsettled.
-    let params = corner_64();
+    // Ticket M4-29 (review): a coupled loop that settles, is extrapolated
+    // by its final extrapolation and does not settle in the next year
+    // returns the year that settled when cut there. Corner 97's loop on the
+    // 1,000 cells of the bounds tests (seed 3) settles in year 4, changes by
+    // more than the tolerance in year 5 after its final extrapolation, and
+    // settles again in year 6 (a scratch scan of ticket M4-33 over the
+    // bounds tests' planets). Cut at 5 years it returns year 4, settled,
+    // the same as the loop cut at 4, rather than year 5, unsettled. Until
+    // ticket M4-33 the test used corner 64 (1,500 km and no water instead),
+    // which settled in year 59 and again in 62; with the partial years of
+    // the sea surface's frozen seas it settles in year 12 and again in 13.
+    let params = corner_97();
     let settings = Settings {
         cells: 1_000,
         allow_partial: true,
@@ -441,15 +451,18 @@ fn a_loop_that_settled_is_not_undone_by_its_final_extrapolation() {
             },
         )
     };
-    let cut = run(60);
+    let cut = run(5);
     let t = &cut.sea_surface.temperature;
     println!(
-        "cut at 60: {} years, change {:e} K, converged {}",
+        "cut at 5: {} years, change {:e} K, converged {}",
         t.years, t.change_k, t.converged
     );
     assert!(t.converged);
-    assert_eq!(t.years, 59);
-    assert!(cut == run(59));
+    assert_eq!(t.years, 4);
+    assert!(cut == run(4));
+    let whole = run(MAX_YEARS);
+    assert!(whole.sea_surface.temperature.converged);
+    assert_eq!(whole.sea_surface.temperature.years, 6);
 }
 
 #[test]

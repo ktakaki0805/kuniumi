@@ -1316,6 +1316,24 @@ section: every change after which an existing seed produces a different world
   settles (`FINAL_EXTRAPOLATION_TRIES` = 2), in both drivers: with the
   partial years Earth's last two changes were less often parallel, and a run
   stopped at the tolerance lay up to 1.2 × 10⁻³ K from its state.
+- The sea surface runs the partial years of its frozen seas too
+  (`sea_surface`, "The periodic state"; M4-33), in its own periodic state and
+  in the coupled loop of the Climate stage: each sub-step of a partial year
+  is the sea surface's restricted to the frozen seas' rows
+  (`SeaSurfaceModel::frozen_substep`: the other cells' values in the
+  diffusion, in the water their currents bring in and in the return of
+  their upwelled heat; the frozen seas' own currents and upwelling in the
+  matrix, the return of their own heat as a rank-one term), and the other
+  cells answer through the sea surface's annual operator. The 8-hour planet
+  at 0.1 bar and 60° (10,000 cells, seed 1) has its sea surface periodic in
+  33 years instead of 84, back in its test; Earth's sea surface in 15 years
+  on 40,000 cells, 3.4 × 10⁻⁵ K from its state (16 and 1.05 × 10⁻⁴ K), and
+  its coupled loop in 15 instead of 18, 5.8 × 10⁻⁴ K from its fixed point
+  (9.5 × 10⁻⁵ K; bound 10⁻³ K); every loop of the bounds tests settles, in
+  fewer years summed (corner 96 in 10 instead of 99). The Climate stage
+  takes longer where the frozen seas are strongly coupled to the open sea:
+  Earth on 40,000 cells 110.5 → 127.0 s, a snowball (Earth at 1,282 W/m²,
+  10,000 cells) 16.6 → 28.2 s (follow-up M4-34).
 
 ### Removed
 
@@ -1444,6 +1462,22 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-33: every world with a sea under full ice in its sea surface's year
+  (the partial years of the sea surface's frozen seas, in its periodic state
+  and in the coupled loop) ends its coupled climate elsewhere within its
+  tolerance: Earth's world of 10,000 cells
+  moves by at most 2.2 × 10⁻⁴ K in its monthly temperatures,
+  3.7 × 10⁻⁵ m/s in its winds, 1.1 × 10⁻⁷ m/s in its currents and
+  2 × 10⁻⁵ of its monthly precipitation. Where a planet has several stable
+  periodic states its sea surface may settle on another: the 8-hour planet
+  at 0.1 bar and 60° (10,000 cells, seed 1) on the classes of seas of the
+  step alone but for a spot at the edge of its frozen band (4 cells' annual
+  means more than 1 K warmer, up to 1.45 K). The golden values of the sea
+  surface, the moisture, the Climate stage's 30 fields and the CLI's
+  world's 30 climate fields are recorded again; the energy balance, the
+  circulation and the currents of its state, the relaxed loop, the hottest
+  orbit, the other 16 fields, the sea level and the erosion's are
+  unchanged.
 - M4-32: every world with a sea under full ice in its energy balance's
   year (the partial years of its frozen seas), and every world whose final
   extrapolation of a periodic state was refused (tried again a year later),

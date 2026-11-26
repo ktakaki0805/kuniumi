@@ -512,8 +512,11 @@
 //! others' shifted end. A partial year costs about the frozen seas' share of
 //! a year. At a periodic state a frozen sea's partial year is its year, so
 //! the answer is 0 and the fixed point is kept; a planet without seas under
-//! full ice runs none, and the sea surface runs none until ticket M4-33
-//! (`Seasons::partial_years`). Measured (release, 10,000 cells): those
+//! full ice runs none. The sea surface runs them too, with its own frozen
+//! sub-step and its annual operator, in its periodic state and in the
+//! coupled loop of the Climate stage (ticket M4-33; [`super::sea_surface`],
+//! "The periodic state"; `Seasons::partial_years`). Measured (release,
+//! 10,000 cells): those
 //! planets periodic in 20, 17 and 16 years at seed 1 (17, 15 and 12 at
 //! seed 2; 23, 23 and 17 at seed 3), on 2,000 cells in 14, 13 and 13; 12 h
 //! at 0.3 bar and 60° in 19 years instead of 37, 24 h at 0.5 atm and 90°
@@ -714,8 +717,9 @@
 //! their bounds of ticket M4-15 again; one limit remained (accepted with the
 //! owner in tickets M4-29 and M4-31), which the partial years of ticket
 //! M4-32 (above) take from the energy balance (those planets periodic in 20,
-//! 17 and 16 years on 10,000 cells); the sea surface's own run of the 60°
-//! planet below runs no partial years until ticket M4-33:
+//! 17 and 16 years on 10,000 cells) and those of ticket M4-33 from the sea
+//! surface (the 60° planet's own run below in 33 years); the coupled loop
+//! keeps it:
 //!
 //! - The planets of 8-hour days and 0.1 bar take longer than before the sea
 //!   ice: on 10,000 cells 65 years at 45°, 51 at 60° and 33 at 90° with the
@@ -736,11 +740,14 @@
 //!   diverged on some planet or seed; a warm start with less ice changed
 //!   which periodic state the planets reach (the 60° planet without most of
 //!   its frozen equatorial band). The sea surface's own run of 8 h at
-//!   0.1 bar and 60° on 10,000 cells, from its own warm start, takes 93
-//!   years; the coupled loop of the Climate stage, which starts the sea
-//!   surface from the same warm start under the circulation of the energy
-//!   balance's state, settled in 61 years, unrelaxed (review of ticket
-//!   M4-31).
+//!   0.1 bar and 60° on 10,000 cells, from its own warm start, took 93
+//!   years (84 with the winds of the energy balance's partial years, 33
+//!   with its own since ticket M4-33); the coupled loop of the Climate
+//!   stage, which starts the sea surface from the same warm start under the
+//!   circulation of the energy balance's state, settled in 61 years,
+//!   unrelaxed (review of ticket M4-31), and with the sea surface's partial
+//!   years in 59, relaxed from year 12 (62 and unrelaxed before; ticket
+//!   M4-33): the winds of each year's temperatures still move its edge.
 //!
 //! # Earth calibration
 //!
@@ -865,7 +872,10 @@
 //!   8-hour planet at 0.1 bar and 60° 21.6 → 13.5 s; a snowball (Earth at
 //!   1,282 W/m², 10,000 cells, 7,089 frozen seas) 2.2 → 12.4 s, 7 years
 //!   instead of 5, its partial years each nearly a whole year (release,
-//!   this machine).
+//!   this machine). The sea surface's partial years of ticket M4-33 cost
+//!   the coupled loop of the Climate stage as much: Earth's on 40,000 cells
+//!   58.4 → 76.3 s in 15 years instead of 18, the snowball's 3.2 → 14.8 s
+//!   in 7 instead of 5 ([`super`], "Cost"; follow-up M4-34).
 //!
 //! Everything runs sequentially over the cells in index order; the one
 //! transcendental function, the exponential of [`EnergyBalance::memory`],
@@ -2663,8 +2673,8 @@ pub(crate) struct FrozenStep<'a> {
 }
 
 /// A model whose frozen seas run partial years ([`run_partial_years`]; module
-/// documentation, "The partial years"): the energy balance (ticket M4-32);
-/// the sea surface from ticket M4-33.
+/// documentation, "The partial years"): the energy balance (ticket M4-32)
+/// and the sea surface (`SeaSurfaceModel::frozen_substep`, ticket M4-33).
 pub(crate) trait FrozenSeasons {
     /// The model's energy balance, which says which seas are frozen.
     fn energy_balance(&self) -> &EnergyBalance;
@@ -2922,8 +2932,8 @@ pub(crate) trait Seasons {
     /// after a year whose sub-steps started at `record.0` and which ended at
     /// `record.1`, on the next start `next` that its balance step and
     /// damping gave, in place; the partial years run. None by default, for
-    /// a model without a frozen sub-step (the sea surface until ticket
-    /// M4-33).
+    /// a model without a frozen sub-step (the tests' own models; the energy
+    /// balance and the sea surface run theirs, tickets M4-32 and M4-33).
     fn partial_years(
         &self,
         _annual: &Multigrid,
