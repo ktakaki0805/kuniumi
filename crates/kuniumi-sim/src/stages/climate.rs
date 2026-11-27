@@ -28,8 +28,12 @@
 //! sea-surface temperature, the energy balance with the heat carried by
 //! those currents and taken by coastal upwelling under the monthly wind
 //! stress, [`sea_surface::monthly_sea_surface_temperature`] (ticket
-//! M4-05); and the monthly precipitation, evaporation and column water
-//! vapour, the vapour carried by the surface winds, evaporated from the sea
+//! M4-05), which can also give the sea a mixed layer of its own under the
+//! air, so that the fronts of the currents and of upwelling stay sharp
+//! ([`sea_surface::SeaSurfaceParams::with_mixed_layer`], ticket M4-12; not
+//! yet in the stage, ticket M4-35); and the monthly precipitation,
+//! evaporation and column water vapour, the vapour carried by the surface
+//! winds, evaporated from the sea
 //! and recycled over land, raining where the column exceeds its share of
 //! saturation, where the wind converges and where it rises on slopes,
 //! [`moisture::monthly_moisture`] (ticket M4-06). The diffusion of the

@@ -97,6 +97,24 @@ pub(crate) fn sea_model(
     sea_level: f64,
     temperature: &Temperature,
 ) -> SeaSurfaceModel {
+    sea_model_with(
+        params,
+        grid,
+        (heights, sea_level),
+        temperature,
+        &SeaSurfaceParams::earth(),
+    )
+}
+
+/// [`sea_model`] with the sea surface's parameters `sea` (the mixed layer
+/// of ticket M4-12, [`SeaSurfaceParams::with_mixed_layer`]).
+pub(crate) fn sea_model_with(
+    params: &PlanetParams,
+    grid: &SphereGrid,
+    (heights, sea_level): (&[f64], f64),
+    temperature: &Temperature,
+    sea: &SeaSurfaceParams,
+) -> SeaSurfaceModel {
     let circulation = monthly_circulation(params, grid, temperature);
     let currents = ocean_currents(params, grid, heights, sea_level, &circulation, temperature);
     let balance = EnergyBalance::new(
@@ -108,14 +126,13 @@ pub(crate) fn sea_model(
         &monthly_zenith_cosine(params, grid),
     );
     let ocean_params = OceanParams::for_planet(params);
-    let sea = SeaSurfaceParams::earth();
     let stress = monthly_wind_stress(&ocean_params, &circulation, &temperature.sea_level_k);
     let upwelling: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
-        coastal_upwelling_m3_s(&sea, &ocean_params, grid, balance.ocean(), &stress[k])
+        coastal_upwelling_m3_s(sea, &ocean_params, grid, balance.ocean(), &stress[k])
     });
     SeaSurfaceModel::new(
         balance,
-        &sea,
+        sea,
         grid,
         params.radius_m,
         &currents.transport_m3_s,

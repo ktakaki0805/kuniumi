@@ -1,0 +1,565 @@
+//! The mixed layer under the air (ticket M4-12): the sub-step, the month,
+//! the start and the balance step of the sea surface with two nodes per
+//! ocean cell (the parent module's documentation, "The mixed layer").
+//!
+//! The state of a sea surface with a mixed layer holds `n + m` values: the
+//! `n` cells in index order (the surface node of an ocean cell, its mixed
+//! layer or, under full ice, its ice surface; the one node of a land cell),
+//! then the air nodes of the `m` ocean cells in the cells' order. Its
+//! matrices are those of the single layer's sub-step with the air nodes
+//! added: the diffusion between the nodes that diffuse (the air nodes and
+//! land), the air–sea coupling `a γ` between each surface node and its air
+//! node, and the upwind advection between the surface nodes.
+
+use kuniumi_math::units::ZERO_CELSIUS_K;
+
+use super::{
+    IcedSystem, SOLVER_MAX_ITERATIONS, SOLVER_TOLERANCE, SeaSurfaceBudget, SeaSurfaceModel,
+};
+use crate::multigrid::{self, Multigrid};
+use crate::operators::Solve;
+use crate::sparse::SparseMatrix;
+use crate::stages::climate::energy_balance::{
+    self, ENTHALPY_ITERATIONS, Piece, SUBSTEPS_PER_MONTH,
+};
+use crate::stages::climate::insolation::MONTHS;
+
+/// The air node of a land cell: none.
+const NO_AIR: u32 = u32::MAX;
+
+/// The nodes of the two layers and their coupling.
+#[derive(Clone, Debug)]
+struct Layout {
+    /// `γ` (W m⁻² K⁻¹).
+    coupling_w_m2_k: f64,
+    /// The air node of each cell, [`NO_AIR`] on land.
+    air: Vec<u32>,
+    /// The cell of each air node, in order: node `n + k` is the air above
+    /// cell `cells_of_air[k]`.
+    cells_of_air: Vec<u32>,
+}
+
+impl Layout {
+    /// The nodes of the cells `ocean` (one per cell, one more per ocean
+    /// cell) with the coupling `γ`.
+    fn new(ocean: &[bool], coupling_w_m2_k: f64) -> Self {
+        let n = ocean.len();
+        let mut air = vec![NO_AIR; n];
+        let mut cells_of_air = Vec::new();
+        for (i, &sea) in ocean.iter().enumerate() {
+            if sea {
+                // At most `MAX_CELLS` cells: n + m fits a u32.
+                air[i] = (n + cells_of_air.len()) as u32;
+                cells_of_air.push(i as u32);
+            }
+        }
+        Self {
+            coupling_w_m2_k,
+            air,
+            cells_of_air,
+        }
+    }
+
+    /// The number of nodes, `n + m`.
+    fn len(&self) -> usize {
+        self.air.len() + self.cells_of_air.len()
+    }
+
+    /// The air node of cell `i`, none on land.
+    fn air_of(&self, i: usize) -> Option<usize> {
+        let k = self.air[i];
+        (k != NO_AIR).then_some(k as usize)
+    }
+
+    /// The node through which cell `j` diffuses: its air node over the
+    /// ocean, itself on land.
+    fn diffusing(&self, j: usize) -> usize {
+        self.air_of(j).unwrap_or(j)
+    }
+
+    /// The operator of the two layers of `model` without the masses: at the
+    /// air node of an ocean cell and at a land cell the diffusion `D w_ij`
+    /// towards each neighbour's diffusing node ([`Self::diffusing`]), with
+    /// `factors` multiplied by the harmonic mean of the two cells' shares of
+    /// the transport under the winter inversion (as the single layer's
+    /// `operator_with`); between the surface and the air node of an ocean
+    /// cell the coupling `a γ`; and, with `advect`, the upwind advection
+    /// between the surface nodes, with that of the water of the cells
+    /// `frozen` (at `T_fz` under their ice) taken out of the matrix as the
+    /// single layer does.
+    fn operator_with(
+        &self,
+        model: &SeaSurfaceModel,
+        frozen: &[bool],
+        factors: Option<&[f64]>,
+        advect: bool,
+    ) -> SparseMatrix {
+        let balance = &model.balance;
+        let n = balance.len();
+        let d = balance.params().diffusion_w_m2_k;
+        let laplacian = balance.laplacian();
+        let areas = balance.areas_sr();
+        let ocean = balance.ocean();
+        let mut diagonal = vec![0.0; self.len()];
+        let mut rows: Vec<Vec<(u32, f64)>> = vec![Vec::new(); self.len()];
+        for i in 0..n {
+            let w = laplacian.weights(i as u32);
+            // The diffusion of the cell's diffusing node.
+            let mut sum = 0.0;
+            let mut row = Vec::with_capacity(w.len() + 1);
+            for (s, k) in (model.offsets[i] as usize..model.offsets[i + 1] as usize).enumerate() {
+                let j = model.neighbors[k] as usize;
+                let conductance = match factors {
+                    None => d * w[s],
+                    Some(g) => {
+                        let (gi, gj) = (g[i], g[j]);
+                        d * w[s] * (2.0 * gi * gj / (gi + gj))
+                    }
+                };
+                sum += conductance;
+                // At most `MAX_CELLS` cells: every node fits a u32.
+                row.push((self.diffusing(j) as u32, -conductance));
+            }
+            if ocean[i] {
+                let a = self.air[i] as usize;
+                let exchange = areas[i] * self.coupling_w_m2_k;
+                row.push((i as u32, -exchange));
+                row.sort_by_key(|e| e.0);
+                diagonal[a] = sum + exchange;
+                rows[a] = row;
+                // The surface node: the coupling and the advection.
+                let mut diag = exchange;
+                let mut surface = Vec::with_capacity(w.len() + 1);
+                if advect {
+                    for k in model.offsets[i] as usize..model.offsets[i + 1] as usize {
+                        let q = model.advection[k];
+                        let j = model.neighbors[k];
+                        if q > 0.0 {
+                            if !frozen[i] {
+                                diag += q;
+                            }
+                        } else if q < 0.0 && !frozen[j as usize] {
+                            surface.push((j, q));
+                        }
+                    }
+                }
+                surface.push((a as u32, -exchange));
+                surface.sort_by_key(|e| e.0);
+                diagonal[i] = diag;
+                rows[i] = surface;
+            } else {
+                row.sort_by_key(|e| e.0);
+                diagonal[i] = sum;
+                rows[i] = row;
+            }
+        }
+        SparseMatrix::from_rows(diagonal, &rows)
+    }
+}
+
+/// What the mixed layer adds to the sea surface, computed once
+/// ([`SeaSurfaceModel::new`]).
+#[derive(Clone, Debug)]
+pub(super) struct TwoLayer {
+    /// The nodes and the coupling.
+    layout: Layout,
+    /// The operator of open water without the winter inversion: the
+    /// diffusion, the air–sea coupling and the advection, without the
+    /// masses (`Layout::operator_with`).
+    operator: SparseMatrix,
+    /// The masses of open water and land per node: `a ((C_ocean −
+    /// C_air)/Δt + B)` at a surface node, `a C_air/Δt` at an air node,
+    /// `a (C/Δt + B)` on land.
+    step_mass: Vec<f64>,
+    /// The smoothed aggregation of the symmetric sub-step matrix of open
+    /// water (the operator without the advection, with the masses): the
+    /// prolongators of every hierarchy of the two layers.
+    symmetric: Multigrid,
+    /// The hierarchy of the sub-step matrix of open water with the
+    /// advection and the annual-mean upwelling, with the prolongators of
+    /// `symmetric`: the preconditioner of the months' sub-steps of open
+    /// water.
+    step_multigrid: Multigrid,
+    /// The share of the returned heat of each node (`s_i` at the surface
+    /// nodes of the ocean, 0 at the air nodes and on land).
+    share: Vec<f64>,
+}
+
+impl TwoLayer {
+    /// The two layers of the sea surface `model` (its single layer built)
+    /// with the air–sea coupling `γ` (finite, positive).
+    pub(super) fn new(model: &SeaSurfaceModel, coupling_w_m2_k: f64) -> Self {
+        let balance = &model.balance;
+        let n = balance.len();
+        let ocean = balance.ocean();
+        let layout = Layout::new(ocean, coupling_w_m2_k);
+        let p = balance.params();
+        let (b, dt) = (p.olr_slope_w_m2_k, balance.substep_s());
+        let c_air = p.land_heat_capacity_j_m2_k;
+        let areas = balance.areas_sr();
+        let capacities = balance.heat_capacity_j_m2_k();
+        let mut step_mass = Vec::with_capacity(layout.len());
+        for i in 0..n {
+            step_mass.push(if ocean[i] {
+                areas[i] * ((capacities[i] - c_air) / dt + b)
+            } else {
+                areas[i] * (capacities[i] / dt + b)
+            });
+        }
+        for &i in &layout.cells_of_air {
+            step_mass.push(areas[i as usize] * (c_air / dt));
+        }
+        let mut share = model.share.clone();
+        share.resize(layout.len(), 0.0);
+        let no_cell = vec![false; n];
+        let operator = layout.operator_with(model, &no_cell, None, true);
+        let symmetric = Multigrid::new(with_masses(
+            &layout.operator_with(model, &no_cell, None, false),
+            &step_mass,
+            None,
+        ));
+        let mut mean_u = model.mean_upwelling_coupling.clone();
+        mean_u.resize(layout.len(), 0.0);
+        let step_multigrid = Multigrid::with_prolongators_of(
+            with_masses(&operator, &step_mass, Some(&mean_u)),
+            &symmetric,
+        );
+        Self {
+            layout,
+            operator,
+            step_mass,
+            symmetric,
+            step_multigrid,
+            share,
+        }
+    }
+
+    /// The number of nodes, `n + m`.
+    pub(super) fn len(&self) -> usize {
+        self.layout.len()
+    }
+
+    /// The air node of cell `i`, none on land.
+    pub(super) fn air_of(&self, i: usize) -> Option<usize> {
+        self.layout.air_of(i)
+    }
+}
+
+/// The matrix of `operator` with the masses `mass` and the couplings `u`
+/// (per node, none for 0) added to its diagonal.
+fn with_masses(operator: &SparseMatrix, mass: &[f64], u: Option<&[f64]>) -> SparseMatrix {
+    let base = operator.diagonal();
+    operator.with_diagonal(
+        (0..base.len())
+            .map(|k| match u {
+                Some(u) => base[k] + mass[k] + u[k],
+                None => base[k] + mass[k],
+            })
+            .collect(),
+    )
+}
+
+impl SeaSurfaceModel {
+    /// The two layers; panics on a single layer.
+    fn two(&self) -> &TwoLayer {
+        self.two_layer
+            .as_ref()
+            .expect("the sea surface has a mixed layer")
+    }
+
+    /// One sub-step of the two layers of month `month` from the state
+    /// `state_k` (K, `n + m` values), in place, under `insolation_w_m2`
+    /// (W/m², one per cell): the parent module's "The mixed layer", Newton's
+    /// method on the surface nodes' pieces of the enthalpy and the state of
+    /// their water as the single layer's, from the pieces of `guess` where
+    /// they differ from the start's, the month's hierarchy under ice or the
+    /// winter inversion in `system`.
+    pub(super) fn step_two_layer(
+        &self,
+        month: usize,
+        state_k: &mut [f64],
+        insolation_w_m2: &[f64],
+        (system, guess): (&mut Option<IcedSystem>, Option<&[f64]>),
+    ) -> SeaSurfaceBudget {
+        let two = self.two();
+        let n = self.len();
+        let total = two.len();
+        assert_eq!(state_k.len(), total, "one temperature per node");
+        assert_eq!(insolation_w_m2.len(), n, "one insolation per cell");
+        let balance = &self.balance;
+        let p = balance.params();
+        let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
+        let c_air = p.land_heat_capacity_j_m2_k;
+        let dt = balance.substep_s();
+        let areas = balance.areas_sr();
+        let ocean = balance.ocean();
+        let u = &self.upwelling_coupling[month];
+        let t_fz = self.params.freezing_temperature_k;
+        let albedos = balance.albedos(month, &state_k[..n]);
+        let mut absorbed = Vec::with_capacity(n);
+        for i in 0..n {
+            absorbed.push(insolation_w_m2[i] * (1.0 - albedos[i]));
+        }
+        let before = state_k.to_vec();
+        let factors = balance.inversion_factors(&before[..n], &absorbed);
+        let frozen_into = |t: &[f64], out: &mut Vec<bool>| {
+            out.clear();
+            out.extend((0..n).map(|i| ocean[i] && t[i] < t_fz));
+        };
+        let mut start = Vec::with_capacity(n);
+        balance.pieces_into(&before[..n], &mut start);
+        let mut pieces = start.clone();
+        let mut frozen = Vec::with_capacity(n);
+        frozen_into(&before[..n], &mut frozen);
+        let (mut next_pieces, mut next_frozen) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        if let Some(guess) = guess {
+            assert_eq!(guess.len(), total, "one guess per node");
+            balance.pieces_into(&guess[..n], &mut next_pieces);
+            frozen_into(&guess[..n], &mut next_frozen);
+            if next_pieces != pieces || next_frozen != frozen {
+                core::mem::swap(&mut pieces, &mut next_pieces);
+                core::mem::swap(&mut frozen, &mut next_frozen);
+                state_k.copy_from_slice(guess);
+            }
+        }
+        let returns = self.returns_heat(u);
+        let mut rhs = vec![0.0; total];
+        let mut couplings = vec![0.0; total];
+        let mut masses = vec![0.0; total];
+        let mut iterations = 0;
+        let (solve, settled) = loop {
+            iterations += 1;
+            let any_frozen = frozen.iter().any(|&f| f);
+            let plain =
+                factors.is_none() && !any_frozen && pieces.iter().all(|&q| q == Piece::Open);
+            let mut coupled = 0.0;
+            for i in 0..n {
+                couplings[i] = if frozen[i] { 0.0 } else { u[i] };
+                coupled += couplings[i];
+                let c = balance.capacity_in(i, pieces[i]);
+                let stored =
+                    balance.storage_term(i, (start[i], before[i]), (pieces[i], state_k[i]), c);
+                if ocean[i] {
+                    // The surface node holds the enthalpy less the column of
+                    // air (the parent module's "The mixed layer").
+                    let c_o = c - c_air;
+                    masses[i] = areas[i] * (c_o / dt + b);
+                    rhs[i] = areas[i]
+                        * ((stored - c_air * before[i]) / dt + absorbed[i] - a
+                            + b * ZERO_CELSIUS_K)
+                        + couplings[i] * t_fz;
+                    if any_frozen {
+                        rhs[i] += self.frozen_inflow(i, &frozen);
+                    }
+                    let k = two.layout.air[i] as usize;
+                    masses[k] = two.step_mass[k];
+                    rhs[k] = areas[i] * (c_air * before[k] / dt);
+                } else {
+                    masses[i] = two.step_mass[i];
+                    rhs[i] = areas[i] * (stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K);
+                }
+            }
+            if returns {
+                let returned = coupled * t_fz;
+                for (r, s) in rhs.iter_mut().zip(&two.share) {
+                    *r -= s * returned;
+                }
+            }
+            let solve = if plain {
+                let matrix = with_masses(&two.operator, &masses, Some(&couplings));
+                two_layer_solve(
+                    (&matrix, &two.step_multigrid),
+                    (returns, &two.share, &couplings),
+                    &rhs,
+                    state_k,
+                )
+            } else {
+                let decoupled = factors.is_some();
+                let same = |s: &IcedSystem| {
+                    !decoupled && !s.decoupled && s.pieces == pieces && s.frozen == frozen
+                };
+                let mut own = None;
+                if !system.as_ref().is_some_and(same) {
+                    let operator =
+                        two.layout
+                            .operator_with(self, &frozen, factors.as_deref(), true);
+                    let matrix = with_masses(&operator, &masses, Some(&couplings));
+                    if system.is_none() {
+                        *system = Some(IcedSystem {
+                            pieces: pieces.clone(),
+                            frozen: frozen.clone(),
+                            decoupled,
+                            multigrid: Multigrid::with_prolongators_of(matrix, &two.symmetric),
+                        });
+                    } else {
+                        own = Some(matrix);
+                    }
+                }
+                let kept = &system.as_ref().expect("the system was just made").multigrid;
+                let matrix = own.as_ref().unwrap_or(kept.matrix());
+                two_layer_solve(
+                    (matrix, kept),
+                    (returns, &two.share, &couplings),
+                    &rhs,
+                    state_k,
+                )
+            };
+            balance.pieces_into(&state_k[..n], &mut next_pieces);
+            frozen_into(&state_k[..n], &mut next_frozen);
+            if next_pieces == pieces && next_frozen == frozen {
+                break (solve, true);
+            }
+            if iterations >= ENTHALPY_ITERATIONS {
+                break (solve, false);
+            }
+            core::mem::swap(&mut pieces, &mut next_pieces);
+            core::mem::swap(&mut frozen, &mut next_frozen);
+        };
+        let (mut area, mut gained, mut emitted, mut stored) = (0.0, 0.0, 0.0, 0.0);
+        let (mut upwelled, mut exchanged) = (0.0, 0.0);
+        for i in 0..n {
+            let s = areas[i];
+            area += s;
+            gained += s * absorbed[i];
+            emitted += s * (a + b * (state_k[i] - ZERO_CELSIUS_K));
+            stored += s * balance.stored_j_m2(i, before[i], state_k[i]) / dt;
+            if let Some(k) = two.air_of(i) {
+                // The enthalpy of the surface node is the cell's less the
+                // column of air, which the air node holds.
+                stored +=
+                    s * (c_air * (state_k[k] - before[k]) - c_air * (state_k[i] - before[i])) / dt;
+                exchanged += s * two.layout.coupling_w_m2_k * (state_k[i] - state_k[k]);
+            }
+            upwelled += couplings[i] * (state_k[i] - t_fz);
+        }
+        debug_assert!(
+            state_k.iter().all(|t| t.is_finite()),
+            "a temperature is not finite"
+        );
+        SeaSurfaceBudget {
+            absorbed_w_m2: gained / area,
+            emitted_w_m2: emitted / area,
+            storage_w_m2: stored / area,
+            upwelling_w_m2: upwelled / area,
+            exchanged_w_m2: exchanged / area,
+            solve,
+            iterations,
+            settled,
+        }
+    }
+
+    /// Month `month` of the two layers from the state `state_k` (K, in
+    /// place), recording the starts of its sub-steps into `starts` and
+    /// predicting each sub-step's pieces from the year before's record, or
+    /// the month's sub-step before, as the single layer's
+    /// `month_recording`. Returns the month's mean of each cell (the
+    /// trapezoidal mean of the ends of its sub-steps; the surface node of an
+    /// ocean cell).
+    pub(super) fn month_two_layer(
+        &self,
+        month: usize,
+        state_k: &mut [f64],
+        insolation_w_m2: &[f64],
+        starts: &mut [Vec<f64>],
+    ) -> Vec<f64> {
+        let n = self.len();
+        let steps = SUBSTEPS_PER_MONTH;
+        let mut sum: Vec<f64> = state_k[..n].iter().map(|t| 0.5 * t).collect();
+        let mut system = None;
+        let mut previous: Option<Vec<f64>> = None;
+        for step in 0..steps {
+            let guess = energy_balance::year_before(starts, step, state_k).or_else(|| {
+                previous
+                    .as_ref()
+                    .map(|p| energy_balance::extrapolate(p, state_k))
+            });
+            if let Some(start) = starts.get_mut(step) {
+                start.clear();
+                start.extend_from_slice(state_k);
+            }
+            previous = Some(state_k.to_vec());
+            self.step_two_layer(
+                month,
+                state_k,
+                insolation_w_m2,
+                (&mut system, guess.as_deref()),
+            );
+            let weight = if step + 1 == steps { 0.5 } else { 1.0 };
+            for (s, &t) in sum.iter_mut().zip(state_k[..n].iter()) {
+                *s += weight * t;
+            }
+        }
+        sum.iter().map(|s| s / steps as f64).collect()
+    }
+
+    /// The state of the two layers with each cell at `cells_k` (K, one per
+    /// cell) and each air node at its cell's temperature.
+    pub(super) fn two_layer_state(&self, cells_k: &[f64]) -> Vec<f64> {
+        let two = self.two();
+        let mut state = cells_k.to_vec();
+        for &i in &two.layout.cells_of_air {
+            state.push(cells_k[i as usize]);
+        }
+        state
+    }
+
+    /// The balance step of the two layers (the parent module's "The
+    /// periodic state"): the single layer's on the cells, whose annual
+    /// operator is the limit `γ → ∞` of the two layers', and each air node
+    /// shifted by its cell's shift.
+    pub(super) fn balance_two_layer(
+        &self,
+        annual: &Multigrid,
+        start: &[f64],
+        state_k: &mut [f64],
+        substeps: &[Vec<f64>],
+        insolation_w_m2: &[Vec<f64>; MONTHS],
+    ) {
+        let two = self.two();
+        let n = self.len();
+        let cells: Vec<Vec<f64>> = substeps.iter().map(|s| s[..n].to_vec()).collect();
+        let mut end = state_k[..n].to_vec();
+        self.balance_step(annual, &start[..n], &mut end, &cells, insolation_w_m2);
+        for i in 0..n {
+            if let Some(k) = two.air_of(i) {
+                state_k[k] += end[i] - state_k[i];
+            }
+            state_k[i] = end[i];
+        }
+    }
+}
+
+/// Solves `matrix` (preconditioned by `multigrid`) for `rhs` from and into
+/// `values`, with the return of the upwelled heat inside BiCGSTAB as the
+/// rank-one term `−s uᵀ` where `returns` ([`multigrid::bicgstab_rank_one`],
+/// ticket M4-30), by BiCGSTAB alone otherwise.
+fn two_layer_solve(
+    (matrix, multigrid): (&SparseMatrix, &Multigrid),
+    (returns, share, couplings): (bool, &[f64], &[f64]),
+    rhs: &[f64],
+    values: &mut [f64],
+) -> Solve {
+    if returns {
+        multigrid::bicgstab_rank_one(
+            matrix,
+            multigrid,
+            (share, couplings),
+            rhs,
+            SOLVER_TOLERANCE,
+            SOLVER_MAX_ITERATIONS,
+            values,
+        )
+    } else {
+        multigrid::bicgstab(
+            matrix,
+            multigrid,
+            rhs,
+            SOLVER_TOLERANCE,
+            SOLVER_MAX_ITERATIONS,
+            values,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -658,6 +658,21 @@ section: every change after which an existing seed produces a different world
 - `multigrid::bicgstab_rank_one`: BiCGSTAB for a sparse matrix with a
   rank-one term, `(A − s uᵀ) x = b`, its products `A x − s (u · x)`,
   preconditioned by the multigrid of `A` (M4-30).
+- A mixed layer under the air for the sea surface (`sea_surface`, "The
+  mixed layer"; M4-12): with a finite air–sea coupling each ocean cell has
+  a surface node (the mixed layer or the ice's surface: sunlight, emission,
+  the enthalpy less the column of air, advection, upwelling) and an air
+  node (the column of air and the atmosphere's diffusion), coupled by
+  `γ (T_o − T_a)`, so that the fronts of the currents and of upwelling stay
+  sharp: on the Earth-parameter world (40,000 cells) the subtropical west
+  coasts are 2.2 and 3.4 K colder than the east coasts (0.8 and 1.3 K with
+  one layer) and the eastern sides of the oceans in 45–65° N 2.5 K warmer
+  (0.7 K). `SeaSurfaceParams::air_sea_coupling_w_m2_k` (`f64::INFINITY`,
+  the single layer, in `earth()`), `AIR_SEA_COUPLING_W_M2_K` (23.4 W m⁻² K⁻¹,
+  Barsugli & Battisti 1998), `with_mixed_layer`, `has_mixed_layer`;
+  `SeaSurfaceModel::state_len`, `air_node`, `state_of`;
+  `SeaSurfaceBudget::exchanged_w_m2`. The Climate stage keeps the single
+  layer (M4-35).
 
 ### Changed
 

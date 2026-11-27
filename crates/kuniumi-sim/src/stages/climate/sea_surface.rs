@@ -253,6 +253,137 @@
 //! seeds 1 to 3 (33, 19 and 28), Earth's in 15 years on 40,000 cells,
 //! 4.11 × 10⁻⁵ K from its state run to 10⁻⁶ K.
 //!
+//! # The mixed layer
+//!
+//! (Ticket M4-12; [`SeaSurfaceParams::with_mixed_layer`]. The Climate stage
+//! keeps the single layer above until ticket M4-35.) With one temperature
+//! per cell the atmosphere's diffusion acts on the sea surface at the
+//! grid's scale (the first limitation below). With a finite air–sea
+//! coupling `γ` ([`SeaSurfaceParams::air_sea_coupling_w_m2_k`]) each ocean
+//! cell has two nodes, land keeps its one:
+//!
+//! - the **surface** `T_o`, the mixed layer (under full ice the surface of
+//!   the ice): the sunlight `Q (1 − α)`, the emission `A + B (T_o − T₀)`
+//!   (Budyko's law is a fit to the surface temperature, as above), the
+//!   enthalpy of the cell less its column of air, the advection and the
+//!   upwelling with its return (above);
+//! - the **air** `T_a` above it: the column of air `C_air`, the land's heat
+//!   capacity, and the atmosphere's diffusion, with the shares of the
+//!   winter inversion of its cell;
+//! - coupled by the air–sea flux `γ (T_o − T_a)` (W/m²):
+//!
+//! ```text
+//! a_i dH_o(T_o,i)/dt = a_i [Q_i (1 − α_i) − A − B (T_o,i − T₀) − γ (T_o,i − T_a,i)]
+//!                      − advection − upwelling + return
+//! a_i C_air dT_a,i/dt = a_i γ (T_o,i − T_a,i) + D Σ_j w_ij h_ij (X_j − T_a,i)
+//! a_i C_air dT_i/dt   = a_i [Q_i (1 − α_i) − A − B (T_i − T₀)] + D Σ_j w_ij h_ij (X_j − T_i)
+//! ```
+//!
+//! the last for land, with `X_j` the air node of an ocean neighbour and the
+//! node of a land one, and `h_ij` the harmonic mean of the two cells' shares
+//! of the transport under the winter inversion (above). `H_o(T) = H(T) − C_air (T − T_m)`: its slope is the
+//! mixed layer's `C_ocean − C_air = ρ_w c_w h` (Earth 3.07 × 10⁸ J m⁻² K⁻¹)
+//! in open water, `L_ice / (T_m − T_fz)` (2.11 × 10⁸) on the sea's ramp and
+//! 0 under full ice, where the surface of the ice holds no heat and its row
+//! keeps `B + γ` on the diagonal. The two nodes together hold the cell's
+//! heat capacity of the single layer, so as `γ → ∞` the model is the single
+//! layer (`γ` = 10⁵ W m⁻² K⁻¹: within 0.006 K of it on 2,000 cells), and in
+//! a uniform state `T_a = T_o`: the layers differ only where heat is carried.
+//! Over scales larger than `R √(D/γ)`, about 1,000 km on Earth, the air
+//! follows the sea and the transport is the single layer's; below it an
+//! anomaly of the sea surface is damped by `γ + B` instead of by the
+//! diffusion at the grid's scale (thousands of W m⁻² K⁻¹ a cell on 40,000
+//! cells), so fronts and coastal bands stay sharp.
+//!
+//! `γ` = 23.4 W m⁻² K⁻¹ ([`SeaSurfaceParams::AIR_SEA_COUPLING_W_M2_K`])
+//! is the coefficient of the ocean's equation of the coupled energy-balance
+//! model of J. J. Barsugli & D. S. Battisti (1998, "The basic effects of
+//! atmosphere–ocean thermal coupling on midlatitude variability", J. Atmos.
+//! Sci. 55, 477–493, Table 1 and Appendix A): the linearised sensible and
+//! latent heat flux per kelvin of air–sea difference, 20 W m⁻² K⁻¹, "a
+//! representative midlatitude value", and the longwave exchange
+//! `4 ε_a σ T̄_a³` with `ε_a` = 0.76 and `T̄_a` = 270 K (their heat capacity
+//! of a column of air, 10⁷ J m⁻² K⁻¹, is this model's `C_air`). Not their
+//! emission from the air: in the mean state a sea that absorbs about
+//! 200 W/m² would then be `200/γ` ≈ 8 K warmer than its air. A larger
+//! coefficient (the climatological restoring of R. L. Haney 1971, "Surface
+//! thermal boundary condition for ocean circulation models", J. Phys.
+//! Oceanogr. 1, 241–248, of which reanalyses give about 65–80 W m⁻² K⁻¹)
+//! weakens the fronts; a smaller one sharpens them but moves the
+//! calibration and leaves sub-steps unsettled (ticket M4-12, prototype:
+//! `γ` = 50 and 10).
+//!
+//! **Time stepping.** One block system a sub-step, as the single layer's,
+//! of `n + m` unknowns (the cells, then the air nodes of the `m` ocean
+//! cells in their order; [`SeaSurfaceModel::state_len`],
+//! [`SeaSurfaceModel::air_node`]): the surface row `a (c_o/Δt + B + γ) +
+//! outflow + u` on the diagonal with `−a γ` towards its air node and the
+//! upwind inflow, the air row `a (C_air/Δt + γ) + Σ D w h` with `−a γ`
+//! towards its surface and `−D w h` towards its neighbours' diffusing
+//! nodes. Newton's method on the surface nodes' pieces and the state of
+//! their water is the single layer's (its storage term less `C_air T`);
+//! the return of the upwelled heat is the rank-one term of
+//! [`crate::multigrid::bicgstab_rank_one`] in every sub-step. The
+//! preconditioner is the smoothed aggregation of the symmetric sub-step
+//! matrix of open water of the two layers, its prolongators carrying the
+//! months' matrices with the advection and those of the iterations under
+//! ice or the winter inversion (the month's first kept for the month, as
+//! above). A month's mean of a cell is its surface node's (the sea-surface
+//! temperature, or the ice's surface under full ice; on land its node), so
+//! [`Temperature`], the circulation, the moisture and the outputs keep their
+//! meaning; the air nodes are internal state.
+//!
+//! **The periodic state** keeps the single layer's machinery per cell: the
+//! warm start is the single layer's, each air node at its cell's
+//! temperature ([`SeaSurfaceModel::state_of`]); the balance step is the
+//! single layer's on the cells, whose annual operator `B a + D L + q + ū`
+//! is the limit `γ → ∞` of the two layers', and shifts each air node with
+//! its cell (a periodic state still gives a shift of 0, so the step does
+//! not move the fixed points); the step's damping and the extrapolations
+//! act on the whole state, each node by its own drift, so that an air
+//! node's shift may be damped apart from its cell's (the air follows its
+//! sea within days).
+//! The partial years of the frozen seas (above) are not run: with the
+//! other cells held, the surface of a sea, coupled to the air only through
+//! `γ`, can freeze or melt with its own ice–albedo feedback (the albedo of
+//! full ice takes about 70 W/m² of sunlight, more than `γ + B` times the
+//! sea's ramp of 1.8 K), and on Earth's world of 10,000 cells the frozen
+//! seas' partial years moved the edge of the ice by a cell a partial year
+//! for ten partial years in each counted year, whose changes stayed near
+//! 20 K for 100 years. Without them Earth's sea surface with the mixed
+//! layer is periodic in 18 years on 40,000 cells and on 10,000 (15 and 14
+//! with one layer), and the planets of 8-hour days at 0.1 bar and of a
+//! water world on 2,000 cells in 21 and 17 years (12 and 22 with the
+//! partial years; ticket M4-12, release).
+//!
+//! **Measured** (ticket M4-12, release; the Earth-parameter world of seed 1
+//! with the winds and currents of the energy balance alone, 40,000 cells;
+//! the single layer in brackets): the eastern-boundary seas (the west
+//! coasts of the continents) less the western-boundary seas, annual water
+//! temperature, −2.20 K in 15–30° N (−0.76 K) and −3.36 K in 15–30° S
+//! (−1.33 K), +2.50 K in 45–65° N (+0.69 K) and +5.10 K in 45–65° S
+//! (+2.58 K) (observed in the subtropics 4–8 K, which the weak gyres and
+//! the missing cold tongue keep out of reach); on 10,000 cells −2.08,
+//! −3.47, +2.97 and +6.97 K. Cold bands one or two cells wide hug the west
+//! coasts at 10–35°, the western boundary currents leave the east coasts
+//! as warm tongues at 35–50° with cold subpolar water just poleward of
+//! them, and the open ocean keeps its broad pattern; the annual sea is up
+//! to 11.7 K colder than the single layer's at the upwelling coasts and
+//! 8.7 K warmer at the boundary currents, about 1 K warmer over the
+//! subtropical gyres. The sea is 1–3 K warmer than its air over the
+//! tropical and subtropical oceans, whose heat the atmosphere carries
+//! polewards, and colder over the frozen seas; the annual `T_o − T_a`
+//! spans −11.3 K (upwelling) to +8.6 K (the boundary currents). The mean
+//! surface temperature is 288.27 K (287.90 K), the `P₂` coefficient
+//! −28.81 K (−28.37 K: the atmosphere now needs an air–sea difference to
+//! take up the tropics' heat), every 10° band within 4.54 K of North &
+//! Coakley's fit, with the single layer's `A` and `D`; continental
+//! interiors swing 4.1 to 5.4 times as much as the open ocean in 30–60°
+//! (3.5 to 4.8). The frozen ocean north of 70° N swings by 37.1 K (33.5 K;
+//! below, "Limitations"). A year from the warm start takes 7.20 s on
+//! 40,000 cells and 1.15 s on 10,000 (4.69 and 1.04 s), the periodic state
+//! 92.9 and 16.8 s (52.8 and 10.3 s): 1.6 to 1.8 times the single layer.
+//!
 //! # Calibration
 //!
 //! `D` of the energy balance alone stands for the heat carried by the
@@ -310,8 +441,19 @@
 //!   band. With the sea ice (ticket M4-11) the eastern sides of the
 //!   oceans in 45–65° N are only about 0.5 K warmer than the western
 //!   sides (1.8 K before, when the western sides' water cooled below its
-//!   freezing point). A mixed layer with its own temperature under the
-//!   atmosphere would keep sharp fronts (follow-up ticket M4-12).
+//!   freezing point). The mixed layer under the air keeps sharp fronts
+//!   (above, "The mixed layer"; ticket M4-12), which the Climate stage
+//!   does not use yet (ticket M4-35).
+//! - With the mixed layer: `γ` is one midlatitude value for every sea and
+//!   planet (its sensible part scales with the air's density, its latent
+//!   part grows by about 6 % a kelvin); the air has no emission of its
+//!   own; the winter inversion still acts on the diffusion, while the two
+//!   layers already separate the surface of a frozen sea from the transport
+//!   by `1/γ`, so that the frozen polar ocean north of 70° N swings by
+//!   37.1 K against 33.5 K with one layer (observed about 33–34 K; ticket
+//!   M4-35 fits the Climate stage again); the partial years are not run
+//!   (above); the years' changes stop falling at about 10⁻⁶ K, the
+//!   tolerance of the solves at the air nodes (one layer: a few 10⁻⁷ K).
 //! - The currents are the barotropic gyres of ticket M4-04: no overturning,
 //!   no Ekman heat transport, no equatorial upwelling or cold tongue. The
 //!   ocean's northward heat transport on Earth is about 0.4 PW at 45–60° N
@@ -348,6 +490,7 @@ use super::ocean::{OceanCurrents, OceanParams, WindStress, monthly_wind_stress};
 use crate::multigrid::{self, Multigrid};
 use crate::operators::Solve;
 use crate::sparse::SparseMatrix;
+use two_layer::TwoLayer;
 
 /// The relative residual at which the solve of a sub-step stops
 /// ([`crate::multigrid::bicgstab`]): 10⁻¹⁰, as the energy balance's.
@@ -378,6 +521,14 @@ pub struct SeaSurfaceParams {
     /// `ρ_w c_w`, the heat capacity of a cubic metre of sea water
     /// (J m⁻³ K⁻¹); 1025 × 3990, the energy balance's sea water.
     pub volumetric_heat_capacity_j_m3_k: f64,
+    /// `γ`, the air–sea heat flux per kelvin between the surface of an
+    /// ocean cell and the air above it (W m⁻² K⁻¹; module documentation,
+    /// "The mixed layer"; ticket M4-12): positive, or `f64::INFINITY` for
+    /// the single layer of tickets M4-05 to M4-34, one temperature per
+    /// cell. [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K) =
+    /// 23.4 for the two layers; [`earth`](Self::earth) keeps the single
+    /// layer until the Climate stage takes the two (ticket M4-35).
+    pub air_sea_coupling_w_m2_k: f64,
 }
 
 impl SeaSurfaceParams {
@@ -415,7 +566,18 @@ impl SeaSurfaceParams {
     /// alone has 0.612.
     pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.549;
 
-    /// The parameters (the same for every planet).
+    /// `γ` (W m⁻² K⁻¹) of the two layers (module documentation, "The mixed
+    /// layer"): 23.4, the coefficient of the ocean's equation `λ_so` of
+    /// J. J. Barsugli & D. S. Battisti (1998, "The basic effects of
+    /// atmosphere–ocean thermal coupling on midlatitude variability",
+    /// J. Atmos. Sci. 55, 477–493, Table 1 and Appendix A): the linearised
+    /// sensible and latent heat flux `λ` = 20 W m⁻² K⁻¹ per kelvin of
+    /// air–sea difference, "a representative midlatitude value", and the
+    /// longwave exchange `4 ε_a σ T̄_a³` with `ε_a` = 0.76 and `T̄_a` = 270 K.
+    pub const AIR_SEA_COUPLING_W_M2_K: f64 = 23.4;
+
+    /// The parameters (the same for every planet), with the single layer
+    /// (`γ = ∞`; ticket M4-35 gives the Climate stage the two layers).
     pub fn earth() -> Self {
         Self {
             upwelling_contrast: Self::UPWELLING_CONTRAST,
@@ -423,7 +585,24 @@ impl SeaSurfaceParams {
             freezing_temperature_k: Self::FREEZING_TEMPERATURE_K,
             volumetric_heat_capacity_j_m3_k: EnergyBalanceParams::SEAWATER_DENSITY_KG_M3
                 * EnergyBalanceParams::SEAWATER_SPECIFIC_HEAT_J_KG_K,
+            air_sea_coupling_w_m2_k: f64::INFINITY,
         }
+    }
+
+    /// [`earth`](Self::earth) with the two layers of the mixed layer,
+    /// `γ` = [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K)
+    /// (module documentation, "The mixed layer"; ticket M4-12).
+    pub fn with_mixed_layer() -> Self {
+        Self {
+            air_sea_coupling_w_m2_k: Self::AIR_SEA_COUPLING_W_M2_K,
+            ..Self::earth()
+        }
+    }
+
+    /// Whether the sea surface has a mixed layer under the air, two
+    /// temperatures per ocean cell (a finite `γ`).
+    pub fn has_mixed_layer(&self) -> bool {
+        self.air_sea_coupling_w_m2_k.is_finite()
     }
 
     /// The energy balance's parameters of the planet `params` (valid) for
@@ -440,13 +619,16 @@ impl SeaSurfaceParams {
         )
     }
 
-    /// Whether `κ` is in `[0, 1]` and the others are finite and positive.
+    /// Whether `κ` is in `[0, 1]`, `γ` positive (infinite for the single
+    /// layer) and the others finite and positive.
     fn is_valid(&self) -> bool {
         let positive = |x: f64| x > 0.0 && x.is_finite();
         (0.0..=1.0).contains(&self.upwelling_contrast)
             && positive(self.ekman_friction_rate_per_s)
             && positive(self.freezing_temperature_k)
             && positive(self.volumetric_heat_capacity_j_m3_k)
+            // Written so that NaN fails.
+            && self.air_sea_coupling_w_m2_k > 0.0
     }
 }
 
@@ -459,7 +641,8 @@ fn check_inputs(
 ) {
     assert!(
         params.is_valid(),
-        "the sea surface needs κ in [0, 1] and finite positive parameters, got {params:?}"
+        "the sea surface needs κ in [0, 1], a positive γ and finite positive parameters, got \
+             {params:?}"
     );
     assert!(
         ocean.is_valid(),
@@ -596,6 +779,11 @@ pub struct SeaSurfaceBudget {
     /// cell whose water lies at the freezing point under its ice (module
     /// documentation, "The model").
     pub upwelling_w_m2: f64,
+    /// Heat that the sea surface gives the air above it at the end of the
+    /// step, `Σ a γ (T_o' − T_a')` (module documentation, "The mixed
+    /// layer"): it moves heat between the two layers of a cell without
+    /// creating any, and is 0 with a single layer.
+    pub exchanged_w_m2: f64,
     /// What the last solve did.
     pub solve: Solve,
     /// The Newton iterations of the step, as the energy balance's
@@ -663,6 +851,9 @@ pub struct SeaSurfaceModel {
     /// where the month has no upwelling or the planet no ocean; computed the
     /// first time the month's open-water path takes it (ticket M4-30).
     returns: [OnceLock<Vec<f64>>; MONTHS],
+    /// The mixed layer's air nodes and matrices (module documentation, "The
+    /// mixed layer"; ticket M4-12), none with a single layer.
+    two_layer: Option<TwoLayer>,
 }
 
 impl SeaSurfaceModel {
@@ -697,7 +888,8 @@ impl SeaSurfaceModel {
     ) -> Self {
         assert!(
             params.is_valid(),
-            "the sea surface needs κ in [0, 1] and finite positive parameters, got {params:?}"
+            "the sea surface needs κ in [0, 1], a positive γ and finite positive parameters, got \
+             {params:?}"
         );
         // Written so that NaN fails.
         assert!(
@@ -841,7 +1033,7 @@ impl SeaSurfaceModel {
             )
         };
         let step_multigrid = Multigrid::with_prolongators_of(mean_matrix, balance.step_multigrid());
-        Self {
+        let mut model = Self {
             balance,
             params: *params,
             offsets,
@@ -856,7 +1048,12 @@ impl SeaSurfaceModel {
             step_mass,
             step_multigrid,
             returns: core::array::from_fn(|_| OnceLock::new()),
+            two_layer: None,
+        };
+        if params.has_mixed_layer() {
+            model.two_layer = Some(TwoLayer::new(&model, params.air_sea_coupling_w_m2_k));
         }
+        model
     }
 
     /// `z = A⁻¹ s` of month `month`'s sub-step matrix of open water,
@@ -888,6 +1085,39 @@ impl SeaSurfaceModel {
     /// Whether there are no cells.
     pub fn is_empty(&self) -> bool {
         self.balance.is_empty()
+    }
+
+    /// The number of values of a state of the model: one per cell, and with
+    /// a mixed layer one more per ocean cell, its air node (module
+    /// documentation, "The mixed layer").
+    pub fn state_len(&self) -> usize {
+        self.two_layer.as_ref().map_or(self.len(), TwoLayer::len)
+    }
+
+    /// The index in a state of the air node of cell `i`: none on land or
+    /// with a single layer (module documentation, "The mixed layer").
+    ///
+    /// # Panics
+    ///
+    /// If `i` is not a cell.
+    pub fn air_node(&self, i: usize) -> Option<usize> {
+        assert!(i < self.len(), "cell {i} of {}", self.len());
+        self.two_layer.as_ref().and_then(|two| two.air_of(i))
+    }
+
+    /// The state with each cell at `cells_k` (K, one per cell) and, with a
+    /// mixed layer, each air node at its cell's temperature.
+    ///
+    /// # Panics
+    ///
+    /// If `cells_k` does not hold one value per cell.
+    pub fn state_of(&self, cells_k: &[f64]) -> Vec<f64> {
+        assert_eq!(cells_k.len(), self.len(), "one temperature per cell");
+        if self.two_layer.is_some() {
+            self.two_layer_state(cells_k)
+        } else {
+            cells_k.to_vec()
+        }
     }
 
     /// The upwelling of each month (m³/s per cell).
@@ -1137,13 +1367,17 @@ impl SeaSurfaceModel {
     /// One sub-step of month `month` (0 to 11) from the sea-level
     /// temperatures `temperature_k` (K), in place, under the insolation
     /// `insolation_w_m2` (W/m², one per cell): the implicit step of the
-    /// module documentation ("Time stepping"). Returns its global energy
+    /// module documentation ("Time stepping"). With the mixed layer
+    /// `temperature_k` is the state of the two layers, the cells and then
+    /// the air nodes ([`state_len`](Self::state_len) values; module
+    /// documentation, "The mixed layer"). Returns its global energy
     /// budget.
     ///
     /// # Panics
     ///
-    /// If `month` is not below 12, or the temperatures or the insolation do
-    /// not hold one value per cell.
+    /// If `month` is not below 12, or the temperatures do not hold one value
+    /// per cell (per node of the state with the mixed layer) or the
+    /// insolation one per cell.
     pub fn substep(
         &self,
         month: usize,
@@ -1151,6 +1385,9 @@ impl SeaSurfaceModel {
         insolation_w_m2: &[f64],
     ) -> SeaSurfaceBudget {
         assert!(month < MONTHS, "a month is 0 to 11, got {month}");
+        if self.two_layer.is_some() {
+            return self.step_two_layer(month, temperature_k, insolation_w_m2, (&mut None, None));
+        }
         let matrix = self.matrix(&self.step_mass, &self.upwelling_coupling[month]);
         self.step(
             &matrix,
@@ -1315,6 +1552,7 @@ impl SeaSurfaceModel {
             emitted_w_m2: emitted / area,
             storage_w_m2: stored / area,
             upwelling_w_m2: upwelled / area,
+            exchanged_w_m2: 0.0,
             solve,
             iterations,
             settled,
@@ -1562,10 +1800,12 @@ impl SeaSurfaceModel {
     }
 
     /// Month `month` (0 to 11) of four sub-steps from the sea-level
-    /// temperatures `temperature_k` (K), in place, under the month's mean
-    /// insolation `insolation_w_m2` (W/m², one per cell). Returns the
-    /// month's mean sea-level temperature (K), the trapezoidal mean of the
-    /// values at the ends of the sub-steps, as the energy balance's.
+    /// temperatures `temperature_k` (K; with the mixed layer the state of
+    /// the two layers, as [`substep`](Self::substep)), in place, under the
+    /// month's mean insolation `insolation_w_m2` (W/m², one per cell).
+    /// Returns the month's mean sea-level temperature of each cell (K), the
+    /// trapezoidal mean of the values at the ends of the sub-steps, as the
+    /// energy balance's.
     ///
     /// # Panics
     ///
@@ -1598,6 +1838,9 @@ impl SeaSurfaceModel {
     ) -> Vec<f64> {
         assert!(month < MONTHS, "a month is 0 to 11, got {month}");
         energy_balance::check_starts(starts);
+        if self.two_layer.is_some() {
+            return self.month_two_layer(month, temperature_k, insolation_w_m2, starts);
+        }
         let matrix = self.matrix(&self.step_mass, &self.upwelling_coupling[month]);
         let steps = energy_balance::SUBSTEPS_PER_MONTH;
         let mut sum: Vec<f64> = temperature_k.iter().map(|t| 0.5 * t).collect();
@@ -1636,13 +1879,28 @@ impl SeaSurfaceModel {
     /// currents and the annual-mean upwelling and its return: as
     /// [`EnergyBalance::warm_start`], the ice-free state and then the
     /// iteration with the ice–albedo feedback, with the operator of the
-    /// sea surface (module documentation, "The periodic state").
+    /// sea surface (module documentation, "The periodic state"); with the
+    /// mixed layer the state of the two layers, each air node at its cell's
+    /// temperature.
     ///
     /// # Panics
     ///
     /// If a month of the insolation does not hold one value per cell.
     pub fn warm_start(&self, insolation_w_m2: &[Vec<f64>; MONTHS]) -> Vec<f64> {
-        self.warm_start_with(&self.annual_multigrid(), insolation_w_m2)
+        self.start_with(&self.annual_multigrid(), insolation_w_m2)
+    }
+
+    /// The start of a run with the multigrid `warm` of the annual operator:
+    /// the warm start ([`warm_start_with`](Self::warm_start_with)) of the
+    /// cells, with a mixed layer each air node at its cell's temperature
+    /// (module documentation, "The mixed layer").
+    fn start_with(&self, warm: &Multigrid, insolation_w_m2: &[Vec<f64>; MONTHS]) -> Vec<f64> {
+        let cells = self.warm_start_with(warm, insolation_w_m2);
+        if self.two_layer.is_some() {
+            self.two_layer_state(&cells)
+        } else {
+            cells
+        }
     }
 
     /// The multigrid of the annual operator `B a + D L + q + ū`, with the
@@ -1753,7 +2011,7 @@ impl Seasons for SeaSurfaceModel {
     }
 
     fn start(&self, annual: &Multigrid, insolation_w_m2: &[Vec<f64>; MONTHS]) -> Vec<f64> {
-        self.warm_start_with(annual, insolation_w_m2)
+        self.start_with(annual, insolation_w_m2)
     }
 
     fn step_month(
@@ -1774,7 +2032,11 @@ impl Seasons for SeaSurfaceModel {
         substeps: &[Vec<f64>],
         insolation_w_m2: &[Vec<f64>; MONTHS],
     ) {
-        self.balance_step(annual, start, temperature_k, substeps, insolation_w_m2);
+        if self.two_layer.is_some() {
+            self.balance_two_layer(annual, start, temperature_k, substeps, insolation_w_m2);
+        } else {
+            self.balance_step(annual, start, temperature_k, substeps, insolation_w_m2);
+        }
     }
 
     fn surface_k(&self, sea_level_k: &[f64]) -> Vec<f64> {
@@ -1788,6 +2050,11 @@ impl Seasons for SeaSurfaceModel {
         next: &mut [f64],
         insolation_w_m2: &[Vec<f64>; MONTHS],
     ) -> u32 {
+        if self.two_layer.is_some() {
+            // None with the mixed layer (module documentation, "The mixed
+            // layer").
+            return 0;
+        }
         run_partial_years(self, annual, record, next, insolation_w_m2)
     }
 }
@@ -1899,6 +2166,8 @@ pub fn monthly_sea_surface_temperature(
         upwelling_m3_s,
     }
 }
+
+mod two_layer;
 
 #[cfg(test)]
 mod tests;
