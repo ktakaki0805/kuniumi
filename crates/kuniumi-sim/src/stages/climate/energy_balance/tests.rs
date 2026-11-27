@@ -1804,7 +1804,16 @@ fn partial_years_run_the_frozen_seas_and_the_others_answer() {
     // others' shift beyond the step `x` closes their annual balance against
     // the frozen seas' whole change of annual mean `ΔH` from their stepped
     // cycle, `K_oo x + K_oh ΔH = 0`, within 10⁻⁵ of `‖K_oh ΔH‖` (each answer
-    // solved to 10⁻⁶; the answers are linear in the changes).
+    // solved to 10⁻⁶; the answers are linear in the changes). Since ticket
+    // M4-34 the hand stops at the slow mode too: from the second partial
+    // year on, where a change above the tolerance is parallel to the one
+    // before to within PARTIAL_YEARS_COSINE (0.999, its cosine from the
+    // hand's own sums) and at least PARTIAL_YEARS_RATIO (0.9) of it, the
+    // partial years left are taken at once along it, the frozen seas'
+    // cycle moved on by F times its change and the others' shift by F
+    // times the answer, F = Σ_{k=1}^{K} min(λ, 1)^k by hand, and the years
+    // stop; on this world the slow mode comes before PARTIAL_YEARS (the
+    // prototype: the fifth, cosine 0.9990, ratio 0.977).
     let (_, model, insolation) = earth_2k();
     let n = model.len();
     let annual = model.annual_multigrid();
@@ -1850,6 +1859,8 @@ fn partial_years_run_the_frozen_seas_and_the_others_answer() {
     let mut cycle = first_cycle.clone();
     let mut by_hand = 0;
     let mut changes = Vec::new();
+    let mut last: Option<Vec<f64>> = None;
+    let mut slow = None;
     while by_hand < PARTIAL_YEARS {
         by_hand += 1;
         let mut values = cycle[YEAR_SUBSTEPS].clone();
@@ -1886,14 +1897,45 @@ fn partial_years_run_the_frozen_seas_and_the_others_answer() {
             largest = largest.max(change[i].abs());
         }
         changes.push(largest);
+        // The slow mode by hand.
+        let ours: Vec<f64> = frozen.cells().iter().map(|&i| change[i]).collect();
+        let mut factor = None;
+        if let (Some(before), true) = (&last, largest > PERIODIC_TOLERANCE_K) {
+            let (mut cc, mut bb, mut cb) = (0.0, 0.0, 0.0);
+            for (c, b) in ours.iter().zip(before) {
+                cc += c * c;
+                bb += b * b;
+                cb += c * b;
+            }
+            let (cosine, ratio) = (cb / (cc * bb).sqrt(), cb / bb);
+            if cosine >= 0.999 && ratio >= 0.9 {
+                let lambda = if ratio < 1.0 { ratio } else { 1.0 };
+                let (mut sum, mut power) = (0.0, 1.0);
+                for _ in by_hand..PARTIAL_YEARS {
+                    power *= lambda;
+                    sum += power;
+                }
+                factor = Some(sum);
+                slow = Some((by_hand, cosine, ratio, sum));
+            }
+        }
+        if let Some(f) = factor {
+            for (new, old) in new_cycle.iter_mut().zip(&cycle) {
+                for (v, o) in new.iter_mut().zip(old) {
+                    *v += f * (*v - o);
+                }
+            }
+        }
         cycle = new_cycle;
         let answer = frozen_answer(&model, (&others, &annual), &mask, &change);
+        let scale = 1.0 + factor.unwrap_or(0.0);
         for (s, a) in shift.iter_mut().zip(&answer) {
-            *s += a;
+            *s += scale * a;
         }
-        if largest <= PERIODIC_TOLERANCE_K {
+        if largest <= PERIODIC_TOLERANCE_K || factor.is_some() {
             break;
         }
+        last = Some(ours);
     }
     assert_eq!(years, by_hand);
     for i in 0..n {
@@ -1929,10 +1971,15 @@ fn partial_years_run_the_frozen_seas_and_the_others_answer() {
         .map(|&i| (next[i] - stepped[i]).abs())
         .fold(0.0_f64, f64::max);
     println!(
-        "{m} frozen seas, {years} partial years (largest changes {changes:.2?} K); the frozen \
-         seas moved by up to {moved:.2} K; relative residual of the others' balance {relative:.2e}"
+        "{m} frozen seas, {years} partial years (largest changes {changes:.2?} K; the slow \
+         mode (partial year, cosine, ratio, F) {slow:?}); the frozen seas moved by up to \
+         {moved:.2} K; relative residual of the others' balance {relative:.2e}"
     );
     assert!(years > 1 && moved > 0.1);
+    assert!(
+        slow.is_some_and(|(p, ..)| p < PARTIAL_YEARS),
+        "the slow mode before PARTIAL_YEARS: {slow:?}"
+    );
     assert!(relative <= 1e-5, "{relative:e}");
 }
 
@@ -2469,6 +2516,115 @@ fn the_final_extrapolation_is_tried_again() {
     assert_eq!(t.years as usize, first + 1);
     assert_same(t.change_k, change[first + 1], "the returned year's change");
     assert_eq!(start, starts[first].to_vec());
+}
+
+#[test]
+fn a_small_refused_change_is_not_tried_again() {
+    // Ticket M4-34: a year that settles with a change of at most the
+    // tolerance × (1 − EXTRAPOLATION_RATIO) / EXTRAPOLATION_RATIO (a ninth
+    // of it) and whose final extrapolation is refused is returned, as with
+    // one try: no extrapolation the run accepts (a ratio of at most
+    // EXTRAPOLATION_RATIO, a move of at most 9 times the change) could move
+    // it by the tolerance. The turning model of
+    // `the_final_extrapolation_is_tried_again` shrinking by 0.01 a year:
+    // its first settled year's change below a ninth of the tolerance, by
+    // hand; the run returns that year, its change and its start (ticket
+    // M4-32 ran a year more).
+    let model = Turning {
+        centre_k: [280.0, 270.0],
+        start_k: [281.0, 270.0],
+        factor: 0.01,
+        turn: (0.75_f64.sqrt(), 0.5),
+    };
+    let (first, starts, change) = turning_by_hand(&model);
+    let insolation: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![0.0; 2]);
+    let ninth = PERIODIC_TOLERANCE_K * (1.0 - EXTRAPOLATION_RATIO) / EXTRAPOLATION_RATIO;
+    assert!(
+        change[first] > 0.0 && change[first] <= ninth,
+        "{:e}",
+        change[first]
+    );
+    let (t, start) = periodic_run(
+        &model,
+        &insolation,
+        None,
+        true,
+        PERIODIC_TOLERANCE_K,
+        MAX_YEARS,
+    );
+    println!(
+        "first settled year {first} (change {:.3e} K, a ninth of the tolerance {ninth:.3e} K); \
+         returned year {} (change {:.3e} K)",
+        change[first], t.years, t.change_k
+    );
+    assert!(t.converged);
+    assert_eq!(t.years as usize, first);
+    assert_same(t.change_k, change[first], "the returned year's change");
+    assert_eq!(start, starts[first - 1].to_vec());
+}
+
+#[test]
+fn a_refused_final_extrapolation_is_worth_another_try_above_a_ninth() {
+    // Ticket M4-34 (review): the threshold of the second try, which both
+    // drivers take (`periodic_run` and the coupled loop), at its boundary:
+    // tolerance × (1 − 0.9) / 0.9, by hand, is not above it, the next float
+    // up is; a change of 0 (a year that repeats the one before) never is, at
+    // any tolerance; with a tolerance of 0 any change above 0 is, as before
+    // the threshold.
+    let tolerance = PERIODIC_TOLERANCE_K;
+    let ninth = tolerance * (1.0 - 0.9) / 0.9;
+    assert!(!worth_another_try(ninth, tolerance));
+    assert!(worth_another_try(
+        f64::from_bits(ninth.to_bits() + 1),
+        tolerance
+    ));
+    assert!(!worth_another_try(0.5 * ninth, tolerance));
+    assert!(worth_another_try(2.0 * ninth, tolerance));
+    assert!(!worth_another_try(0.0, tolerance));
+    assert!(!worth_another_try(0.0, 0.0));
+    assert!(worth_another_try(1e-12, 0.0));
+}
+
+#[test]
+fn the_slow_mode_takes_the_partial_years_left() {
+    // Ticket M4-34: two changes of the frozen seas' annual means parallel to
+    // within PARTIAL_YEARS_COSINE (0.999) at a ratio of at least
+    // PARTIAL_YEARS_RATIO (0.9) are a slow mode, and the partial years left
+    // are taken at once along it, each min(λ, 1) times the one before:
+    // F = Σ_{k=1}^{K} min(λ, 1)^k, by hand; none where the changes are less
+    // parallel, fall faster or one is 0.
+    let last = [0.3, -0.2, 0.1, 0.05];
+    let scaled = |r: f64| -> Vec<f64> { last.iter().map(|v| r * v).collect() };
+    // λ = 0.95, 6 partial years left: 0.95 + 0.95² + … + 0.95⁶.
+    let by_hand = 0.95 * (1.0 - 0.735_091_890_625) / 0.05;
+    let f = slow_mode(&scaled(0.95), &last, 6).expect("a slow mode");
+    assert_near(f, by_hand, 1e-12, "F at 0.95");
+    // λ = 1.05 counts as 1: K.
+    assert_near(
+        slow_mode(&scaled(1.05), &last, 7).expect("a slow mode"),
+        7.0,
+        1e-12,
+        "F at 1.05",
+    );
+    // No partial year left: a slow mode, no step.
+    assert_eq!(slow_mode(&scaled(0.95), &last, 0), Some(0.0));
+    // A ratio below PARTIAL_YEARS_RATIO.
+    assert_eq!(slow_mode(&scaled(0.85), &last, 6), None);
+    // A cosine of about 0.998: the last entry turned.
+    let mut turned = scaled(0.95);
+    turned[3] = 0.95 * 0.05 + 0.023;
+    let (mut tt, mut ll, mut tl) = (0.0, 0.0, 0.0);
+    for (t, l) in turned.iter().zip(&last) {
+        tt += t * t;
+        ll += l * l;
+        tl += t * l;
+    }
+    let cosine = tl / (tt * ll).sqrt();
+    assert!(cosine > 0.997 && cosine < 0.999, "{cosine}");
+    assert_eq!(slow_mode(&turned, &last, 6), None);
+    // A change of 0.
+    assert_eq!(slow_mode(&[0.0; 4], &last, 6), None);
+    assert_eq!(slow_mode(&last, &[0.0; 4], 6), None);
 }
 
 /// The years of `model` by hand until its first extrapolation, which a turn
@@ -3947,4 +4103,8 @@ fn golden_fingerprint_of_earth_temperature() {
 /// Recorded again in ticket M4-32 (the partial years of the frozen seas and
 /// the final extrapolation's second try; world-breaking; was 0x9689_988F_2CF1_6A57) after
 /// the other tests passed and the images of out/M4-32 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x400A_FAF3_3E4A_5BAF;
+/// Recorded again in ticket M4-34 (the partial years' slow mode and the
+/// final extrapolation's second try above a ninth of the tolerance;
+/// world-breaking; was 0x400A_FAF3_3E4A_5BAF) after the other tests passed and the
+/// images of out/M4-34 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x60CF_9EA7_D59B_037A;

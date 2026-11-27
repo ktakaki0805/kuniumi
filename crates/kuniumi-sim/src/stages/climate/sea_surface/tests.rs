@@ -2697,4 +2697,8 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// Recorded again in ticket M4-33 (the partial years of the sea surface's
 /// frozen seas; world-breaking; was 0xA566_238C_A8E7_A1D2) after the other tests passed
 /// and the images of out/M4-33 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x27C1_5AB7_60BA_4C13;
+/// Recorded again in ticket M4-34 (the partial years' slow mode and the
+/// final extrapolation's second try above a ninth of the tolerance;
+/// world-breaking; was 0x27C1_5AB7_60BA_4C13) after the other tests passed and the
+/// images of out/M4-34 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xC0B3_7A5F_9FBB_7B8A;

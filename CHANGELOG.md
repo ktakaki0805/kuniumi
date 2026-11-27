@@ -1334,6 +1334,22 @@ section: every change after which an existing seed produces a different world
   takes longer where the frozen seas are strongly coupled to the open sea:
   Earth on 40,000 cells 110.5 → 127.0 s, a snowball (Earth at 1,282 W/m²,
   10,000 cells) 16.6 → 28.2 s (follow-up M4-34).
+- The partial years stop at their slow mode (`energy_balance`, "The slow
+  mode"; M4-34): where the frozen seas' changes of annual mean in two
+  successive partial years are parallel to within `PARTIAL_YEARS_COSINE` =
+  0.999 at a ratio of at least `PARTIAL_YEARS_RATIO` = 0.9 (the frozen seas
+  and the open sea around them answering each other, a mode whose limit is
+  not the periodic state), the partial years left are taken at once along
+  the last change, each `min(λ, 1)` times the one before, and the partial
+  years stop; in both models, in their periodic states and in the coupled
+  loop. A refused final extrapolation is tried again only where the year's
+  change exceeds a ninth of the tolerance (`tolerance × (1 −
+  EXTRAPOLATION_RATIO) / EXTRAPOLATION_RATIO`), both drivers. Earth's
+  energy balance on 40,000 cells runs 36 partial years instead of 72 in the
+  same 13 years (46.0 → 37.6 s), its Climate stage 126.6 → 107.0 s (108.3 s
+  before M4-33); a snowball's (Earth at 1,282 W/m², 10,000 cells) Climate
+  stage 29.7 → 15.6 s (16.6 s before M4-33); the thin, fast planets keep
+  their years.
 
 ### Removed
 
@@ -1462,6 +1478,18 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-34: every world whose partial years reach their slow mode (Earth's
+  among them), and every world whose final extrapolation was refused at a
+  change of at most a ninth of the tolerance (no longer tried again), ends
+  its periodic states elsewhere within their tolerance: Earth's world of
+  10,000 cells moves by at most 1.3 × 10⁻⁴ K in its monthly temperatures,
+  3.0 × 10⁻⁵ m/s in its winds, 1.1 × 10⁻⁷ m/s in its currents and
+  1.7 × 10⁻⁵ of its monthly precipitation. The golden values of the energy
+  balance, the circulation of its temperatures (smoothed and not), the
+  currents, the sea surface, the moisture, the Climate stage's 30 fields
+  and the CLI's world's 30 climate fields are recorded again; the relaxed
+  loop, the hottest orbit, the other 16 fields, the sea level and the
+  erosion's are unchanged.
 - M4-33: every world with a sea under full ice in its sea surface's year
   (the partial years of the sea surface's frozen seas, in its periodic state
   and in the coupled loop) ends its coupled climate elsewhere within its

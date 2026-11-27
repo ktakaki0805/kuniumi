@@ -224,7 +224,16 @@
 //! Earth at 1,282 W/m², a snowball, 16.6 → 28.2 s (3.2 → 14.8 s, 5 → 7
 //! years); the 129 planets of the bounds tests on 1,000 cells, the whole
 //! pipeline, 77.9 → 81.2 s (release, this machine, one run at a time;
-//! follow-up M4-34). Before the
+//! follow-up M4-34). The partial years' slow mode of ticket M4-34
+//! ([`energy_balance`], "The slow mode") halves Earth's partial years and
+//! takes the stage back to its time before the sea surface's partial years:
+//! Earth on 40,000 cells 107.0 s in five runs alternating with the stage
+//! before ticket M4-33, which took 108.3 s (126.6 s with them; the energy
+//! balance 46.0 → 37.6 s in the same 13 years with 36 partial years instead
+//! of 72, the coupled loop 16 years with 43 instead of 15 with 89), the
+//! snowball of Earth at 1,282 W/m² 15.6 s against 16.6 s before ticket
+//! M4-33 (29.7 s with it; its energy balance 12.5 → 6.7 s, 7 years both)
+//! (release, this machine, one run at a time). Before the
 //! sea ice: the energy balance 184 s (7 years), the coupled sea surface,
 //! winds and currents 926 s (11 years), the moisture 75 s (3 years) (ticket
 //! M4-17; 9.0 minutes with the models composed once, tickets M4-07 and

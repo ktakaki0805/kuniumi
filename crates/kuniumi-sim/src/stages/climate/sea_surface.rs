@@ -246,7 +246,12 @@
 //! cells 10 instead of 16; Earth at 1,282 W/m², a snowball, in 7 instead of
 //! 5; Earth's sea surface in 15 years on 40,000 cells, 3.39 × 10⁻⁵ K from
 //! its state run to 10⁻⁶ K (16 years and 1.05 × 10⁻⁴ K), and in 14 on
-//! 10,000, 3.62 × 10⁻⁵ K.
+//! 10,000, 3.62 × 10⁻⁵ K. Where the frozen seas' changes become a slow mode
+//! along one direction the partial years left are taken at once along it
+//! and the partial years stop (ticket M4-34; [`super::energy_balance`],
+//! "The slow mode"): the 60° planet's sea surface in 35, 19 and 28 years at
+//! seeds 1 to 3 (33, 19 and 28), Earth's in 15 years on 40,000 cells,
+//! 4.11 × 10⁻⁵ K from its state run to 10⁻⁶ K.
 //!
 //! # Calibration
 //!

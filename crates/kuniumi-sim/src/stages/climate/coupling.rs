@@ -36,7 +36,8 @@
 //!    years, and keeps year `y`; otherwise the balance step of ticket
 //!    M4-15 with this year's model, its damping, the partial years of the
 //!    model's frozen seas (tickets M4-32 and M4-33; [`super::sea_surface`],
-//!    "The periodic state") and the extrapolation of the year's change of
+//!    "The periodic state"; those left taken at once along their slow mode,
+//!    ticket M4-34) and the extrapolation of the year's change of
 //!    ticket M4-29, as in the periodic state of the energy balance
 //!    ([`super::energy_balance`], "The periodic state", "The partial years"
 //!    and "The extrapolation"), and year `y + 1`. The first year that
@@ -44,8 +45,13 @@
 //!    final extrapolation where the last two changes of the start allow it,
 //!    and the loop goes on for a year (ticket M4-29); where they do not, the
 //!    year is kept, the loop goes on, and the next year that settles is
-//!    tried again and kept (ticket M4-32); a loop that does not settle again
-//!    within its years keeps the year that settled.
+//!    tried again and kept (ticket M4-32), unless its change is at most a
+//!    ninth of the tolerance, below which an extrapolation the loop accepts
+//!    (at most 9 times the change of the start, about the year's change)
+//!    could hardly move it by the tolerance, and the year is kept at once
+//!    (ticket M4-34); a
+//!    loop that does not settle again within its years keeps the year that
+//!    settled.
 //!
 //! One criterion: when the temperatures stop changing, so do the winds,
 //! the upwelling and the currents made from them. The winds and currents
@@ -214,7 +220,14 @@
 //! each seed, corner 64 in 15, 13 and 13 instead of 66, 49 and 62, while
 //! most corners of 400 W/m² without water (0–15 and 70–79, whose only seas,
 //! the cells at the sea level, lie under ice) take a year or two more (a
-//! scratch scan of the ticket). Those
+//! scratch scan of the ticket). With the partial years' slow mode of ticket
+//! M4-34 ([`super::energy_balance`], "The slow mode") Earth's loop settles
+//! in 16, 16 and 15 years on 40,000 cells at seeds 1 to 3 (15, 17 and 16)
+//! with 43, 45 and 42 partial years of its frozen seas (89, 87 and 85), and
+//! in 15, 18 and 22 on 10,000 (14, 18 and 22), at seed 1 2.3 × 10⁻⁴ K from
+//! the loop run on to 10⁻⁵ K on 40,000 cells, never relaxed but on 10,000
+//! cells at seed 3, as before; a snowball (Earth at 1,282 W/m², 10,000
+//! cells) in 7 years with 13 partial years (34). Those
 //! that do not settle keep their last year, which [`super::Climate::warnings`]
 //! reports; every value stays finite.
 //!
@@ -271,7 +284,7 @@ use super::circulation::{Circulation, CirculationModel, CirculationParams};
 use super::energy_balance::{
     EXTRAPOLATION_WAIT_YEARS, EnergyBalance, Extrapolation, FINAL_EXTRAPOLATION_TRIES, MAX_YEARS,
     PERIODIC_TOLERANCE_K, Seasons, StepDamping, Temperature, largest_change_k, month_substeps,
-    year_substeps,
+    worth_another_try, year_substeps,
 };
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{
@@ -554,11 +567,14 @@ pub(crate) fn coupled_run(
                 upwelling_m3_s,
             ));
             true
-        } else if refused + 1 < FINAL_EXTRAPOLATION_TRIES && change_k > 0.0 {
+        } else if refused + 1 < FINAL_EXTRAPOLATION_TRIES
+            && worth_another_try(change_k, tolerance_k)
+        {
             // Refused (ticket M4-32): the year is kept, its start
             // extrapolated as any year's, and the next year that settles
-            // tried again; not a year that repeats the one before, the
-            // periodic state itself.
+            // tried again; not a year whose change is too small for an
+            // extrapolation to matter (ticket M4-34), nor one that repeats
+            // the one before, the periodic state itself.
             refused += 1;
             settled = Some(result(
                 circulation,

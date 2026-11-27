@@ -1551,4 +1551,8 @@ fn golden_fingerprint_of_earth_currents() {
 /// Recorded again in ticket M4-32 (the partial years of the frozen seas and
 /// the final extrapolation's second try; world-breaking; was 0x84C6_FFD3_90A1_B2C8) after
 /// the other tests passed and the images of out/M4-32 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x6873_1530_8BC6_56B5;
+/// Recorded again in ticket M4-34 (the partial years' slow mode and the
+/// final extrapolation's second try above a ninth of the tolerance;
+/// world-breaking; was 0x6873_1530_8BC6_56B5) after the other tests passed and the
+/// images of out/M4-34 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xF211_2FD7_849F_0CD2;

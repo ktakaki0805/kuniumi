@@ -547,12 +547,57 @@
 //! with the frozen seas following in its operator (the Schur complement)
 //! diverged; stopping the partial years where their change falls by less
 //! than a factor (0.5 to 0.99) left 45° above 40 years and at 0.99 the 60°
-//! planet unsettled. Where the frozen seas are strongly coupled to the cells
-//! around them (Earth's polar seas, a snowball) a partial year's change
-//! falls by only 0.93 to 0.99 from the one before, the frozen seas
-//! following their boundary and the boundary answering them across a
-//! diffusion much stronger than the emission: there the partial years cost
-//! more than they gain ("Limitations").
+//! planet unsettled.
+//!
+//! **The slow mode** (ticket M4-34). Where the frozen seas are strongly
+//! coupled to the cells around them (Earth's polar seas, a snowball), one
+//! to three partial years in which they forget their start under their
+//! stepped boundary (their changes falling by 0.1 to 0.4 from one to the
+//! next) are followed by a slow mode: the changes run along one direction
+//! (parallel to within 10⁻⁴) and fall by only 0.92 to 0.99 a partial year,
+//! the frozen seas following their boundary and the boundary answering them
+//! across a diffusion much stronger than the emission, so that most counted
+//! years ran all [`PARTIAL_YEARS`] ("Limitations"). Its limit is not the
+//! periodic state: run towards it (up to 150 partial years a counted
+//! year), Earth's partial years moved its frozen seas so far from the
+//! model's own years that its counted years changed by 26 K, still by
+//! 5.3 K after 40, and did not settle in 59 (10,000 cells): the others'
+//! answer through the annual operator leaves out their seasons and their
+//! ice–albedo feedback, and the near-singular coupling amplifies the
+//! difference. Its first steps do help: stopping the partial years where it
+//! begins took Earth's energy balance on 40,000 cells back to its years
+//! without partial years (15, 15 and 14 at seeds 1 to 3, against 13, 13 and
+//! 11 with them). So after partial year `p ≥ 2`, where its change of the
+//! frozen seas' annual means is above the tolerance and parallel to the one
+//! before to within [`PARTIAL_YEARS_COSINE`] (the plain inner product over
+//! the frozen seas in order) at a ratio `λ` of at least
+//! [`PARTIAL_YEARS_RATIO`], the partial years left are taken at once along
+//! it, each `min(λ, 1)` times the one before: the frozen seas' cycle moves
+//! on by `F = Σ_{k=1}^{K} min(λ, 1)^k` times its change (`K` =
+//! [`PARTIAL_YEARS`] − `p`) and the others' shift by `F` times the
+//! partial year's answer (`slow_mode`), and the partial years stop. The
+//! answer stays linear in the frozen seas' change, so the others' whole
+//! shift still closes their annual balance against it, and a periodic state
+//! (whose first partial year changes nothing) is kept. On the thin, fast
+//! planets the edge's changes are rarely parallel to within 0.999, and they
+//! run as before: at a cosine of 0.99 the step along them took the sea
+//! surface of 8 h at 0.1 bar and 60° (10,000 cells, from its warm start)
+//! from 33 to 81 years. Neither converging the partial years faster nor
+//! widening them did better: Aitken's extrapolation to the slow mode's
+//! limit within the partial years took Earth's energy balance on 10,000
+//! cells from 13 to 22 years, and an overlap of six rings of the open cells
+//! next to the frozen seas (the overlapping Schwarz method; the cells 2.3
+//! times as many) the slow mode's ratio only from 0.97–0.98 to 0.95, the
+//! diffusion length `√(D/B)` being about 15 cells on 10,000 cells. Measured
+//! (release; the prototype of the ticket and the implementation): Earth's
+//! energy balance in 13, 14 and 13 years on 10,000 cells at seeds 1 to 3
+//! (13, 14 and 12 before) with 31, 36 and 36 partial years (61, 71 and 59),
+//! on 40,000 cells in 13, 14 and 11 (13, 13 and 11) with 36, 36 and 32 (72,
+//! 72 and 74), 5.2 × 10⁻⁵ K from its state run to 10⁻⁶ K (3.2 × 10⁻⁵ K); the
+//! snowball of Earth at 1,282 W/m² (10,000 cells) in 7, 6 and 6 years with
+//! 13, 12 and 12 (7 years and 34 at each seed); the thin, fast planets in
+//! the same years as before (45°, 60° and 90°: 60, 55 and 45 years summed
+//! over seeds 1 to 3).
 //!
 //! **The extrapolation** (ticket M4-29). The years with the step approach
 //! the periodic state linearly, and where the step holds many cells
@@ -597,8 +642,16 @@
 //! on (ticket M4-32): the year is kept as the year that settled, its start
 //! extrapolated as any year's, and the next year that settles is tried
 //! again and returned, extrapolated or not ([`FINAL_EXTRAPOLATION_TRIES`]);
-//! a year that repeats the one before, the periodic state itself, is
-//! returned. With the partial years (above) the last two changes of Earth's
+//! a year whose change is at most
+//! `tolerance × (1 − EXTRAPOLATION_RATIO) / EXTRAPOLATION_RATIO`, a ninth of
+//! it, is returned (ticket M4-34; `worth_another_try`): an extrapolation the
+//! run accepts (a ratio of at most [`EXTRAPOLATION_RATIO`]) moves the start
+//! by at most 9 times the start's change, which near the periodic state is
+//! about the year's change of its monthly means, so it could hardly move
+//! the state by the tolerance, and a snowball, whose runs settle at 10⁻⁴ K
+//! or less, was tried again for a year; so is a year that repeats the one
+//! before, the periodic state itself. With the
+//! partial years (above) the last two changes of Earth's
 //! runs were less often parallel (a cosine of 0.85 on 10,000 cells in the
 //! prototype of ticket M4-32), and a run stopped at a change of
 //! 9.3 × 10⁻⁴ K lay 1.2 × 10⁻³ K from its state; tried again a year later,
@@ -875,7 +928,12 @@
 //!   this machine). The sea surface's partial years of ticket M4-33 cost
 //!   the coupled loop of the Climate stage as much: Earth's on 40,000 cells
 //!   58.4 → 76.3 s in 15 years instead of 18, the snowball's 3.2 → 14.8 s
-//!   in 7 instead of 5 ([`super`], "Cost"; follow-up M4-34).
+//!   in 7 instead of 5 ([`super`], "Cost"). The slow mode of ticket M4-34
+//!   ("The slow mode") halves Earth's partial years: its energy balance on
+//!   40,000 cells 46.0 → 37.6 s in the same 13 years (36 partial years
+//!   instead of 72), the snowball's 12.5 → 6.7 s (13 instead of 34), and
+//!   the Climate stage of both at about its time before the sea surface's
+//!   partial years ([`super`], "Cost").
 //!
 //! Everything runs sequentially over the cells in index order; the one
 //! transcendental function, the exponential of [`EnergyBalance::memory`],
@@ -957,13 +1015,30 @@ pub const FINAL_EXTRAPOLATION_COSINE: f64 = 0.9;
 
 /// The years that settle at which the final extrapolation is tried (module
 /// documentation, "The extrapolation"; ticket M4-32): 2, the first and,
-/// where it was refused, the next.
+/// where it was refused and the year's change is above
+/// `tolerance × (1 − EXTRAPOLATION_RATIO) / EXTRAPOLATION_RATIO` (ticket
+/// M4-34), the next.
 pub const FINAL_EXTRAPOLATION_TRIES: u32 = 2;
 
 /// The most partial years of the frozen seas after a year's balance step
 /// (module documentation, "The partial years"; ticket M4-32): 10, the
 /// owner's choice among the 3, 5 and 10 of the ticket's prototype.
 pub const PARTIAL_YEARS: u32 = 10;
+
+/// The smallest cosine of two successive changes of the frozen seas'
+/// annual means that makes their partial years a slow mode (module
+/// documentation, "The slow mode"; ticket M4-34): 0.999. Earth's
+/// strongly coupled frozen seas reach 0.9995–0.9999; at 0.99 the edge of
+/// thin, fast planets qualified at times, and the step along the mode took
+/// one of their sea surfaces from 33 to 81 years.
+pub const PARTIAL_YEARS_COSINE: f64 = 0.999;
+
+/// The smallest ratio of two successive changes of the frozen seas' annual
+/// means that makes their partial years a slow mode (module documentation,
+/// "The slow mode"; ticket M4-34): 0.9. Earth's slow mode falls by
+/// 0.94–0.99 a partial year, the frozen seas' own forgetting before it by
+/// 0.1–0.4.
+pub const PARTIAL_YEARS_RATIO: f64 = 0.9;
 
 /// The local number of a cell that is not frozen ([`FrozenSeas`]).
 const NOT_FROZEN: u32 = u32::MAX;
@@ -2786,9 +2861,14 @@ pub(crate) fn frozen_answer<M: FrozenSeasons + ?Sized>(
 /// frozen seas' change of annual mean from their stepped cycle
 /// ([`frozen_answer`]) and shift their cycle by it; the years stop after
 /// the first whose largest change of a frozen sea's annual mean is at most
-/// [`PERIODIC_TOLERANCE_K`]. `next` becomes the frozen seas' end of their
-/// last partial year and the others' shifted end. Returns the partial years
-/// run: 0 where no sea is frozen, `next` unchanged.
+/// [`PERIODIC_TOLERANCE_K`], or after the first whose change is a slow mode
+/// along the one before ([`slow_mode`]; ticket M4-34), whose partial years
+/// left are then taken at once along it: the frozen seas' cycle moved on by
+/// `F` times its change in the partial year and the others' shift by `F`
+/// times their answer. `next` becomes the frozen seas' end of their last
+/// partial year (moved on along the slow mode) and the others' shifted end.
+/// Returns the partial years run: 0 where no sea is frozen, `next`
+/// unchanged.
 pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
     model: &M,
     annual: &Multigrid,
@@ -2827,6 +2907,9 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
         .collect();
     let (mut around_start, mut around_end) = (vec![0.0; n], vec![0.0; n]);
     let mut years = 0;
+    // The frozen seas' change of annual mean in the partial year before, in
+    // their order, for the slow mode.
+    let mut last: Option<Vec<f64>> = None;
     while years < PARTIAL_YEARS {
         years += 1;
         let mut values = cycle[YEAR_SUBSTEPS].clone();
@@ -2869,22 +2952,43 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
             sum / YEAR_SUBSTEPS as f64
         };
         let mut change = vec![0.0; n];
+        let mut ours = Vec::with_capacity(m);
         let mut largest = 0.0_f64;
         for (l, &i) in frozen.cells().iter().enumerate() {
             let d = annual_mean(&new_cycle, l) - annual_mean(&cycle, l);
             change[i] = d;
+            ours.push(d);
             if d.abs() > largest {
                 largest = d.abs();
             }
         }
+        // The slow mode (ticket M4-34): the partial years left taken at once
+        // along this change, the frozen seas' cycle moved on by `F` times
+        // its change and the others' shift by `F` times the answer.
+        let step = match &last {
+            Some(before) if largest > PERIODIC_TOLERANCE_K => {
+                slow_mode(&ours, before, PARTIAL_YEARS - years)
+            }
+            _ => None,
+        };
+        if let Some(f) = step {
+            for (new, old) in new_cycle.iter_mut().zip(&cycle) {
+                for (v, o) in new.iter_mut().zip(old) {
+                    *v += f * (*v - o);
+                }
+            }
+        }
         cycle = new_cycle;
         let answer = frozen_answer(model, (&others, annual), &mask, &change);
+        // 1 exactly where there is no step, which leaves the shift as `+= a`.
+        let scale = 1.0 + step.unwrap_or(0.0);
         for (s, a) in shift.iter_mut().zip(&answer) {
-            *s += a;
+            *s += scale * a;
         }
-        if largest <= PERIODIC_TOLERANCE_K {
+        if largest <= PERIODIC_TOLERANCE_K || step.is_some() {
             break;
         }
+        last = Some(ours);
     }
     for i in 0..n {
         next[i] = match frozen.local(i) {
@@ -2894,6 +2998,51 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
     }
     debug_assert!(next.iter().all(|t| t.is_finite()));
     years
+}
+
+/// The step along the slow mode of the partial years (module
+/// documentation, "The slow mode"; ticket M4-34): where the change
+/// `change` of the frozen seas' annual means (K, in their order) and the
+/// one before, `last`, have a cosine of at least [`PARTIAL_YEARS_COSINE`]
+/// and a ratio `λ = ⟨change, last⟩ / ⟨last, last⟩` of at least
+/// [`PARTIAL_YEARS_RATIO`] (the plain inner product over the frozen seas
+/// in order), the factor `F = Σ_{k=1}^{left} min(λ, 1)^k` by which the
+/// `left` partial years left move the state on along `change`, each
+/// `min(λ, 1)` times the one before (0 where none is left); none where the
+/// changes are less parallel, fall faster or one of them is 0.
+pub(crate) fn slow_mode(change: &[f64], last: &[f64], left: u32) -> Option<f64> {
+    match compare(change, last) {
+        (Some(cosine), Some(ratio))
+            if cosine >= PARTIAL_YEARS_COSINE && ratio >= PARTIAL_YEARS_RATIO =>
+        {
+            let lambda = if ratio < 1.0 { ratio } else { 1.0 };
+            let (mut sum, mut power) = (0.0, 1.0);
+            for _ in 0..left {
+                power *= lambda;
+                sum += power;
+            }
+            Some(sum)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a year that settled with the change `change_k` (K) at the
+/// tolerance `tolerance_k` (K) and whose final extrapolation was refused is
+/// tried again at the next year that settles (module documentation, "The
+/// extrapolation"; tickets M4-32 and M4-34): where its change exceeds
+/// `tolerance_k × (1 − EXTRAPOLATION_RATIO) / EXTRAPOLATION_RATIO`. Below,
+/// an extrapolation the run accepts (a ratio of at most
+/// [`EXTRAPOLATION_RATIO`]) moves the start by at most 9 times the start's
+/// change, which near the periodic state is about the year's change
+/// `change_k` of its monthly means (the change of the start is the step's,
+/// the damping's and the partial years', which `change_k` does not bound
+/// exactly), so it could hardly move the state by the tolerance; and a year
+/// that repeats the one before (a change of 0), the periodic state itself,
+/// is never tried again. Both drivers take it ([`periodic_run`] and the
+/// coupled loop, `coupling::coupled_run`).
+pub(crate) fn worth_another_try(change_k: f64, tolerance_k: f64) -> bool {
+    change_k > tolerance_k * (1.0 - EXTRAPOLATION_RATIO) / EXTRAPOLATION_RATIO
 }
 
 /// A model of the seasons that [`periodic_run`] runs to a periodic state:
@@ -3084,11 +3233,14 @@ pub(crate) fn periodic_run<S: Seasons>(
                 extrapolation.apply(&start, &mut temperature_k);
             } else if extrapolation.finish(&start, &mut temperature_k) {
                 settled = Some((result(means.clone(), years, change_k, converged), start));
-            } else if refused + 1 < FINAL_EXTRAPOLATION_TRIES && change_k > 0.0 {
+            } else if refused + 1 < FINAL_EXTRAPOLATION_TRIES
+                && worth_another_try(change_k, tolerance_k)
+            {
                 // Refused (ticket M4-32): the year is kept, its start
                 // extrapolated as any year's, and the next year that settles
-                // tried again; not a year that repeats the one before, the
-                // periodic state itself.
+                // tried again; not a year whose change is too small for an
+                // extrapolation to matter (ticket M4-34), nor one that
+                // repeats the one before, the periodic state itself.
                 refused += 1;
                 settled = Some((
                     result(means.clone(), years, change_k, converged),
