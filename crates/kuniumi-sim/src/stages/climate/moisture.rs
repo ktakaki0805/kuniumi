@@ -412,9 +412,10 @@
 //!
 //! # Calibration
 //!
-//! The gust speed `U_g` = 2 m/s is provisional
-//! ([`MoistureParams::GUST_SPEED_M_S`], chosen with the owner in ticket
-//! M4-06): on the 40,000-cell Earth-parameter world of seed 1 it gives a
+//! The gust speed `U_g` is provisional
+//! ([`MoistureParams::GUST_SPEED_M_S`]; 2 m/s, chosen with the owner in
+//! ticket M4-06, until ticket M4-37, 1.5 m/s since): on the 40,000-cell
+//! Earth-parameter world of seed 1 2 m/s gave a
 //! global mean precipitation close to GPCP's, about 2.7 mm/day or 1.0 m/yr
 //! (R. F.
 //! Adler et al. 2018, "The Global Precipitation Climatology Project (GPCP)
@@ -426,9 +427,15 @@
 //! 5.1 × 10¹⁴ m²). With the winds and sea surface of the coupled state of
 //! the Climate stage ([`super::coupling`], ticket M4-17) the same `U_g`
 //! gives 1.09 m/yr and 24.9 kg/m² on that world (1.04 m/yr at 1 m/s, 1.02
-//! at 0), within the same targets, so it was kept. These are values of the
-//! generated world, not of Earth; ticket M4-08 calibrates on Earth's
-//! topography. Every planet takes the
+//! at 0), within the same targets, so it was kept. With the mixed layer of
+//! the sea surface in the Climate stage (ticket M4-37; [`super::sea_surface`],
+//! "The mixed layer"), whose sea is 1–3 K warmer than its air over the
+//! tropical oceans, from which the bulk formula evaporates, the coupled
+//! state with `A` and `D` fitted again rained 1.104 m/yr at 2 m/s, above
+//! the target's 1.1; at 1.5 m/s (the owner's decision: the least change
+//! into the target) it rains 1.079 m/yr with 24.6 kg/m² of precipitable
+//! water. These are values of the generated world, not of Earth; ticket
+//! M4-08 calibrates on Earth's topography. Every planet takes the
 //! same parameters: the planet enters through its temperatures, winds,
 //! radius, surface pressure (the boiling point) and the energy balance's
 //! lapse rate.
@@ -696,8 +703,9 @@ impl MoistureParams {
     /// al. 1996).
     pub const DALTON_NUMBER: f64 = 1.2e-3;
 
-    /// `U_g`: 2 m/s, provisional (module documentation, "Calibration").
-    pub const GUST_SPEED_M_S: f64 = 2.0;
+    /// `U_g`: 1.5 m/s, provisional (module documentation, "Calibration";
+    /// ticket M4-37, 2 m/s before).
+    pub const GUST_SPEED_M_S: f64 = 1.5;
 
     /// `β`: 0.6, the land's evaporation over its precipitation (Oki &
     /// Kanae 2006, Trenberth et al. 2007).

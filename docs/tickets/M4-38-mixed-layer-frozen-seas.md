@@ -27,6 +27,18 @@ Found in M4-35's prototype (its "Findings", 5):
   tests (1,500 km, 8-hour days, a 90-day year, 400 W/m², all ocean,
   10 bar) 99, 100 and 100 years at seeds 3, 1 and 2 (10 with the single
   layer's partial years), at the edge of `MAX_YEARS`.
+- Measured again in M4-37 (the Climate stage on the two layers, the winter
+  inversion on land only, `A` and `D` fitted again; its Result): the 60°
+  planet's sea surface 61 years from its warm start (10,000 cells); corner
+  96's coupled loop 89 to 91 years at seeds 1 to 60 on 1,000 cells, and
+  corner 96 on an orbit of e = 0.6 without obliquity not periodic after
+  100 years at seed 7 (the planet of `kuniumi-cli`'s warnings test).
+  Earth's coupled loop runs 22, 23 and 23 years on 10,000, 40,000 and
+  160,000 cells (15, 16 and 18 with the single layer), and the Climate
+  stage takes 1.35, 1.53 and 1.79 times as long as before (29.9, 161.6 and
+  936.9 s against 22.1, 105.7 and 523.0 s): the slowdown grows with the
+  grid, and 650,000 cells, not measured, may take over an hour (review of
+  M4-37, R1-3). These are the baseline of this ticket.
 
 In:
 - An acceleration of the retreat of the two layers' ice edge (a variant of

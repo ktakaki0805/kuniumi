@@ -28,11 +28,12 @@
 //! sea-surface temperature, the energy balance with the heat carried by
 //! those currents and taken by coastal upwelling under the monthly wind
 //! stress, [`sea_surface::monthly_sea_surface_temperature`] (ticket
-//! M4-05), which can also give the sea a mixed layer of its own under the
-//! air, so that the fronts of the currents and of upwelling stay sharp
-//! ([`sea_surface::SeaSurfaceParams::with_mixed_layer`], ticket M4-12; not
-//! yet in the stage, ticket M4-37; the coupled loop can run on it, ticket
-//! M4-35); and the monthly precipitation, evaporation and column water
+//! M4-05), whose sea has a mixed layer of its own under the air, so that
+//! the fronts of the currents and of upwelling stay sharp
+//! ([`sea_surface::SeaSurfaceParams::earth`], ticket M4-12; in the coupled
+//! loop since ticket M4-35 and in the stage since ticket M4-37; the single
+//! layer before them is [`sea_surface::SeaSurfaceParams::single_layer`]);
+//! and the monthly precipitation, evaporation and column water
 //! vapour, the vapour carried by the surface winds, evaporated from the sea
 //! and recycled over land, raining where the column exceeds its share of
 //! saturation, where the wind converges and where it rises on slopes,
@@ -56,14 +57,15 @@
 //!    year's winds;
 //! 2. the coupled periodic state of the sea surface, the winds and the
 //!    currents, [`coupling::coupled_sea_surface`]: year after year the sea
-//!    surface with the currents and the monthly coastal upwelling of the
-//!    winds of the year before, the winds
-//!    ([`circulation::CirculationModel::monthly`]) and the currents of their
-//!    annual-mean stress ([`ocean::OceanModel::currents`]) made again from
-//!    each year's temperatures, until no monthly mean changes by more than
-//!    the same tolerance from the year before, nor differs by more than it
-//!    from the temperatures that drove the year's winds (at most the same
-//!    years); once the loop oscillates, the temperatures that drive the
+//!    surface (its mixed layer under the air since ticket M4-37) with the
+//!    currents and the monthly coastal upwelling of the winds of the year
+//!    before, the winds ([`circulation::CirculationModel::monthly`]) and the
+//!    currents of their annual-mean stress ([`ocean::OceanModel::currents`])
+//!    made again from each year's sea-level air temperatures (ticket M4-35),
+//!    until no monthly mean changes by more than the same tolerance from the
+//!    year before, nor differs by more than it from the temperatures that
+//!    drove the year's winds (at most the same years); once the loop
+//!    oscillates, the temperatures that drive the
 //!    winds are relaxed towards each year's ([`coupling`], "Relaxation";
 //!    ticket M4-20), which Earth's loop never does, and until then the two
 //!    differences are the same;
@@ -87,7 +89,12 @@
 //! years on 10,000 cells and 17 on 40,000, since the sea's ramp from its
 //! freezing point and the winter inversion of ticket M4-28 in 22 on
 //! 40,000, since the extrapolation of the year's change of ticket M4-29 in
-//! 18 ([`energy_balance`], "The extrapolation").
+//! 18 ([`energy_balance`], "The extrapolation"), since the partial years of
+//! the sea surface's frozen seas of ticket M4-33 in 15, and since the mixed
+//! layer of ticket M4-37, which runs no partial years, in 23 (22 on
+//! 10,000 cells), with `A` and `D` fitted again and the gust speed of the
+//! moisture lowered to 1.5 m/s ([`sea_surface`], "Calibration";
+//! [`moisture`], "Calibration").
 //!
 //! A model that does not reach its periodic state keeps the months of its
 //! last year, which may be those of a climate in transition (an ice front
@@ -113,7 +120,10 @@
 //! temperatures bounded at the critical temperature of water, ticket
 //! M4-26: Earth at e = 0.99 was not periodic from ticket M4-17, the thin,
 //! fast one at obliquity 90° and e = 0.99 under 2,500 W/m² from ticket
-//! M4-10), and every moisture within 7 years (8 on 10,000 cells)
+//! M4-10; with the mixed layer of ticket M4-37 within 90 years at seeds 1 to
+//! 3, the slowest corner 96, which the single layer's partial years settled
+//! in 10, follow-up M4-38; [`coupling`], "The drive"), and every moisture
+//! within 7 years (8 on 10,000 cells)
 //! since its Newton–Krylov step (ticket M4-23; 16 planets without water
 //! were not after their 10 years until ticket M4-22). The temperatures
 //! have no fixed bound at the corners (monthly means from about 95 K to
@@ -246,7 +256,12 @@
 //! 160,000 cells (from 8.3 to 15.7 s) and 74 % on 650,000 (from 61.5 to
 //! 106.8 s), and the Newton–Krylov steps they precondition (ticket M4-23) a
 //! linearised year each, 26 to 38 % more on 10,000 to 650,000 cells (on
-//! 650,000 from 103.5 to 141.9 s).
+//! 650,000 from 103.5 to 141.9 s). The mixed layer of the sea surface
+//! (ticket M4-37) makes Earth's coupled loop run more years (22, 23 and 23
+//! instead of 15, 16 and 18) at more cost a year (two nodes a sea, no partial
+//! years): the stage on 10,000 cells 22.1 → 29.9 s, on 40,000 105.7 →
+//! 161.6 s and on 160,000 523.0 → 936.9 s, 1.35, 1.53 and 1.79 times
+//! (release, this machine, one run at a time).
 //! [`climate`] reports the progress [`PROGRESS`] after each model.
 
 pub mod circulation;

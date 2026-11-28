@@ -9,6 +9,10 @@
 //! (about 10 s for the energy balance, 11 s more for the sea surface, 7
 //! years each, ticket M4-15; about 40 s for the coupled state, 12 years,
 //! ticket M4-17); on 10,000 cells in debug builds, where the world differs.
+//! The sea surface and the coupled state are those of the Climate stage,
+//! with the mixed layer of ticket M4-12 since ticket M4-37; the sea surface
+//! with the single layer of tickets M4-05 to M4-34 is shared too, for the
+//! tests of its machinery and the comparisons.
 
 use std::sync::OnceLock;
 
@@ -16,10 +20,8 @@ use kuniumi_sphere::{SphereGrid, coords};
 use kuniumi_world::{PlanetParams, Settings, World};
 
 use super::circulation::monthly_circulation;
-use super::coupling::{Control, Coupled, RELAXATION, coupled_run, coupled_sea_surface};
-use super::energy_balance::{
-    EnergyBalance, EnergyBalanceParams, MAX_YEARS, PERIODIC_TOLERANCE_K, Temperature,
-};
+use super::coupling::{Coupled, coupled_sea_surface};
+use super::energy_balance::{EnergyBalance, EnergyBalanceParams, Temperature};
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{OceanParams, monthly_wind_stress, ocean_currents};
 use super::sea_surface::{SeaSurfaceModel, SeaSurfaceParams, coastal_upwelling_m3_s};
@@ -91,7 +93,8 @@ pub(crate) struct EarthSea {
 /// The sea surface of a planet as
 /// [`super::sea_surface::monthly_sea_surface_temperature`] builds it,
 /// before its periodic state: its energy balance with currents, the
-/// currents of the circulation of `temperature`, and the monthly upwelling.
+/// currents of the circulation of `temperature`, and the monthly upwelling,
+/// with the mixed layer of [`SeaSurfaceParams::earth`].
 pub(crate) fn sea_model(
     params: &PlanetParams,
     grid: &SphereGrid,
@@ -108,8 +111,8 @@ pub(crate) fn sea_model(
     )
 }
 
-/// [`sea_model`] with the sea surface's parameters `sea` (the mixed layer
-/// of ticket M4-12, [`SeaSurfaceParams::with_mixed_layer`]).
+/// [`sea_model`] with the sea surface's parameters `sea` (the single layer
+/// of tickets M4-05 to M4-34, [`SeaSurfaceParams::single_layer`]).
 pub(crate) fn sea_model_with(
     params: &PlanetParams,
     grid: &SphereGrid,
@@ -117,10 +120,29 @@ pub(crate) fn sea_model_with(
     temperature: &Temperature,
     sea: &SeaSurfaceParams,
 ) -> SeaSurfaceModel {
+    let balance = SeaSurfaceParams::energy_balance(params);
+    sea_model_of(
+        params,
+        grid,
+        (heights, sea_level),
+        temperature,
+        (sea, &balance),
+    )
+}
+
+/// [`sea_model_with`] with the energy balance's parameters `balance` in
+/// place of [`SeaSurfaceParams::energy_balance`] of the planet.
+pub(crate) fn sea_model_of(
+    params: &PlanetParams,
+    grid: &SphereGrid,
+    (heights, sea_level): (&[f64], f64),
+    temperature: &Temperature,
+    (sea, balance): (&SeaSurfaceParams, &EnergyBalanceParams),
+) -> SeaSurfaceModel {
     let circulation = monthly_circulation(params, grid, temperature);
     let currents = ocean_currents(params, grid, heights, sea_level, &circulation, temperature);
     let balance = EnergyBalance::new(
-        &SeaSurfaceParams::energy_balance(params),
+        balance,
         grid,
         heights,
         sea_level,
@@ -142,26 +164,28 @@ pub(crate) fn sea_model_with(
     )
 }
 
-/// The sea surface of the run `run` with Earth's parameters.
-fn earth_sea(run: &Run) -> EarthSea {
+/// The sea surface with the parameters `sea` of the run `run` with Earth's
+/// parameters.
+fn earth_sea(run: &Run, sea: &SeaSurfaceParams) -> EarthSea {
     let params = PlanetParams::earth();
     let grid = &run.world.grid;
     let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
-    let model = sea_model(
+    let model = sea_model_with(
         &params,
         grid,
-        heights,
-        run.world.sea_level_m,
+        (heights, run.world.sea_level_m),
         &run.temperature,
+        sea,
     );
     let temperature = model.periodic_state(&monthly_insolation(&params, grid));
     EarthSea { model, temperature }
 }
 
-/// The sea surface of the 10,000-cell run, once.
+/// The sea surface of the 10,000-cell run (the Climate stage's, with the
+/// mixed layer), once.
 pub(crate) fn earth_sea_10k() -> &'static EarthSea {
     static SEA: OnceLock<EarthSea> = OnceLock::new();
-    SEA.get_or_init(|| earth_sea(earth_10k()))
+    SEA.get_or_init(|| earth_sea(earth_10k(), &SeaSurfaceParams::earth()))
 }
 
 /// The sea surface of the run of the criteria: 40,000 cells in release
@@ -171,12 +195,32 @@ pub(crate) fn earth_sea_reference() -> &'static EarthSea {
     if cfg!(debug_assertions) {
         earth_sea_10k()
     } else {
-        SEA.get_or_init(|| earth_sea(earth_reference()))
+        SEA.get_or_init(|| earth_sea(earth_reference(), &SeaSurfaceParams::earth()))
+    }
+}
+
+/// The sea surface of the 10,000-cell run with the single layer
+/// ([`SeaSurfaceParams::single_layer`]), once.
+pub(crate) fn earth_single_sea_10k() -> &'static EarthSea {
+    static SEA: OnceLock<EarthSea> = OnceLock::new();
+    SEA.get_or_init(|| earth_sea(earth_10k(), &SeaSurfaceParams::single_layer()))
+}
+
+/// The sea surface with the single layer of the run of the criteria:
+/// 40,000 cells in release builds, the 10,000 cells of
+/// [`earth_single_sea_10k`] in debug builds.
+pub(crate) fn earth_single_sea_reference() -> &'static EarthSea {
+    static SEA: OnceLock<EarthSea> = OnceLock::new();
+    if cfg!(debug_assertions) {
+        earth_single_sea_10k()
+    } else {
+        SEA.get_or_init(|| earth_sea(earth_reference(), &SeaSurfaceParams::single_layer()))
     }
 }
 
 /// The coupled state of the sea surface, the winds and the currents of the
-/// run `run` with Earth's parameters (ticket M4-17).
+/// run `run` with Earth's parameters (ticket M4-17): the Climate stage's,
+/// with the mixed layer since ticket M4-37.
 fn earth_coupled(run: &Run) -> Coupled {
     let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
     coupled_sea_surface(
@@ -202,45 +246,6 @@ pub(crate) fn earth_coupled_reference() -> &'static Coupled {
         earth_coupled_10k()
     } else {
         COUPLED.get_or_init(|| earth_coupled(earth_reference()))
-    }
-}
-
-/// The coupled state of the sea surface with the mixed layer of ticket
-/// M4-12, the winds and the currents of the run `run` with Earth's
-/// parameters (ticket M4-35): the loop of [`coupled_sea_surface`] with
-/// [`SeaSurfaceParams::with_mixed_layer`].
-fn earth_two_coupled(run: &Run) -> Coupled {
-    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
-    coupled_run(
-        &PlanetParams::earth(),
-        &run.world.grid,
-        heights,
-        run.world.sea_level_m,
-        &run.temperature,
-        Control {
-            tolerance_k: PERIODIC_TOLERANCE_K,
-            max_years: MAX_YEARS,
-            relaxation: RELAXATION,
-        },
-        &SeaSurfaceParams::with_mixed_layer(),
-    )
-}
-
-/// The coupled state with the mixed layer of the 10,000-cell run, once.
-pub(crate) fn earth_two_coupled_10k() -> &'static Coupled {
-    static COUPLED: OnceLock<Coupled> = OnceLock::new();
-    COUPLED.get_or_init(|| earth_two_coupled(earth_10k()))
-}
-
-/// The coupled state with the mixed layer of the run of the criteria:
-/// 40,000 cells in release builds, the 10,000 cells of
-/// [`earth_two_coupled_10k`] in debug builds.
-pub(crate) fn earth_two_coupled_reference() -> &'static Coupled {
-    static COUPLED: OnceLock<Coupled> = OnceLock::new();
-    if cfg!(debug_assertions) {
-        earth_two_coupled_10k()
-    } else {
-        COUPLED.get_or_init(|| earth_two_coupled(earth_reference()))
     }
 }
 

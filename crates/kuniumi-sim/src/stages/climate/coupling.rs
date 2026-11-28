@@ -67,7 +67,8 @@
 //!
 //! The circulation is made from the sea-level air temperature ("海面気温",
 //! design: 気候モデル / 構成要素, row 気圧帯): with the mixed layer of ticket
-//! M4-12 ([`super::sea_surface`], "The mixed layer") the monthly mean of
+//! M4-12 ([`super::sea_surface`], "The mixed layer"; the Climate stage's sea
+//! surface since ticket M4-37) the monthly mean of
 //! the air node above each ocean cell and of the land's temperature at sea
 //! level ([`Coupled::air_temperature_k`]); with a single layer the sea
 //! surface's sea-level temperatures, which are the air's, so that the loop
@@ -93,6 +94,10 @@
 //! ticket M4-35), in 1,658, 1,362 and 1,639 years summed, 11, 9 and 16 of
 //! them relaxed, corner 85 in 10 years, corner 96 in 100, 100 and 99, the
 //! slowest (10 with the single layer's partial years; follow-up M4-38).
+//! With the winter inversion on land only and the `A` and `D` of ticket
+//! M4-37 they settle in 1,686, 1,333 and 1,679 years summed, 12, 7 and 17
+//! of them relaxed, corner 85 in 10 years at seed 3, corner 96 in 90, 90
+//! and 89 (a scratch scan of ticket M4-37).
 //!
 //! # Relaxation
 //!
@@ -261,12 +266,16 @@
 //! the loop run on to 10⁻⁵ K on 40,000 cells, never relaxed but on 10,000
 //! cells at seed 3, as before; a snowball (Earth at 1,282 W/m², 10,000
 //! cells) in 7 years with 13 partial years (34). With the mixed layer of
-//! ticket M4-12 (not yet in the Climate stage, ticket M4-37), which runs no
-//! partial years, and the circulation of its air temperature ("The
-//! drive"; ticket M4-35) Earth's loop settles in 21 years on 40,000 cells
-//! and on 10,000, never relaxed, within 8.2 × 10⁻⁵ K of the loop run on to
-//! 10⁻⁵ K on 10,000 cells (28 years on 40,000 cells with the circulation of
-//! the sea surface's temperature, in the prototype of the ticket).
+//! ticket M4-12, which runs no partial years, and the circulation of its air
+//! temperature ("The drive"; ticket M4-35) Earth's loop settles in 21 years
+//! on 40,000 cells and on 10,000, never relaxed, within 8.2 × 10⁻⁵ K of the
+//! loop run on to 10⁻⁵ K on 10,000 cells (28 years on 40,000 cells with the
+//! circulation of the sea surface's temperature, in the prototype of the
+//! ticket). In the Climate stage since ticket M4-37, with the winter
+//! inversion on land only and `A` and `D` fitted again, in 23 years on
+//! 40,000 cells and 22 on 10,000, never relaxed, 7.4 × 10⁻⁵ K from the
+//! loop run on to 10⁻⁵ K (31 years) on 40,000 cells, and in 22, 20 and 20
+//! years on the 1,000 cells of seeds 1 to 3.
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!
@@ -317,7 +326,10 @@
 //! a year: Earth on 10,000 cells 21 years in 21.0 s against the single
 //! layer's 15 in 14.1 s, on 40,000 cells 21 years in 113.6 s against 16 in
 //! 63.9 s (release, this machine, one run at a time, from the energy
-//! balance's state).
+//! balance's state). In the Climate stage (ticket M4-37) Earth's loop runs
+//! 22, 23 and 23 years on 10,000, 40,000 and 160,000 cells (15, 16 and 18
+//! with the single layer), and the stage takes 1.35, 1.53 and 1.79 times as
+//! long ([`super`], "Cost").
 //!
 //! Everything runs sequentially over the cells in index order with IEEE
 //! arithmetic; there is no randomness.
@@ -382,7 +394,8 @@ pub const RELAXATION: f64 = 1.0 / 3.0;
 /// `sea_level_m`, ocean where at most the sea level), from the monthly
 /// sea-level temperatures of `start` (the periodic state of the energy
 /// balance without currents, ticket M4-02): the loop of the module
-/// documentation with the sea surface of [`SeaSurfaceParams::earth`], to
+/// documentation with the sea surface of [`SeaSurfaceParams::earth`] (the
+/// mixed layer since ticket M4-37), to
 /// [`PERIODIC_TOLERANCE_K`] within [`MAX_YEARS`], relaxed by [`RELAXATION`]
 /// once it oscillates.
 ///
@@ -463,8 +476,9 @@ fn replace_residual(
 }
 
 /// [`coupled_sea_surface`] with the controls `control` and the sea
-/// surface's parameters `sea` (with the mixed layer of ticket M4-12, or
-/// the single layer of [`SeaSurfaceParams::earth`]; ticket M4-35): to its
+/// surface's parameters `sea` (the mixed layer of
+/// [`SeaSurfaceParams::earth`], or the single layer of
+/// [`SeaSurfaceParams::single_layer`]; ticket M4-35): to its
 /// tolerance within its years, relaxed by its factor once the loop
 /// oscillates.
 pub(crate) fn coupled_run(

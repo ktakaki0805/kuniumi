@@ -23,10 +23,19 @@
 //! The loop on the mixed layer of ticket M4-12 (ticket M4-35):
 //! `a_thick_atmosphere_steps_on_its_column` (criterion 1),
 //! `earth_s_coupled_loop_on_the_mixed_layer`,
-//! `the_coupled_mixed_layer_is_within_the_tolerance_of_its_fixed_point`,
+//! `the_coupled_mixed_layer_is_within_the_tolerance_of_its_fixed_point`
+//! (since ticket M4-37 in
+//! `the_coupled_state_is_within_the_tolerance_of_its_fixed_point`),
 //! `hot_thick_planets_settle_with_the_air_temperature` (criterion 2),
 //! `the_single_layer_s_air_is_its_sea_surface` (criterion 3) and
 //! `golden_fingerprint_of_the_coupled_mixed_layer` (criterion 4).
+//!
+//! Ticket M4-37 (the Climate stage on the mixed layer): every loop of the
+//! stage, `coupled_sea_surface`, has the mixed layer, and so do the Earth
+//! tests, the relaxation's (corner 27 instead of corner 83, whose loop no
+//! longer needs the relaxation) and the final extrapolation's (corner 70
+//! instead of corner 97); `the_single_layer_s_air_is_its_sea_surface` runs
+//! the single layer of `SeaSurfaceParams::single_layer`.
 //!
 //! The Earth tests use the shared runs of
 //! [`crate::stages::climate::test_worlds`]: 40,000 cells in release builds
@@ -52,7 +61,7 @@ use crate::stages::climate::ocean::{OceanParams, monthly_wind_stress, ocean_curr
 use crate::stages::climate::sea_surface::{SeaSurfaceParams, coastal_upwelling_m3_s};
 use crate::stages::climate::test_worlds::{
     Run, coast_means, earth_10k, earth_coupled_10k, earth_coupled_reference, earth_reference,
-    earth_two_coupled_10k, earth_two_coupled_reference, sea_model, sea_model_with, water,
+    sea_model, sea_model_with, water,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -127,8 +136,10 @@ fn earth_reaches_its_coupled_periodic_state() {
     // Criterion 1: periodic to 10⁻³ K within 25 years (measured: 12 years
     // on 40,000 cells, 11 on 10,000; the sea surface alone takes 7; since
     // the sea ice of ticket M4-11 17 and 16, since the sea's ramp and the
-    // winter inversion of ticket M4-28 22 on 40,000 cells), every value
-    // finite, the temperatures positive, the currents 0 on land.
+    // winter inversion of ticket M4-28 22 on 40,000 cells; with the mixed
+    // layer of ticket M4-37 23 on 40,000 cells and 22 on 10,000), every value
+    // finite, the temperatures
+    // positive, the currents 0 on land.
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let t = &coupled.sea_surface.temperature;
@@ -170,6 +181,24 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     // 10,000). The winds of the returned temperatures differ from the
     // returned winds, which are those of the year before, by little: within
     // 2 × 10⁻³ m/s (measured 1.9 × 10⁻⁴ and 1.4 × 10⁻⁴ m/s).
+    // Since ticket M4-37 the loop is the Climate stage's on the mixed layer,
+    // whose circulation, currents' stress and upwelling are made from the
+    // sea-level air temperature (module documentation, "The drive"; ticket
+    // M4-35): the winds, currents and upwelling are made again from the
+    // returned air temperatures, and those are within 10⁻³ K of the closer
+    // loop's too (merged with ticket M4-35's
+    // `the_coupled_mixed_layer_is_within_the_tolerance_of_its_fixed_point`,
+    // 8.2 × 10⁻⁵ K and the air 2.1 × 10⁻⁵ K on 10,000 cells). The solves
+    // of the two layers leave the years' changes at a floor of about
+    // 10⁻⁶ K (ticket M4-12), so the closer loop runs to 10⁻⁵ K, in release
+    // builds only (40,000 cells, about three minutes; ticket M4-35 ran its
+    // test so): to 10⁻⁵ K in 31 years (23 to 10⁻³ K), 7.4 × 10⁻⁵ K away,
+    // the air 8.8 × 10⁻⁶ K, the winds of the air temperatures
+    // 4.3 × 10⁻⁶ m/s from the returned winds, the transports 1.2 × 10⁻⁸ of
+    // their largest from the returned ones.
+    if cfg!(debug_assertions) {
+        return;
+    }
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();
@@ -192,29 +221,27 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     // Not relaxed on to 10⁻⁵ K either: the loop of ticket M4-17.
     assert_eq!(closer.relaxed_from_year, None);
     let difference = largest_change_k(&coupled.sea_surface.temperature.sea_level_k, &t.sea_level_k);
-    let winds = largest_wind_difference(
-        &coupled.circulation,
-        &monthly_circulation(&params, grid, &coupled.sea_surface.temperature),
-    );
+    let air = &coupled.air_temperature_k;
+    let air_difference = largest_change_k(air, &closer.air_temperature_k);
+    let circulation = CirculationModel::new(&CirculationParams::for_planet(&params), grid);
+    let winds = largest_wind_difference(&coupled.circulation, &circulation.monthly(air));
     // The currents and the upwelling are those of the returned winds: made
-    // again from them and the returned temperatures (which only set the
+    // again from them and the returned air temperatures (which only set the
     // air's density in the stress, within the tolerance of the year
     // before's), they differ by less than 10⁻⁵ of their largest (measured
     // 5.0 × 10⁻⁷ and 2.5 × 10⁻⁷ on 40,000 cells, 1.7 × 10⁻⁷ and
-    // 2.5 × 10⁻⁷ on 10,000); the currents of the energy balance's winds
-    // would not.
-    let (h, z) = (heights(run), run.world.sea_level_m);
-    let temperature = &coupled.sea_surface.temperature;
-    let currents = ocean_currents(&params, grid, h, z, &coupled.circulation, temperature);
-    let current_difference =
-        largest_relative_difference(&coupled.currents.transport_m3_s, &currents.transport_m3_s);
+    // 2.5 × 10⁻⁷ on 10,000, with the single layer); the currents of the
+    // energy balance's winds would not.
     let ocean_params = OceanParams::for_planet(&params);
-    let stress = monthly_wind_stress(
+    let ocean = &coupled.sea_surface.ocean;
+    let currents = OceanModel::new(&ocean_params, grid, ocean).currents(&annual_wind_stress(
         &ocean_params,
         &coupled.circulation,
-        &temperature.sea_level_k,
-    );
-    let ocean = &coupled.sea_surface.ocean;
+        air,
+    ));
+    let current_difference =
+        largest_relative_difference(&coupled.currents.transport_m3_s, &currents.transport_m3_s);
+    let stress = monthly_wind_stress(&ocean_params, &coupled.circulation, air);
     let mut upwelling_difference = 0.0_f64;
     for (k, returned) in coupled.sea_surface.upwelling_m3_s.iter().enumerate() {
         let again = coastal_upwelling_m3_s(
@@ -228,10 +255,10 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
             upwelling_difference.max(largest_relative_difference(returned, &again));
     }
     println!(
-        "10⁻⁵ K in {} years ({} to 10⁻³ K): {difference:e} K away; the winds of the last \
-         year's temperatures {winds:e} m/s from the returned winds; their transports and \
-         upwelling {current_difference:e} and {upwelling_difference:e} of the largest from the \
-         returned ones",
+        "10⁻⁵ K in {} years ({} to 10⁻³ K): {difference:e} K away, the air {air_difference:e} \
+         K; the winds of the last year's air temperatures {winds:e} m/s from the returned \
+         winds; their transports and upwelling {current_difference:e} and \
+         {upwelling_difference:e} of the largest from the returned ones",
         t.years, coupled.sea_surface.temperature.years
     );
     // Since the sea ice of ticket M4-11, whose ocean cells that freeze over
@@ -246,6 +273,7 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     // and 18 years on 40,000 cells with the energy balance's partial years
     // of ticket M4-32 alone).
     assert!(difference <= 1e-3, "{difference:e}");
+    assert!(air_difference <= 1e-3, "{air_difference:e}");
     assert!(winds <= 2e-3);
     assert!(current_difference <= 1e-5);
     assert!(upwelling_difference <= 1e-5);
@@ -289,7 +317,12 @@ fn earth_is_calibrated_with_its_coupled_climate() {
     // 0.928 m/yr, 23.2 kg/m²; before it 288.92 K and −24.66 K against 288.70 K
     // and −25.83 K, 0.956 m/yr, 23.9 kg/m²; before ticket M4-10 289.03 K and
     // −24.51 K against 288.70 K and −25.80 K, 0.963 m/yr, 24.0 kg/m²; before
-    // ticket M4-21 289.02 K, −24.54 K, 0.958 m/yr, 23.9 kg/m²).
+    // ticket M4-21 289.02 K, −24.54 K, 0.958 m/yr, 23.9 kg/m²). Since the
+    // mixed layer of ticket M4-37, with A and D fitted again on this state
+    // and the gust speed lowered to 1.5 m/s (at 2 m/s it rained 1.104 m/yr):
+    // 287.993 K, −28.011 K, 4.16 K, 1.079 m/yr, 24.6 kg/m²; on 10,000 cells
+    // 288.175 K and −25.773 K against 288.332 K and −26.182 K, 0.922 m/yr,
+    // 23.0 kg/m².
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();
@@ -404,28 +437,6 @@ fn earth_s_loop_is_never_relaxed() {
     }
 }
 
-/// Corner 97 of the bounds tests (`lib.rs`, `bound_planets`): 13,000 km,
-/// 8-hour days, a 90-day year, 400 W/m², the most water, 10 bar, and the
-/// lower bound of the gravity moved just inside the bulk density of
-/// 3,000 kg/m³, as the bounds tests move it.
-fn corner_97() -> PlanetParams {
-    let mut p = PlanetParams {
-        radius_m: PlanetParams::MAX_RADIUS_M,
-        surface_gravity_m_s2: PlanetParams::MIN_SURFACE_GRAVITY_M_S2,
-        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
-        orbital_period_s: PlanetParams::MIN_ORBITAL_PERIOD_S,
-        stellar_flux_w_m2: PlanetParams::MIN_STELLAR_FLUX_W_M2,
-        ocean_volume_m3: PlanetParams::MAX_OCEAN_VOLUME_M3,
-        surface_pressure_pa: PlanetParams::MAX_SURFACE_PRESSURE_PA,
-        ..PlanetParams::earth()
-    };
-    let density = p.bulk_density_kg_m3();
-    assert!(density < PlanetParams::MIN_BULK_DENSITY_KG_M3);
-    p.surface_gravity_m_s2 *= PlanetParams::MIN_BULK_DENSITY_KG_M3 / density * (1.0 + 1e-12);
-    assert_eq!(p.validate(), Ok(()));
-    p
-}
-
 #[test]
 fn a_loop_that_settled_is_not_undone_by_its_final_extrapolation() {
     // Ticket M4-29 (review): a coupled loop that settles, is extrapolated
@@ -439,7 +450,15 @@ fn a_loop_that_settled_is_not_undone_by_its_final_extrapolation() {
     // ticket M4-33 the test used corner 64 (1,500 km and no water instead),
     // which settled in year 59 and again in 62; with the partial years of
     // the sea surface's frozen seas it settles in year 12 and again in 13.
-    let params = corner_97();
+    // Since the mixed layer of ticket M4-37 corner 97 settles in year 10,
+    // and again in 11 after its final extrapolation, so the test takes
+    // corner 70 (1,500 km, the gravity of the largest bulk density,
+    // 6.71 m/s², 240-hour days, a 90-day year, 400 W/m², no water, 10 bar):
+    // it settles in year 3 (a change of 7.6 × 10⁻⁴ K), changes by
+    // 2.9 × 10⁻³ K in year 4 after its final extrapolation and settles again
+    // in year 5 (a scratch scan of ticket M4-37 over the bounds tests'
+    // planets); cut at 4 years it returns year 3.
+    let params = bounds_corner(70);
     let settings = Settings {
         cells: 1_000,
         allow_partial: true,
@@ -463,18 +482,18 @@ fn a_loop_that_settled_is_not_undone_by_its_final_extrapolation() {
             &SeaSurfaceParams::earth(),
         )
     };
-    let cut = run(5);
+    let cut = run(4);
     let t = &cut.sea_surface.temperature;
     println!(
-        "cut at 5: {} years, change {:e} K, converged {}",
+        "cut at 4: {} years, change {:e} K, converged {}",
         t.years, t.change_k, t.converged
     );
     assert!(t.converged);
-    assert_eq!(t.years, 4);
-    assert!(cut == run(4));
+    assert_eq!(t.years, 3);
+    assert!(cut == run(3));
     let whole = run(MAX_YEARS);
     assert!(whole.sea_surface.temperature.converged);
-    assert_eq!(whole.sea_surface.temperature.years, 6);
+    assert_eq!(whole.sea_surface.temperature.years, 5);
 }
 
 #[test]
@@ -491,6 +510,14 @@ fn an_extrapolation_is_not_taken_for_an_oscillation() {
     // (ticket M4-32), in 13: year 12 settles at a change of 9.9 × 10⁻⁴ K,
     // its final extrapolation is refused, and year 13 settles at
     // 7.2 × 10⁻⁴ K (12 years with one try, the ticket's measurement).
+    // Since the mixed layer of ticket M4-37 (the loop of the Climate stage)
+    // the loop extrapolates in years 10 and 17; its largest residual, while
+    // the first is digested, falls to 5.5 × 10⁻³ K in year 12 and grows to
+    // 6.9 × 10⁻³ K in year 13, reversing, which without the pause relaxed
+    // the loop from year 14 (22 years); with it the loop settles unrelaxed:
+    // year 19 settles at a change of 1.3 × 10⁻⁴ K, its final extrapolation
+    // is refused, and year 20 settles at 8.4 × 10⁻⁵ K (a scratch trace of
+    // the ticket, with the pause and without).
     let params = PlanetParams::earth();
     let settings = Settings {
         cells: 1_000,
@@ -508,53 +535,50 @@ fn an_extrapolation_is_not_taken_for_an_oscillation() {
     );
     assert!(t.converged);
     assert_eq!(coupled.relaxed_from_year, None);
-    assert_eq!(t.years, 13);
+    assert_eq!(t.years, 20);
 }
 
-/// Corner 83 of the bounds tests of `lib.rs`: the largest radius
-/// (13,000 km) and gravity (40 m/s², a bulk density of 11,000 kg/m³,
-/// inside the range), 8-hour days, a 90-day year, the strongest sunlight
-/// (2,500 W/m²), no ocean and the densest atmosphere (10 bar). Until the
-/// sea's ramp and the winter inversion of ticket M4-28, whose `A` and `D`
-/// fitted again change every climate, these tests used corner 80 (1,500
-/// km and the gravity of the smallest bulk density instead), whose loop
-/// now settles without relaxing (26 years); and until the sea ice of
-/// ticket M4-11 corner 72 (the longest orbit and the weakest sunlight
-/// instead), whose loop settles without relaxing since then (8 years).
-fn corner_83() -> PlanetParams {
-    let p = PlanetParams {
-        radius_m: PlanetParams::MAX_RADIUS_M,
-        surface_gravity_m_s2: PlanetParams::MAX_SURFACE_GRAVITY_M_S2,
-        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
-        orbital_period_s: PlanetParams::MIN_ORBITAL_PERIOD_S,
-        stellar_flux_w_m2: PlanetParams::MAX_STELLAR_FLUX_W_M2,
-        ocean_volume_m3: 0.0,
-        surface_pressure_pa: PlanetParams::MAX_SURFACE_PRESSURE_PA,
-        ..PlanetParams::earth()
-    };
+/// The planet of the relaxed loop's tests: corner 27 of the bounds tests of
+/// `lib.rs` (`bound_planets`), the largest radius (13,000 km) and gravity
+/// (40 m/s², a bulk density of 11,000 kg/m³, inside the range), 8-hour
+/// days, a 3,650-day year, the strongest sunlight (2,500 W/m²), no ocean
+/// and the thinnest atmosphere (0.1 bar). Until the mixed layer of ticket
+/// M4-37 these tests used corner 83 (a 90-day year and 10 bar instead),
+/// whose loop on the mixed layer is relaxed from year 11 but settles
+/// without the relaxation too (19 years); until the sea's ramp and the
+/// winter inversion of ticket M4-28 corner 80 (1,500 km and the gravity of
+/// the smallest bulk density instead of corner 83's), and until the sea
+/// ice of ticket M4-11 corner 72 (the longest orbit and the weakest
+/// sunlight instead), each of whose loops then settled without relaxing.
+fn relaxed_corner() -> PlanetParams {
+    let p = bounds_corner(27);
     let density = p.bulk_density_kg_m3();
     assert!(
         (PlanetParams::MIN_BULK_DENSITY_KG_M3..=PlanetParams::MAX_BULK_DENSITY_KG_M3)
             .contains(&density)
     );
-    assert_eq!(p.validate(), Ok(()));
+    assert_eq!(
+        p.surface_gravity_m_s2.to_bits(),
+        PlanetParams::MAX_SURFACE_GRAVITY_M_S2.to_bits()
+    );
     p
 }
 
-/// Corner 83's world on the 1,000 cells of the bounds tests (seed 3)
-/// through the Crust stage, its energy balance and its coupled state.
-struct Corner83 {
+/// The world of [`relaxed_corner`] on the 1,000 cells of the bounds tests
+/// (seed 3) through the Crust stage, its energy balance and its coupled
+/// state.
+struct RelaxedCorner {
     params: PlanetParams,
     world: World,
     start: Temperature,
     coupled: Coupled,
 }
 
-/// The run of [`Corner83`], once.
-fn corner_83_run() -> &'static Corner83 {
-    static RUN: OnceLock<Corner83> = OnceLock::new();
+/// The run of [`RelaxedCorner`], once.
+fn relaxed_corner_run() -> &'static RelaxedCorner {
+    static RUN: OnceLock<RelaxedCorner> = OnceLock::new();
     RUN.get_or_init(|| {
-        let params = corner_83();
+        let params = relaxed_corner();
         let settings = Settings {
             cells: 1_000,
             allow_partial: true,
@@ -564,7 +588,7 @@ fn corner_83_run() -> &'static Corner83 {
         let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
         let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
         let coupled = coupled_sea_surface(&params, &world.grid, h, world.sea_level_m, &start);
-        Corner83 {
+        RelaxedCorner {
             params,
             world,
             start,
@@ -576,10 +600,10 @@ fn corner_83_run() -> &'static Corner83 {
 #[test]
 fn golden_fingerprint_of_a_relaxed_loop() {
     // Ticket M4-20. Every other golden value is Earth's, whose loop is
-    // never relaxed: this one covers the relaxed loop. Corner 83 on the
-    // 1,000 cells of the bounds tests (seed 3), relaxed from year 4 and
-    // settled in 45 years (corner 72 until ticket M4-11, corner 80 until
-    // ticket M4-28): FNV-1a over the bits
+    // never relaxed: this one covers the relaxed loop. Corner 27 on the
+    // 1,000 cells of the bounds tests (seed 3), relaxed from year 5 and
+    // settled in 49 years (corner 72 until ticket M4-11, corner 80 until
+    // ticket M4-28, corner 83 until ticket M4-37): FNV-1a over the bits
     // of the twelve monthly sea-level and surface temperatures, the twelve
     // monthly winds towards the east and the north, the transports of the
     // currents and the twelve monthly upwellings (f64, little-endian, cells
@@ -590,7 +614,7 @@ fn golden_fingerprint_of_a_relaxed_loop() {
     // and again when the thermal equator became the warm centre (ticket
     // M4-21, after the other tests passed and the maps of out/M4-21 were
     // viewed).
-    let c = &corner_83_run().coupled;
+    let c = &relaxed_corner_run().coupled;
     let t = &c.sea_surface.temperature;
     let bytes: Vec<u8> = t
         .sea_level_k
@@ -637,15 +661,24 @@ fn golden_fingerprint_of_a_relaxed_loop() {
 /// Recorded again in ticket M4-32 (the partial years of the frozen seas and
 /// the final extrapolation's second try; world-breaking; was 0xD142_5995_FD6A_B935) after
 /// the other tests passed and the images of out/M4-32 were viewed.
-const RELAXED_GOLDEN_FINGERPRINT: u64 = 0x4DCC_4BCA_7AF2_6A30;
+/// Recorded again in ticket M4-37 (the Climate stage on the mixed layer, with
+/// the winter inversion on land only and `A` and `D` fitted again, and
+/// corner 27 instead of corner 83, whose loop no longer needs the
+/// relaxation; world-breaking; was 0x4DCC_4BCA_7AF2_6A30) after the other
+/// tests passed and the maps of out/M4-37 were viewed.
+const RELAXED_GOLDEN_FINGERPRINT: u64 = 0x0FB2_1CE6_D9E7_D64E;
 
 #[test]
 fn an_oscillating_loop_settles_relaxed() {
-    // Ticket M4-20. Corner 83 on the 1,000 cells of the bounds tests (seed
-    // 3; corner 72 until the sea ice of ticket M4-11 and corner 80 until
-    // the sea's ramp and the winter inversion of ticket M4-28, after which
-    // each settles without relaxing): without the relaxation the loop
-    // swings for its 100 years (a last change of 17.2 K; corner 80's of
+    // Ticket M4-20. Corner 27 on the 1,000 cells of the bounds tests (seed
+    // 3; corner 72 until the sea ice of ticket M4-11, corner 80 until the
+    // sea's ramp and the winter inversion of ticket M4-28 and corner 83
+    // until the mixed layer of ticket M4-37, after which each settles
+    // without relaxing): without the relaxation the loop swings for its 100
+    // years (its changes alternating between larger and smaller years, from
+    // 30.2, 38.8, 22.8 and 27.5 K in years 3 to 6 to 3.1 to 6.6 × 10⁻² K in
+    // years 92 to 100, a last change of 3.4 × 10⁻² K, a scratch trace of
+    // ticket M4-37; corner 83's of 17.2 K, corner 80's of
     // 38.1 K; corner 72's swung between
     // two years, its residual 57.5 K at a coastal cell 0.7° from the
     // equator in both of its last years, the prototype of ticket M4-20);
@@ -655,7 +688,7 @@ fn an_oscillating_loop_settles_relaxed() {
     // stays within 10⁻³ K of it, and the winds of the returned
     // temperatures are near the returned winds, which are those of the
     // drive within the tolerance of the returned temperatures.
-    let run = corner_83_run();
+    let run = relaxed_corner_run();
     let (params, grid) = (&run.params, &run.world.grid);
     let h = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
     let z = run.world.sea_level_m;
@@ -667,14 +700,15 @@ fn an_oscillating_loop_settles_relaxed() {
     );
     assert!(t.converged);
     assert!(t.change_k <= PERIODIC_TOLERANCE_K);
-    // The trigger fires at the end of year 3 (the largest residual, the
+    // The trigger fires at the end of year 4 (the largest residual, the
     // change from the year before until the loop is relaxed, grows from
-    // 18.23 K in year 2 to 18.88 K in year 3, reversing; scratch runs of
-    // ticket M4-28 stopped after each year), so year 4 is the first
-    // relaxed one; the years and the first relaxed year are exact, as the
-    // loop is deterministic.
-    assert_eq!(coupled.relaxed_from_year, Some(4));
-    assert_eq!(t.years, 46);
+    // 28.14 K in year 3 to 36.21 K in year 4, reversing; a scratch trace of
+    // ticket M4-37; for corner 83 from 18.23 K in year 2 to 18.88 K in year
+    // 3, scratch runs of ticket M4-28 stopped after each year), so year 5 is
+    // the first relaxed one; the years and the first relaxed year are exact,
+    // as the loop is deterministic.
+    assert_eq!(coupled.relaxed_from_year, Some(5));
+    assert_eq!(t.years, 49);
     // The last change reported is the larger of the year's change from the
     // year before (the change of year 45 from year 44, 1.9 × 10⁻⁴ K, from a
     // scratch run of the loop stopped after 44 years; for corner 80 that of
@@ -690,7 +724,11 @@ fn an_oscillating_loop_settles_relaxed() {
     // again in ticket M4-32 from the test's run: the final extrapolation
     // tried a second time where it is refused (with one try the value
     // before) moved it by 1.4 × 10⁻¹⁰ K (was 9.166304099039735e-4).
-    assert_eq!(t.change_k.to_bits(), 9.166305467829261e-4_f64.to_bits());
+    // Recorded again for corner 27 in ticket M4-37 from the test's run: year
+    // 48 settles, is extrapolated by the final extrapolation, and year 49
+    // settles with a change of 2.0 × 10⁻⁴ K and a residual of
+    // 6.16 × 10⁻⁴ K, the residual (corner 83's was 9.166305467829261e-4).
+    assert_eq!(t.change_k.to_bits(), 6.163867959685376e-4_f64.to_bits());
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
         assert!(month.iter().all(|v| v.is_finite() && *v > 0.0));
     }
@@ -709,10 +747,15 @@ fn an_oscillating_loop_settles_relaxed() {
         &SeaSurfaceParams::earth(),
     );
     let difference = largest_change_k(&t.sea_level_k, &closer.sea_surface.temperature.sea_level_k);
-    let winds =
-        largest_wind_difference(&coupled.circulation, &monthly_circulation(params, grid, t));
+    // The winds of the returned air temperatures, which drive the
+    // circulation since ticket M4-35.
+    let circulation = CirculationModel::new(&CirculationParams::for_planet(params), grid);
+    let winds = largest_wind_difference(
+        &coupled.circulation,
+        &circulation.monthly(&coupled.air_temperature_k),
+    );
     println!(
-        "10⁻⁵ K in {} years ({}): {difference:e} K away; the winds of the returned \
+        "10⁻⁵ K in {} years ({}): {difference:e} K away; the winds of the returned air \
          temperatures {winds:e} m/s from the returned winds",
         closer.sea_surface.temperature.years, closer.sea_surface.temperature.converged
     );
@@ -721,7 +764,7 @@ fn an_oscillating_loop_settles_relaxed() {
     assert!(difference <= 1e-3);
     assert!(winds <= WINDS_BOUND_M_S);
     if !cfg!(debug_assertions) {
-        // The loop of ticket M4-17 (no relaxation): a cycle of two years.
+        // The loop of ticket M4-17 (no relaxation): it swings.
         let control = Control {
             tolerance_k: PERIODIC_TOLERANCE_K,
             max_years: MAX_YEARS,
@@ -744,7 +787,7 @@ fn an_oscillating_loop_settles_relaxed() {
         assert_eq!(plain.relaxed_from_year, None);
         assert!(!p.converged);
         assert_eq!(p.years, MAX_YEARS);
-        assert!(p.change_k > 10.0);
+        assert!(p.change_k > 10.0 * PERIODIC_TOLERANCE_K, "{:e}", p.change_k);
     }
 }
 
@@ -842,9 +885,14 @@ fn the_hottest_orbit_settles_with_the_bounded_circulation() {
     // its loop relaxes once and settles in 38 years: the largest residual
     // falls from 1,216 K in year 2 to 1.36 K in year 9 and grows to 2.43 K
     // in year 10, reversing (scratch runs stopped after each year), so year
-    // 11 is the first relaxed one. Its months keep their temperatures
-    // beyond the bound, and its winds are those of an atmosphere at most
-    // at the bound (measured 497.6 m/s at most, 533.0 since ticket M4-28).
+    // 11 is the first relaxed one. With the mixed layer of ticket M4-37 (the
+    // Climate stage's loop) it relaxes from year 6 and settles in 51 years:
+    // the largest residual falls from 1,206 K in year 2 to 251 K in year 4
+    // and grows to 281 K in year 5, reversing (a scratch trace of the
+    // ticket). Its months keep their temperatures beyond the bound, and its
+    // winds are those of an atmosphere at most at the bound (measured
+    // 497.6 m/s at most, 533.0 since ticket M4-28, 530.4 since ticket
+    // M4-37).
     let (_, coupled) = hottest_orbit_run();
     let t = &coupled.sea_surface.temperature;
     let warmest = t
@@ -868,8 +916,8 @@ fn the_hottest_orbit_settles_with_the_bounded_circulation() {
     );
     assert!(t.converged);
     assert!(t.change_k <= PERIODIC_TOLERANCE_K);
-    assert_eq!(t.years, 38);
-    assert_eq!(coupled.relaxed_from_year, Some(11));
+    assert_eq!(t.years, 51);
+    assert_eq!(coupled.relaxed_from_year, Some(6));
     assert!(warmest > 10_000.0);
     assert!(strongest < 1_000.0);
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
@@ -927,7 +975,11 @@ fn golden_fingerprint_of_the_hottest_orbit() {
 /// Recorded again in ticket M4-32 (the partial years of the frozen seas and
 /// the final extrapolation's second try; world-breaking; was 0xD809_A503_931F_D406) after
 /// the other tests passed and the images of out/M4-32 were viewed.
-const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0xF619_B0E6_87F0_8A94;
+/// Recorded again in ticket M4-37 (the Climate stage on the mixed layer, with
+/// the winter inversion on land only and `A` and `D` fitted again;
+/// world-breaking; was 0xF619_B0E6_87F0_8A94) after the other tests passed
+/// and the maps of out/M4-37 were viewed.
+const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0xD2F1_73B3_56A7_E6B9;
 
 // ---------------------------------------------------------------------------
 // The loop on the mixed layer (ticket M4-35).
@@ -1047,7 +1099,7 @@ fn a_thick_atmosphere_steps_on_its_column() {
     // from year 5). The sea surface alone with the winds of its energy
     // balance settles too (measured 11 years).
     let params = bounds_corner(112);
-    let two = bounds_loop(&params, &SeaSurfaceParams::with_mixed_layer());
+    let two = bounds_loop(&params, &SeaSurfaceParams::earth());
     let years = assert_settled("corner 112, two layers", &two, 40);
     assert!(years >= 2);
     let settings = Settings {
@@ -1063,7 +1115,7 @@ fn a_thick_atmosphere_steps_on_its_column() {
         &world.grid,
         (h, world.sea_level_m),
         &start,
-        &SeaSurfaceParams::with_mixed_layer(),
+        &SeaSurfaceParams::earth(),
     );
     let alone = model.periodic_state(&monthly_insolation(&params, &world.grid));
     println!(
@@ -1101,7 +1153,7 @@ fn hot_thick_planets_settle_with_the_air_temperature() {
         surface_pressure_pa: PlanetParams::MAX_SURFACE_PRESSURE_PA,
         ..PlanetParams::earth()
     };
-    let sea = SeaSurfaceParams::with_mixed_layer();
+    let sea = SeaSurfaceParams::earth();
     for (name, params) in [
         ("corner 85", bounds_corner(85)),
         ("corner 89", bounds_corner(89)),
@@ -1116,39 +1168,47 @@ fn the_single_layer_s_air_is_its_sea_surface() {
     // Ticket M4-35, criterion 3: with a single layer the air temperature of
     // the coupled state is its sea-level temperature, bit for bit, so that
     // the circulation of the loop is made from the same temperatures as
-    // before the ticket (its golden values unchanged).
-    let coupled = earth_coupled_reference();
+    // before the ticket (its golden values unchanged). Since ticket M4-37,
+    // whose Climate stage has the mixed layer, on the single layer of Earth
+    // on the 1,000 cells of the bounds tests (seed 3).
+    let coupled = bounds_loop(&PlanetParams::earth(), &SeaSurfaceParams::single_layer());
+    assert!(coupled.sea_surface.temperature.converged);
     assert!(coupled.air_temperature_k == coupled.sea_surface.temperature.sea_level_k);
 }
 
 #[test]
 fn earth_s_coupled_loop_on_the_mixed_layer() {
     // Ticket M4-35, criterion 2: Earth's coupled loop on the mixed layer
-    // (γ = 23.4 W m⁻² K⁻¹; the stage's `A` and `D` of the single layer,
-    // fitted again in ticket M4-37), 40,000 cells in release builds and
-    // 10,000 in debug builds: periodic within 40 years, never relaxed
-    // (measured 21 and 21 years; the single layer 15 and 14); the
+    // (γ = 23.4 W m⁻² K⁻¹), the Climate stage's since ticket M4-37 (the
+    // shared run `earth_coupled_reference`), 40,000 cells in release builds
+    // and 10,000 in debug builds: periodic within 40 years, never relaxed
+    // (measured 21 and 21 years with the single layer's `A` and `D` and the
+    // winter inversion's shares at sea; since ticket M4-37 23 and 22; the
+    // single layer 15 and 14); the
     // air temperature that of the land on land, bit for bit, and over the
     // sea that of the air above it, which differs from the sea surface's; the
     // winds made again from the returned air temperatures within
     // 2 × 10⁻³ m/s of the returned winds, which are those of the year
     // before's air temperatures (the bound of
     // `the_coupled_state_is_within_the_tolerance_of_its_fixed_point`;
-    // measured 2.6 × 10⁻⁵ m/s on 40,000 cells); and
+    // measured 2.6 × 10⁻⁵ m/s on 40,000 cells, 4.3 × 10⁻⁶ since ticket
+    // M4-37); and
     // the fronts of ticket M4-12 in the coupled state: the annual water
     // temperature of the eastern-boundary seas less the western-boundary
     // seas at most −1.5 K in 15–30° N and −2.5 K in 15–30° S, and of the
     // eastern sides less the western sides at least +1 K in 45–65° N and S
     // (measured on 40,000 cells: −2.21, −3.38, +2.60 and +5.32 K; the single
-    // layer's coupled state −0.80, −1.37, +0.82 and +3.00 K). Its calibration
-    // is printed (the targets are the stage's, ticket M4-37; measured with
-    // the single layer's `A` and `D` and the winter inversion's shares at sea:
+    // layer's coupled state −0.80, −1.37, +0.82 and +3.00 K; since ticket
+    // M4-37 −2.20, −3.33, +2.47 and +5.11 K, and −2.06, −3.39, +2.87 and
+    // +7.41 K on 10,000 cells). Its calibration is printed (the targets are
+    // `earth_is_calibrated_with_its_coupled_climate`'s; measured with the
+    // single layer's `A` and `D` and the winter inversion's shares at sea:
     // 288.310 K, `P₂` −28.544 K, the worst 10° band 4.67 K from North &
     // Coakley's fit). The air is up to 18.8 K from its sea in a month
-    // (along the upwelling coasts).
+    // (along the upwelling coasts; 18.4 K since ticket M4-37, 12.5 K on
+    // 10,000 cells).
     let run = earth_reference();
-    let coupled = earth_two_coupled_reference();
-    let single = earth_coupled_reference();
+    let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();
     let grid = &run.world.grid;
     assert_settled("Earth, two layers", coupled, 40);
@@ -1172,7 +1232,6 @@ fn earth_s_coupled_loop_on_the_mixed_layer() {
     );
     let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
     let with = water(&t.sea_level_k, t_fz);
-    let without = water(&single.sea_surface.temperature.sea_level_k, t_fz);
     let (mean, p2, worst) = climate_summary(grid, t);
     println!(
         "{} cells: the air up to {apart:.2} K from its sea in a month; the winds of the air \
@@ -1189,56 +1248,12 @@ fn earth_s_coupled_loop_on_the_mixed_layer() {
         (-65.0, -45.0, 1.0, 1.0),
     ] {
         let (west, east) = coast_means(grid, ocean, &with, lo, hi);
-        let (w0, e0) = coast_means(grid, ocean, &without, lo, hi);
         println!(
-            "{lo}..{hi}: west coasts {west:.2} K, east coasts {east:.2} K (difference {:+.2} K; \
-             the single layer {:+.2} K)",
-            west - east,
-            w0 - e0
+            "{lo}..{hi}: west coasts {west:.2} K, east coasts {east:.2} K (difference {:+.2} K)",
+            west - east
         );
         assert!(sign * (west - east) >= least);
     }
-}
-
-#[test]
-fn the_coupled_mixed_layer_is_within_the_tolerance_of_its_fixed_point() {
-    // Ticket M4-35, criterion 2: Earth's coupled loop on the mixed layer on
-    // 10,000 cells (in release builds, where it takes about a minute), the
-    // state of the 10⁻³ K within 10⁻³ K of the same loop run on to 10⁻⁵ K
-    // (the solves of the two layers leave the years' changes at a floor of
-    // about 10⁻⁶ K, ticket M4-12; the bound of
-    // `the_coupled_state_is_within_the_tolerance_of_its_fixed_point`):
-    // measured 8.2 × 10⁻⁵ K, its air temperatures 2.1 × 10⁻⁵ K, 21 and 27
-    // years.
-    if cfg!(debug_assertions) {
-        return;
-    }
-    let run = earth_10k();
-    let coupled = earth_two_coupled_10k();
-    let closer = coupled_run(
-        &PlanetParams::earth(),
-        &run.world.grid,
-        heights(run),
-        run.world.sea_level_m,
-        &run.temperature,
-        Control {
-            tolerance_k: 1e-5,
-            max_years: MAX_YEARS,
-            relaxation: RELAXATION,
-        },
-        &SeaSurfaceParams::with_mixed_layer(),
-    );
-    let t = &closer.sea_surface.temperature;
-    let difference = largest_change_k(&coupled.sea_surface.temperature.sea_level_k, &t.sea_level_k);
-    let air = largest_change_k(&coupled.air_temperature_k, &closer.air_temperature_k);
-    println!(
-        "10⁻⁵ K in {} years ({} to 10⁻³ K): {difference:e} K away, the air {air:e} K",
-        t.years, coupled.sea_surface.temperature.years
-    );
-    assert!(t.converged);
-    assert_eq!(closer.relaxed_from_year, None);
-    assert!(difference <= 1e-3, "{difference:e}");
-    assert!(air <= 1e-3, "{air:e}");
 }
 
 #[test]
@@ -1252,7 +1267,7 @@ fn golden_fingerprint_of_the_coupled_mixed_layer() {
     // means that the same world would have another climate on the mixed
     // layer. Recorded after the other tests passed and the maps of
     // out/M4-35 were viewed.
-    let c = earth_two_coupled_10k();
+    let c = earth_coupled_10k();
     let t = &c.sea_surface.temperature;
     let bytes: Vec<u8> = t
         .sea_level_k
@@ -1273,4 +1288,8 @@ fn golden_fingerprint_of_the_coupled_mixed_layer() {
 /// The fingerprint of `golden_fingerprint_of_the_coupled_mixed_layer`,
 /// recorded in ticket M4-35 after the other tests passed and the maps of
 /// out/M4-35 were viewed (21 years).
-const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x698F_EC19_B6C0_720D;
+/// Recorded again in ticket M4-37 (the Climate stage's loop: the winter
+/// inversion on land only, `A` and `D` fitted again; world-breaking; was
+/// 0x698F_EC19_B6C0_720D) after the other tests passed and the maps of
+/// out/M4-37 were viewed (22 years).
+const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0xDBCC_74AA_99D7_A3E5;

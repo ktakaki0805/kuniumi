@@ -620,6 +620,18 @@ mod tests {
     /// every other within 13) and every coupled loop within 98 (corner 96,
     /// as before), 18 corners relaxed, 764 and 1,531 years summed (752 and
     /// 1,521 before).
+    ///
+    /// The mixed layer of ticket M4-37 in the Climate stage, with the winter
+    /// inversion on land only and `A`, `D` and the gust speed changed, keeps
+    /// every list empty: the bounds tests at seed 3 in release and debug
+    /// builds, and a scratch scan of the coupled loops of the 135 planets
+    /// (Earth, the corners and the orbits) at seeds 1 to 3, in which every
+    /// loop settles with every value finite, in 1,686, 1,333 and 1,679 years
+    /// summed, 12, 7 and 17 of them relaxed; the slowest is corner 96 (1,500
+    /// km, 8-hour days, a 90-day year, 400 W/m², all ocean, 10 bar) in 90, 90
+    /// and 89 years, near `MAX_YEARS`, whose frozen seas the mixed layer runs
+    /// without partial years (10 years with the single layer's; follow-up
+    /// M4-38); the energy balance without currents is unchanged.
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's
@@ -798,7 +810,8 @@ mod tests {
     /// 64, 96 and 112, relaxed; since ticket M4-21 0, 16, 17, 48, 64, 65, 80
     /// and 81 relax, and 96 and 112 settle without; 17 and 81 warned of the
     /// moisture until ticket M4-22; 16 warned of the energy balance from
-    /// ticket M4-10 to ticket M4-24) and Earth.
+    /// ticket M4-10 to ticket M4-24; with the mixed layer of ticket M4-37 16,
+    /// 17, 48, 49, 80 and 81 relax and 96 takes 89 years) and Earth.
     fn assert_finite_worlds(keep: impl Fn(Option<u32>) -> bool) {
         let settings = bounds_settings();
         let debug = cfg!(debug_assertions);

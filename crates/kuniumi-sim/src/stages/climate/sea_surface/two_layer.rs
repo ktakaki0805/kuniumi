@@ -8,8 +8,10 @@
 //! then the air nodes of the `m` ocean cells in the cells' order. Its
 //! matrices are those of the single layer's sub-step with the air nodes
 //! added: the diffusion between the nodes that diffuse (the air nodes and
-//! land), the air–sea coupling `a γ` between each surface node and its air
-//! node, and the upwind advection between the surface nodes. Its balance
+//! land), with the winter inversion's shares of the land only
+//! (`land_shares`; ticket M4-37), the air–sea coupling `a γ` between each
+//! surface node and its air node, and the upwind advection between the
+//! surface nodes. Its balance
 //! step takes the drift of each ocean cell's column (`column_drift`), and
 //! its months the sea-level air temperature too (ticket M4-35).
 
@@ -84,7 +86,8 @@ impl Layout {
     /// towards each neighbour's diffusing node ([`Self::diffusing`]), with
     /// `factors` multiplied by the harmonic mean of the two cells' shares of
     /// the transport under the winter inversion (as the single layer's
-    /// `operator_with`); between the surface and the air node of an ocean
+    /// `operator_with`; the sub-step passes those of `land_shares`, 1 at
+    /// the ocean cells); between the surface and the air node of an ocean
     /// cell the coupling `a γ`; and, with `advect`, the upwind advection
     /// between the surface nodes, with that of the water of the cells
     /// `frozen` (at `T_fz` under their ice) taken out of the matrix as the
@@ -303,7 +306,7 @@ impl SeaSurfaceModel {
             absorbed.push(insolation_w_m2[i] * (1.0 - albedos[i]));
         }
         let before = state_k.to_vec();
-        let factors = balance.inversion_factors(&before[..n], &absorbed);
+        let factors = land_shares(balance.inversion_factors(&before[..n], &absorbed), ocean);
         let frozen_into = |t: &[f64], out: &mut Vec<bool>| {
             out.clear();
             out.extend((0..n).map(|i| ocean[i] && t[i] < t_fz));
@@ -576,6 +579,30 @@ impl SeaSurfaceModel {
             }
         }
         drift
+    }
+}
+
+/// The shares of the atmosphere's transport under the winter inversion that
+/// the two layers' diffusion takes (the parent module's "The mixed layer";
+/// ticket M4-37): the cells' shares `factors` of the single layer (none
+/// where every share is 1) with those of the ocean cells `ocean` set to 1,
+/// so that the harmonic mean of an edge is 1 between two ocean cells and
+/// `2g/(1 + g)` between an ocean cell and land of share `g`; none where
+/// every share is then 1. Over the sea the air–sea coupling `1/γ` already
+/// separates the surface of the ice from the transport, over land the
+/// share does, each counted once.
+fn land_shares(factors: Option<Vec<f64>>, ocean: &[bool]) -> Option<Vec<f64>> {
+    let mut shares = factors?;
+    for (g, &sea) in shares.iter_mut().zip(ocean) {
+        if sea {
+            *g = 1.0;
+        }
+    }
+    // Each share is at most 1 (`EnergyBalance::inversion_factors`).
+    if shares.iter().all(|&g| g >= 1.0) {
+        None
+    } else {
+        Some(shares)
     }
 }
 

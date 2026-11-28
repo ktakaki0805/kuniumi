@@ -51,6 +51,17 @@
 //! reference of `earth_stays_within_the_tolerance_of_its_periodic_state`
 //! to 10⁻⁶ K.
 //!
+//! Ticket M4-37 (the mixed layer of ticket M4-12 in `SeaSurfaceParams::earth`
+//! and the Climate stage): the tests of the single layer's machinery (the
+//! closed and frozen basins, upwelling by area, the budget, the returns of
+//! the upwelled heat, the months' prediction and record, the Jacobi
+//! comparison, the frozen sub-step and the partial years, the periodic
+//! state's tolerance, the slow sea surfaces) run on
+//! `SeaSurfaceParams::single_layer` and the shared runs
+//! `test_worlds::earth_single_sea_*`; the Earth tests (criteria 1 and 3,
+//! the frozen polar ocean, the extreme planets and the golden fingerprint)
+//! on the mixed layer, merged with their duplicates of ticket M4-12.
+//!
 //! The Earth tests share one run of the Earth-parameter world of seed 1
 //! with its M4-02 temperatures, M4-03 winds and M4-04 currents: 40,000
 //! cells in release builds, the world of the calibration (about half a
@@ -73,7 +84,7 @@ use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::ocean::{OceanModel, ocean_currents};
 use crate::stages::climate::test_worlds::{
     earth_10k, earth_coupled_reference, earth_reference, earth_sea_10k, earth_sea_reference,
-    sea_model,
+    earth_single_sea_10k, earth_single_sea_reference, sea_model, sea_model_with, water,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -181,14 +192,19 @@ fn no_upwelling(n: usize) -> [Vec<f64>; MONTHS] {
 
 #[test]
 fn the_parameters() {
-    // κ = 0.3, r_E = 1/(2 days), T_fz = −1.8 °C, ρ_w c_w = 1025 × 3990; the
-    // energy balance with currents is M4-02's but for A and D⊕, and D scales
-    // with the rotation period as there (× 4 at twice Earth's).
+    // κ = 0.3, r_E = 1/(2 days), T_fz = −1.8 °C, ρ_w c_w = 1025 × 3990, the
+    // mixed layer's γ = 23.4 W m⁻² K⁻¹ (ticket M4-37); the energy balance
+    // with currents is M4-02's but for A = 203.4 W/m² and D⊕ = 0.561
+    // W m⁻² K⁻¹ (fitted in ticket M4-37), and D scales with the rotation
+    // period as there (× 4 at twice Earth's).
     let p = SeaSurfaceParams::earth();
     assert_same(p.upwelling_contrast, 0.3);
     assert_same(p.ekman_friction_rate_per_s, 1.0 / (2.0 * 86_400.0));
     assert!((p.freezing_temperature_k - 271.35).abs() < 1e-12);
     assert_same(p.volumetric_heat_capacity_j_m3_k, 4_089_750.0);
+    assert_same(p.air_sea_coupling_w_m2_k, 23.4);
+    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 203.4);
+    assert_same(SeaSurfaceParams::EARTH_DIFFUSION_W_M2_K, 0.561);
     let earth = PlanetParams::earth();
     let alone = EnergyBalanceParams::earth();
     let with = SeaSurfaceParams::energy_balance(&earth);
@@ -445,7 +461,7 @@ fn closed_basin() -> (Vec<bool>, SeaSurfaceModel, OceanCurrents) {
     );
     let model = SeaSurfaceModel::new(
         balance,
-        &SeaSurfaceParams::earth(),
+        &SeaSurfaceParams::single_layer(),
         g,
         earth.radius_m,
         &currents.transport_m3_s,
@@ -582,7 +598,7 @@ fn the_decoupled_operator_scales_the_diffusion_only() {
     );
     let model = SeaSurfaceModel::new(
         balance,
-        &SeaSurfaceParams::earth(),
+        &SeaSurfaceParams::single_layer(),
         g,
         earth.radius_m,
         &currents.transport_m3_s,
@@ -740,7 +756,7 @@ fn a_frozen_cell_takes_no_upwelling() {
     let entries: usize = (0..n).map(|i| grid.neighbors(i as u32).len()).sum();
     let model = SeaSurfaceModel::new(
         balance,
-        &SeaSurfaceParams::earth(),
+        &SeaSurfaceParams::single_layer(),
         &grid,
         earth.radius_m,
         &vec![0.0; entries],
@@ -789,7 +805,7 @@ fn warm_basin() -> (Vec<bool>, SeaSurfaceModel, usize) {
     }
     let params = SeaSurfaceParams {
         freezing_temperature_k: 5.0,
-        ..SeaSurfaceParams::earth()
+        ..SeaSurfaceParams::single_layer()
     };
     let model = SeaSurfaceModel::new(
         balance,
@@ -897,8 +913,8 @@ fn the_open_water_returns_are_made_when_first_taken() {
         }
         assert!(model.returns[month + 1..].iter().all(|z| z.get().is_none()));
     }
-    let earth = &earth_sea_10k().model;
-    assert!(earth_sea_10k().temperature.years > 1);
+    let earth = &earth_single_sea_10k().model;
+    assert!(earth_single_sea_10k().temperature.years > 1);
     assert!(earth.returns.iter().all(|z| z.get().is_none()));
 }
 
@@ -915,7 +931,7 @@ fn the_return_under_ice_is_solved_inside_bicgstab() {
     // 10⁻⁵ K of each other, both with a true residual of the system within
     // 10⁻⁹ of its right-hand side (the solves stop at 10⁻¹⁰).
     let run = earth_10k();
-    let model = &earth_sea_10k().model;
+    let model = &earth_single_sea_10k().model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let mut t = model.warm_start(&insolation);
     for (k, q) in insolation.iter().enumerate() {
@@ -1038,7 +1054,7 @@ fn the_months_take_the_year_before_s_prediction() {
     // same record the same months and end, bit for bit (the prototype:
     // within 1.9 × 10⁻⁶ K, 149 Newton iterations against 156).
     let run = earth_10k();
-    let model = &earth_sea_10k().model;
+    let model = &earth_single_sea_10k().model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let steps = energy_balance::SUBSTEPS_PER_MONTH;
     let n = model.len();
@@ -1165,7 +1181,7 @@ fn currents_melt_the_ice_they_flow_under() {
     }
     let model = SeaSurfaceModel::new(
         balance,
-        &SeaSurfaceParams::earth(),
+        &SeaSurfaceParams::single_layer(),
         &grid,
         earth.radius_m,
         &transport,
@@ -1206,19 +1222,24 @@ fn currents_melt_the_ice_they_flow_under() {
 }
 
 /// The largest `|storage − (absorbed − emitted)|` (W/m²) of a year of
-/// sub-steps of `model` from its warm start, and the most heat upwelling
-/// took in a sub-step; every solve converged and every sub-step settled
-/// (ticket M4-11).
+/// sub-steps of `model` from its warm start, the most heat upwelling took
+/// in a sub-step, and the sub-steps in which a cell takes a share of the
+/// transport below 1 under the winter inversion (of the cells, with one
+/// layer or two); every solve converged and every sub-step settled (ticket
+/// M4-11).
 fn year_budget(model: &SeaSurfaceModel, insolation: &[Vec<f64>; MONTHS]) -> (f64, f64, usize) {
     let mut t = model.warm_start(insolation);
+    assert_eq!(t.len(), model.state_len());
+    let n = model.len();
     let (mut worst, mut upwelled): (f64, f64) = (0.0, 0.0);
     let (mut most, mut decoupled) = (0, 0);
     let balance = model.balance();
     for (month, ins) in insolation.iter().enumerate() {
         for _ in 0..energy_balance::SUBSTEPS_PER_MONTH {
-            let albedos = balance.albedos(month, &t);
-            let absorbed: Vec<f64> = (0..t.len()).map(|i| ins[i] * (1.0 - albedos[i])).collect();
-            decoupled += usize::from(balance.inversion_factors(&t, &absorbed).is_some());
+            let cells = &t[..n];
+            let albedos = balance.albedos(month, cells);
+            let absorbed: Vec<f64> = (0..n).map(|i| ins[i] * (1.0 - albedos[i])).collect();
+            decoupled += usize::from(balance.inversion_factors(cells, &absorbed).is_some());
             let b = model.substep(month, &mut t, ins);
             assert!(b.solve.converged() && b.settled, "{b:?}");
             worst = worst.max((b.storage_w_m2 - (b.absorbed_w_m2 - b.emitted_w_m2)).abs());
@@ -1241,7 +1262,7 @@ fn the_budget_closes_in_every_substep() {
     // sub-steps decouple the diffusion of dark snow and ice (the winter
     // inversion), which still moves heat without making it.
     let run = earth_10k();
-    let model = &earth_sea_10k().model;
+    let model = &earth_single_sea_10k().model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let (worst, upwelled, decoupled) = year_budget(model, &insolation);
     println!("largest imbalance {worst:e} W/m², upwelling up to {upwelled:.3} W/m²");
@@ -1285,7 +1306,7 @@ fn upwelling_cools_its_cell_and_returns_the_heat_by_area() {
     let entries: usize = (0..n).map(|i| grid.neighbors(i as u32).len()).sum();
     let model = SeaSurfaceModel::new(
         balance,
-        &SeaSurfaceParams::earth(),
+        &SeaSurfaceParams::single_layer(),
         &grid,
         earth.radius_m,
         &vec![0.0; entries],
@@ -1367,7 +1388,7 @@ fn without_currents_it_is_the_energy_balance() {
         .sum();
     let model = SeaSurfaceModel::new(
         balance,
-        &SeaSurfaceParams::earth(),
+        &SeaSurfaceParams::single_layer(),
         &world.grid,
         params.radius_m,
         &vec![0.0; entries],
@@ -1396,8 +1417,10 @@ fn gather(frozen: &FrozenSeas, values: &[f64]) -> Vec<f64> {
     frozen.cells().iter().map(|&i| values[i]).collect()
 }
 
-/// Earth's sea surface on 2,000 cells (seed 1): the model with the winds and
-/// currents of its energy balance's periodic state, and its insolation.
+/// Earth's sea surface on 2,000 cells (seed 1) with the single layer, which
+/// runs the partial years (the mixed layer does not; ticket M4-12): the
+/// model with the winds and currents of its energy balance's periodic
+/// state, and its insolation.
 fn earth_sea_2k() -> (World, SeaSurfaceModel, [Vec<f64>; MONTHS]) {
     let params = PlanetParams::earth();
     let settings = Settings {
@@ -1408,12 +1431,12 @@ fn earth_sea_2k() -> (World, SeaSurfaceModel, [Vec<f64>; MONTHS]) {
     let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
     let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let temperature = monthly_temperature(&params, &world.grid, heights, world.sea_level_m);
-    let model = sea_model(
+    let model = sea_model_with(
         &params,
         &world.grid,
-        heights,
-        world.sea_level_m,
+        (heights, world.sea_level_m),
         &temperature,
+        &SeaSurfaceParams::single_layer(),
     );
     let insolation = monthly_insolation(&params, &world.grid);
     (world, model, insolation)
@@ -1450,9 +1473,9 @@ struct Solved {
 
 /// The frozen sub-step of the cells `mask` from `state` in month `month`,
 /// the other cells at `state` and at the whole sub-step's end `whole`,
-/// against the whole sub-step: within 10⁻⁶ K and in the same pieces and
-/// states of the water, from the start's pieces, from the exact end and
-/// from a guess 3 K low. Returns what the cells solved hold.
+/// against the whole sub-step: within [`FROZEN_STEP_BOUND_K`] and in the
+/// same pieces and states of the water, from the start's pieces, from the
+/// exact end and from a guess 3 K low. Returns what the cells solved hold.
 fn check_frozen_substep(
     model: &SeaSurfaceModel,
     insolation: &[Vec<f64>; MONTHS],
@@ -1531,7 +1554,7 @@ fn check_frozen_substep(
             guess.is_some()
         );
         assert!(settled);
-        assert!(difference <= 1e-6, "{difference:e}");
+        assert!(difference <= FROZEN_STEP_BOUND_K, "{difference:e}");
         for (l, &v) in values.iter().enumerate() {
             assert_eq!(p.ocean_piece(v), p.ocean_piece(expected[l]), "cell {l}");
             assert_eq!(v < t_fz, expected[l] < t_fz, "cell {l}");
@@ -1539,6 +1562,14 @@ fn check_frozen_substep(
     }
     solved
 }
+
+/// The bound of `check_frozen_substep` (K): 2 × 10⁻⁶, the precision of the
+/// two solves (each to 10⁻¹⁰ of its right-hand side). 10⁻⁶ K until ticket
+/// M4-37, whose `A` and `D` put the first set's frozen sub-step 1.14 × 10⁻⁶ K
+/// from the whole sub-step; with both solves to 10⁻¹² the difference is
+/// 1.3 × 10⁻⁹ K (a scratch run of the ticket), so the solves' tolerance, not
+/// the restriction to the frozen seas' rows, sets it.
+const FROZEN_STEP_BOUND_K: f64 = 2e-6;
 
 #[test]
 fn a_frozen_sub_step_of_the_sea_surface_is_its_whole_sub_step() {
@@ -1557,8 +1588,9 @@ fn a_frozen_sub_step_of_the_sea_surface_is_its_whole_sub_step() {
     // or above T_fz next to a sea below it, without the ice (review of the
     // ticket), so that water flows in from other cells under full ice, at
     // their water's θ(T) = T_fz, and the return brings the upwelled heat of
-    // other cells at their water's temperature. Each within 10⁻⁶ K (both
-    // solves to 10⁻¹⁰ of their right-hand sides), from the start's pieces,
+    // other cells at their water's temperature. Each within 2 × 10⁻⁶ K
+    // (`FROZEN_STEP_BOUND_K`; both solves to 10⁻¹⁰ of their right-hand
+    // sides), from the start's pieces,
     // from the exact end and from a guess 3 K low, the same pieces and
     // states of the water settled; the reference is the model's own
     // sub-step.
@@ -1782,38 +1814,46 @@ fn earth_west_coasts_are_colder_and_eastern_high_latitudes_warmer() {
     // (follow-up M4-12). Measured with the other bounds: 15–30° N −0.89 K,
     // 15–30° S −1.48 K, 45–65° S +2.47 K (40,000 cells); −0.75, −2.03 and
     // +3.83 K (10,000 cells).
+    // Since ticket M4-37 the sea surface has the mixed layer of ticket M4-12
+    // (`SeaSurfaceParams::earth`), whose criterion 1 the test takes, merged
+    // with its `earth_fronts_with_a_mixed_layer`: the west coasts colder by
+    // at least 1.5 K in 15–30° N and 2.5 K in 15–30° S and the eastern sides
+    // warmer by at least 1 K in 45–65° N and in 45–65° S, on 40,000 and on
+    // 10,000 cells, every contrast stronger than the single layer's
+    // (ticket M4-12: −2.20, −3.36, +2.50 and +5.10 K on 40,000 cells,
+    // −2.08, −3.47, +2.97 and +6.97 K on 10,000; measured since the
+    // winter inversion on land only and `A` and `D` of ticket M4-37: −2.20,
+    // −3.34, +2.40 and +4.88 K on 40,000 cells, the single layer −0.74,
+    // −1.29, +0.66 and +2.51 K; −2.04, −3.44, +2.86 and +6.70 K on 10,000,
+    // the single layer −0.53, −1.75, +2.33 and +4.04 K).
     let run = earth_reference();
     let sea = earth_sea_reference();
+    let single = earth_single_sea_reference();
     let grid = &run.world.grid;
     let ocean = sea.model.balance().ocean();
     let t_fz = sea.model.params().freezing_temperature_k;
-    let water = |months: &[Vec<f64>; MONTHS]| -> [Vec<f64>; MONTHS] {
-        core::array::from_fn(|k| {
-            months[k]
-                .iter()
-                .map(|&t| if t < t_fz { t_fz } else { t })
-                .collect()
-        })
-    };
-    let coupled = annual(&water(&sea.temperature.sea_level_k));
-    let alone = annual(&water(&run.temperature.sea_level_k));
-    let subtropics = if cfg!(debug_assertions) { 0.2 } else { 0.5 };
-    let north = if cfg!(debug_assertions) { 1.0 } else { 0.5 };
+    let two = water(&sea.temperature.sea_level_k, t_fz);
+    let one = water(&single.temperature.sea_level_k, t_fz);
+    let alone = water(&run.temperature.sea_level_k, t_fz);
     for (lo, hi, sign, least) in [
-        (15.0, 30.0, -1.0, subtropics),
-        (-30.0, -15.0, -1.0, subtropics),
-        (45.0, 65.0, 1.0, north),
+        (15.0, 30.0, -1.0, 1.5),
+        (-30.0, -15.0, -1.0, 2.5),
+        (45.0, 65.0, 1.0, 1.0),
         (-65.0, -45.0, 1.0, 1.0),
     ] {
-        let (west_coasts, east_coasts) = coast_means(grid, ocean, &coupled, lo, hi);
+        let (west_coasts, east_coasts) = coast_means(grid, ocean, &two, lo, hi);
+        let (w1, e1) = coast_means(grid, ocean, &one, lo, hi);
         let (w0, e0) = coast_means(grid, ocean, &alone, lo, hi);
         println!(
             "{lo}..{hi}: west coasts {west_coasts:.2} K, east coasts {east_coasts:.2} K \
-             (difference {:+.2} K; the energy balance alone {:+.2} K)",
+             (difference {:+.2} K; the single layer {:+.2} K, the energy balance alone \
+             {:+.2} K)",
             west_coasts - east_coasts,
+            w1 - e1,
             w0 - e0
         );
         assert!(sign * (west_coasts - east_coasts) >= least);
+        assert!(sign * (west_coasts - east_coasts) > sign * (w1 - e1));
     }
 }
 
@@ -1861,15 +1901,23 @@ fn earth_stays_calibrated() {
     // A and D fitted again: 287.91 K, −28.33 K, 3.29 K). On
     // the 10,000-cell world of debug builds (another world) within 2 K and
     // 0.5 K of the energy balance alone on the same world (prototype of
-    // ticket M4-05: 1.3 K and 0.25 K).
+    // ticket M4-05: 1.3 K and 0.25 K). Since ticket M4-37 on the mixed
+    // layer, with its A and D (merged with ticket M4-12's
+    // `earth_with_a_mixed_layer_stays_calibrated`, the same bounds; the single
+    // layer with the same A and D printed): 287.959 K, −28.214 K, 4.02 K on
+    // 40,000 cells (the single layer 287.706 K, −28.033 K, 3.92 K); on
+    // 10,000 cells 288.146 K and −25.897 K against the energy balance
+    // alone's 288.332 K and −26.182 K.
     let run = earth_reference();
     let sea = earth_sea_reference();
     let grid = &run.world.grid;
     let (mean, p2, worst) = climate_summary(grid, &sea.temperature);
     let (mean0, p20, worst0) = climate_summary(grid, &run.temperature);
+    let (mean1, p21, worst1) = climate_summary(grid, &earth_single_sea_reference().temperature);
     println!(
-        "with currents: mean surface {mean:.3} K, P₂ {p2:.3} K, worst band {worst:.2} K; \
-         alone: {mean0:.3} K, {p20:.3} K, {worst0:.2} K"
+        "with currents: mean surface {mean:.3} K, P₂ {p2:.3} K, worst band {worst:.2} K; the \
+         single layer {mean1:.3} K, {p21:.3} K, {worst1:.2} K; alone: {mean0:.3} K, {p20:.3} K, \
+         {worst0:.2} K"
     );
     if cfg!(debug_assertions) {
         assert!((p2 - p20).abs() <= 2.0);
@@ -1942,7 +1990,14 @@ fn the_frozen_polar_ocean_swings_as_observed() {
     // 70° S by at least 14 K (25.59 K). On the 10,000 cells of debug builds
     // (another world, 160 frozen cells poleward of 70° N) at least 26 K, at
     // most +1 °C and at most −26 °C (measured 28.89 K, +0.46 °C and
-    // −28.43 °C; land 31.07 K, the south 21.19 K).
+    // −28.43 °C; land 31.07 K, the south 21.19 K). Since the mixed layer of
+    // ticket M4-37 (the winter inversion on land only, `A` and `D` fitted
+    // again) the warmest month is at most +1.5 °C (274.65 K), a limit
+    // accepted with the owner: open water at the margin of the summer ice,
+    // about 1 K warmer than with one layer, whose summer surface took its
+    // air's temperature. Measured 32.62 K, −31.65 °C and +0.97 °C (land
+    // 33.96 K, the south 25.28 K); on 10,000 cells 29.36 K, +0.85 °C and
+    // −28.51 °C (land 32.30 K, the south 22.10 K).
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let grid = &run.world.grid;
@@ -1967,7 +2022,7 @@ fn the_frozen_polar_ocean_swings_as_observed() {
         assert!(coldest <= 247.15, "{coldest}");
     } else {
         assert!((30.0..=36.0).contains(&range), "{range}");
-        assert!(warmest <= 273.65, "{warmest}");
+        assert!(warmest <= 274.65, "{warmest}");
         assert!(coldest <= 245.15, "{coldest}");
     }
     assert!(range >= 0.8 * land[0], "{range} against {}", land[0]);
@@ -1977,9 +2032,18 @@ fn the_frozen_polar_ocean_swings_as_observed() {
 #[test]
 fn earth_converges_to_a_periodic_state() {
     // Criterion 3: periodic within 40 years (prototype: 12 years on 40,000
-    // cells, 9 on 10,000), every temperature finite and positive.
+    // cells, 9 on 10,000), every temperature finite and positive. Since
+    // ticket M4-37 on the mixed layer, which runs no partial years (merged
+    // with ticket M4-12's `earth_with_a_mixed_layer_converges`: 18 years on
+    // 40,000 and on 10,000 cells there; since the winter inversion on land
+    // only and the `A` and `D` of ticket M4-37 21 and 18, the single layer
+    // 15 and 14, printed).
     let t = &earth_sea_reference().temperature;
-    println!("{} years, last change {:e} K", t.years, t.change_k);
+    let single = &earth_single_sea_reference().temperature;
+    println!(
+        "{} years, last change {:e} K; the single layer {} years",
+        t.years, t.change_k, single.years
+    );
     assert!(t.converged);
     assert!(t.years <= 40);
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
@@ -2003,7 +2067,7 @@ fn the_months_record_the_starts_of_their_sub_steps() {
     // sub-step by hand settles and its budget closes within 10⁻⁵ W/m²
     // (review of ticket M4-11).
     let run = earth_10k();
-    let model = &earth_sea_10k().model;
+    let model = &earth_single_sea_10k().model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
     let steps = energy_balance::SUBSTEPS_PER_MONTH;
     // One year by hand after the year whose sub-steps started at `before`
@@ -2118,8 +2182,13 @@ fn earth_stays_within_the_tolerance_of_its_periodic_state() {
     // 158 years on 40,000 cells and did not settle within 400 on 10,000).
     // With the partial years of its frozen seas (ticket M4-33) 15 years and
     // 3.39 × 10⁻⁵ K on 40,000 cells (16 and 1.05 × 10⁻⁴ K before), 14 years
-    // and 3.62 × 10⁻⁵ K on 10,000.
-    let sea = earth_sea_reference();
+    // and 3.62 × 10⁻⁵ K on 10,000. Since ticket M4-37 the test runs the
+    // single layer, the machinery whose tolerance it measures: the mixed
+    // layer's years stop falling at about 10⁻⁶ K (ticket M4-12) and did not
+    // reach it in 400 years; with the `A` and `D` of ticket M4-37 13 years
+    // and 5.17 × 10⁻⁵ K on 40,000 cells, 14 years and 1.49 × 10⁻⁵ K on
+    // 10,000.
+    let sea = earth_single_sea_reference();
     let grid = &earth_reference().world.grid;
     let insolation = monthly_insolation(&PlanetParams::earth(), grid);
     let converged = sea.model.periodic_state_with(&insolation, 1e-6, 400);
@@ -2180,7 +2249,12 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
     // of 60° on 10,000 cells is back in the test: 33 years instead of 84,
     // 30 years without the step moving it by 9.2 × 10⁻⁵ K (seeds 2 and 3:
     // 19 and 28 years); Earth at 1,282 W/m² 7 years on 10,000 cells and on
-    // 2,000, 60° on 2,000 cells 10 (the prototype of the ticket).
+    // 2,000, 60° on 2,000 cells 10 (the prototype of the ticket). Since the
+    // mixed layer of ticket M4-37, which runs no partial years, the test runs
+    // the single layer (the owner's limit: the mixed layer's 60° planet on
+    // 10,000 cells takes 61 years from its warm start; follow-up M4-38);
+    // with the `A` and `D` of ticket M4-37 Earth at 1,282 W/m² takes 7 years
+    // and the 60° planet 25 on 10,000 cells and 11 on 2,000.
     let cells = if cfg!(debug_assertions) {
         2_000
     } else {
@@ -2218,7 +2292,13 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
         let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
         let temperature = monthly_temperature(params, grid, heights, world.sea_level_m);
         assert!(temperature.converged, "{name}: the energy balance");
-        let model = sea_model(params, grid, heights, world.sea_level_m, &temperature);
+        let model = sea_model_with(
+            params,
+            grid,
+            (heights, world.sea_level_m),
+            &temperature,
+            &SeaSurfaceParams::single_layer(),
+        );
         let insolation = monthly_insolation(params, grid);
         let (t, start) = energy_balance::periodic_run(
             &model,
@@ -2262,6 +2342,9 @@ fn extreme_planets_stay_finite() {
     // world (no coast, so no upwelling), a world without ocean (nothing to
     // carry or upwell): every temperature finite and positive, the upwelling
     // finite and non-negative, and the run periodic or reported unconverged.
+    // Since ticket M4-37 with the mixed layer (merged with ticket M4-12's
+    // `extreme_planets_stay_finite_with_a_mixed_layer`), its year's budget
+    // closing within 10⁻⁵ W/m² as the single layer's.
     let earth = PlanetParams::earth();
     let settings = Settings {
         cells: 2_000,
@@ -2354,7 +2437,10 @@ fn extreme_planets_stay_finite() {
         // return in balance.
         let model = sea_model(&params, grid, &heights, sea_level, &temperature);
         let (worst, upwelling, _) = year_budget(&model, &monthly_insolation(&params, grid));
-        println!("  largest imbalance {worst:e} W/m², upwelling up to {upwelling:.3} W/m²");
+        println!(
+            "  {} nodes; largest imbalance {worst:e} W/m², upwelling up to {upwelling:.3} W/m²",
+            model.state_len()
+        );
         assert!(worst <= 1e-5, "{name}");
     }
 }
@@ -2369,7 +2455,7 @@ fn the_model_needs_one_transport_per_entry() {
     let g = grid_10k();
     SeaSurfaceModel::new(
         model.balance().clone(),
-        &SeaSurfaceParams::earth(),
+        &SeaSurfaceParams::single_layer(),
         g,
         6_371_000.0,
         &[0.0; 3],
@@ -2386,7 +2472,7 @@ fn the_model_needs_the_energy_balance_s_freezing_point() {
     let g = grid_10k();
     let params = SeaSurfaceParams {
         freezing_temperature_k: 270.0,
-        ..SeaSurfaceParams::earth()
+        ..SeaSurfaceParams::single_layer()
     };
     SeaSurfaceModel::new(
         model.balance().clone(),
@@ -2408,7 +2494,7 @@ fn the_model_needs_antisymmetric_transports() {
     transport[k] *= 2.0;
     SeaSurfaceModel::new(
         model.balance().clone(),
-        &SeaSurfaceParams::earth(),
+        &SeaSurfaceParams::single_layer(),
         g,
         6_371_000.0,
         &transport,
@@ -2425,7 +2511,7 @@ fn the_model_needs_no_upwelling_on_land() {
     upwelling[3][ocean.iter().position(|&o| !o).expect("land")] = 1.0;
     SeaSurfaceModel::new(
         model.balance().clone(),
-        &SeaSurfaceParams::earth(),
+        &SeaSurfaceParams::single_layer(),
         g,
         6_371_000.0,
         &currents.transport_m3_s,
@@ -2440,7 +2526,7 @@ fn the_model_needs_a_contrast_between_zero_and_one() {
     let g = grid_10k();
     let params = SeaSurfaceParams {
         upwelling_contrast: 1.5,
-        ..SeaSurfaceParams::earth()
+        ..SeaSurfaceParams::single_layer()
     };
     SeaSurfaceModel::new(
         model.balance().clone(),
@@ -2508,9 +2594,9 @@ fn a_substep_matches_the_jacobi_solver() {
     // take a share of the transport: the operator's diffusion with the
     // shares of the step's start.
     let run = earth_10k();
-    let model = &earth_sea_10k().model;
+    let model = &earth_single_sea_10k().model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
-    let start = earth_sea_10k().temperature.sea_level_k[6].clone();
+    let start = earth_single_sea_10k().temperature.sea_level_k[6].clone();
     let mut multigrid = start.clone();
     let budget = model.substep(6, &mut multigrid, &insolation[6]);
     assert!(budget.settled);
@@ -2701,4 +2787,10 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// final extrapolation's second try above a ninth of the tolerance;
 /// world-breaking; was 0x27C1_5AB7_60BA_4C13) after the other tests passed and the
 /// images of out/M4-34 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xC0B3_7A5F_9FBB_7B8A;
+/// Recorded again in ticket M4-37 (the mixed layer of ticket M4-12 in
+/// `SeaSurfaceParams::earth`, with the winter inversion on land only and
+/// `A` and `D` fitted again; world-breaking; was 0xC0B3_7A5F_9FBB_7B8A;
+/// it replaces ticket M4-12's `golden_fingerprint_of_earth_two_layer_sea_surface`,
+/// 0x5B95_BF81_9CD4_D872, the same run before ticket M4-37) after the other
+/// tests passed and the maps of out/M4-37 were viewed (18 years).
+const GOLDEN_FINGERPRINT: u64 = 0x2026_03CF_9952_5146;

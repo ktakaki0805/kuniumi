@@ -61,6 +61,8 @@ LATENT_HEAT_J_KG = mpf("2.501e6")
 VAPOUR_GAS_CONSTANT = mpf("461.5")
 LAPSE_RATE_K_M = mpf("6.5e-3")
 DALTON_NUMBER = mpf("1.2e-3")
+# The gust speed of the test, which keeps 2 m/s (the model's was 2 m/s until
+# ticket M4-37, 1.5 m/s since).
 GUST_SPEED_M_S = mpf(2)
 CONDENSATION_TIME_S = mpf(14400)
 TOLERANCE_KG_M2 = mpf("1e-6")

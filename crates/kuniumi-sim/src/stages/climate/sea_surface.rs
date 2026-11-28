@@ -105,7 +105,8 @@
 //!   "The winter inversion"): across each edge `D w_ij h_ij`, with `h_ij`
 //!   the harmonic mean of the two cells' shares at the start of the
 //!   sub-step, less than 1 over snow and ice in the dark. The advection is
-//!   the ocean's and keeps its fluxes.
+//!   the ocean's and keeps its fluxes. With the mixed layer (below, "The
+//!   mixed layer") the shares are the land's only (ticket M4-37).
 //!
 //! # Time stepping
 //!
@@ -255,11 +256,12 @@
 //!
 //! # The mixed layer
 //!
-//! (Ticket M4-12; [`SeaSurfaceParams::with_mixed_layer`]. The Climate stage
-//! keeps the single layer above until ticket M4-37; the coupled loop of
-//! [`super::coupling`] can run on the two layers since ticket M4-35.) With
-//! one temperature per cell the atmosphere's diffusion acts on the sea
-//! surface at the grid's scale (the first limitation below). With a finite air–sea
+//! (Ticket M4-12; the sea surface of [`SeaSurfaceParams::earth`] and of the
+//! Climate stage since ticket M4-37, whose coupled loop of
+//! [`super::coupling`] runs on the two layers since ticket M4-35; the single
+//! layer above is [`SeaSurfaceParams::single_layer`].) With one temperature
+//! per cell the atmosphere's diffusion acts on the sea surface at the
+//! grid's scale (the first limitation below). With a finite air–sea
 //! coupling `γ` ([`SeaSurfaceParams::air_sea_coupling_w_m2_k`]) each ocean
 //! cell has two nodes, land keeps its one:
 //!
@@ -269,8 +271,8 @@
 //!   enthalpy of the cell less its column of air, the advection and the
 //!   upwelling with its return (above);
 //! - the **air** `T_a` above it: the column of air `C_air`, the land's heat
-//!   capacity, and the atmosphere's diffusion, with the shares of the
-//!   winter inversion of its cell;
+//!   capacity, and the atmosphere's diffusion, whose winter inversion acts
+//!   on land only (below);
 //! - coupled by the air–sea flux `γ (T_o − T_a)` (W/m²):
 //!
 //! ```text
@@ -282,13 +284,16 @@
 //!
 //! the last for land, with `X_j` the air node of an ocean neighbour and the
 //! node of a land one, and `h_ij` the harmonic mean of the two cells' shares
-//! of the transport under the winter inversion (above). `H_o(T) = H(T) − C_air (T − T_m)`: its slope is the
+//! of the transport under the winter inversion (above), whose shares are 1
+//! at the ocean cells (below, "The winter inversion at sea"). `H_o(T) =
+//! H(T) − C_air (T − T_m)`: its slope is the
 //! mixed layer's `C_ocean − C_air = ρ_w c_w h` (Earth 3.07 × 10⁸ J m⁻² K⁻¹)
 //! in open water, `L_ice / (T_m − T_fz)` (2.11 × 10⁸) on the sea's ramp and
 //! 0 under full ice, where the surface of the ice holds no heat and its row
 //! keeps `B + γ` on the diagonal. The two nodes together hold the cell's
 //! heat capacity of the single layer, so as `γ → ∞` the model is the single
-//! layer (`γ` = 10⁵ W m⁻² K⁻¹: within 0.006 K of it on 2,000 cells), and in
+//! layer without the winter inversion at sea (below; `γ` = 10⁵ W m⁻² K⁻¹:
+//! within 0.006 K of it on 2,000 cells, both without the inversion), and in
 //! a uniform state `T_a = T_o`: the layers differ only where heat is carried.
 //! Over scales larger than `R √(D/γ)`, about 1,000 km on Earth, the air
 //! follows the sea and the transport is the single layer's; below it an
@@ -313,6 +318,33 @@
 //! weakens the fronts; a smaller one sharpens them but moves the
 //! calibration and leaves sub-steps unsettled (ticket M4-12, prototype:
 //! `γ` = 50 and 10).
+//!
+//! **The winter inversion at sea** (ticket M4-37, the owner's choice among
+//! three measured). Over a frozen sea the two layers already separate the
+//! surface of the ice from the atmosphere's transport: the ice's surface
+//! holds no heat and is joined to its air only by `γ`, so in the polar
+//! night it lies about `E/(γ + B)` ≈ 5 K under its air. The shares of the
+//! winter inversion (ticket M4-28, fitted on the single layer, in which the
+//! surface is the air) counted that separation a second time: with them at
+//! the ocean cells the frozen ocean north of 70° N of the Climate stage's
+//! coupled state swung by 36.5 K, its coldest month at −35.5 °C, with `A`
+//! and `D` fitted (the prototype of ticket M4-35; observed at the drifting
+//! stations about 33–34 K and −32 to −34 °C; the single layer 33.0 K). So
+//! the two layers' diffusion takes the shares of the land only, those of
+//! the ocean cells 1: the harmonic
+//! mean of an edge is 1 between two ocean cells and `2g/(1 + g)` between an
+//! ocean cell and land of share `g`, and a sub-step whose only shares
+//! below 1 are at sea takes the operator of open water. The frozen ocean
+//! of the Climate stage then swings by 32.62 K, its coldest month at
+//! −31.65 °C and its warmest at +0.97 °C (40,000 cells, `A` and `D` fitted;
+//! the stage's single layer before ticket M4-37, with the `A` and `D` of
+//! ticket M4-28, 33.01 K, −32.90 °C and +0.11 °C), without a fitted value
+//! of its own; the shares refitted on the two layers (about 0.7: 33.7 K in
+//! the prototype of ticket M4-35) were the other option. The warmest month,
+//! open water at the margin of the summer ice, is about 1 K warmer than
+//! with the single layer, whose summer surface took its air's temperature
+//! ("within a degree of freezing" over the Arctic Basin, ticket M4-28). The
+//! single layer keeps its shares at every cell.
 //!
 //! **Time stepping.** One block system a sub-step, as the single layer's,
 //! of `n + m` unknowns (the cells, then the air nodes of the `m` ocean
@@ -379,7 +411,11 @@
 //! with one layer), and the planets of 8-hour days at 0.1 bar and of a
 //! water world on 2,000 cells in 20 and 16 years since the step on the
 //! columns' drift of ticket M4-35 (21 and 17 before it; 12 and 22 with the
-//! partial years; ticket M4-12, release).
+//! partial years; ticket M4-12, release); since the winter inversion on land
+//! only and the `A` and `D` of ticket M4-37 Earth's in 21 years on 40,000
+//! cells and 18 on 10,000 (15 and 14 with one layer), and 8-hour days at
+//! 0.1 bar and 60° on 10,000 cells in 61 years from the warm start (25 with
+//! one layer and its partial years; follow-up M4-38).
 //!
 //! **Measured** (ticket M4-12, release; the Earth-parameter world of seed 1
 //! with the winds and currents of the energy balance alone, 40,000 cells;
@@ -405,9 +441,34 @@
 //! Coakley's fit, with the single layer's `A` and `D`; continental
 //! interiors swing 4.1 to 5.4 times as much as the open ocean in 30–60°
 //! (3.5 to 4.8). The frozen ocean north of 70° N swings by 37.1 K (33.5 K;
-//! below, "Limitations"). A year from the warm start takes 7.20 s on
-//! 40,000 cells and 1.15 s on 10,000 (4.69 and 1.04 s), the periodic state
-//! 92.9 and 16.8 s (52.8 and 10.3 s): 1.6 to 1.8 times the single layer.
+//! with the winter inversion's shares at sea, above). A year from the warm
+//! start takes 7.20 s on 40,000 cells and 1.15 s on 10,000 (4.69 and
+//! 1.04 s), the periodic state 92.9 and 16.8 s (52.8 and 10.3 s): 1.6 to 1.8
+//! times the single layer.
+//!
+//! **In the Climate stage** (ticket M4-37, release, the same world; the
+//! winter inversion on land only, `A` and `D` fitted again, below; the
+//! single layer with the same `A` and `D` in brackets): with the winds and
+//! currents of the energy balance alone the west coasts less the east
+//! coasts −2.20, −3.34, +2.40 and +4.88 K (−0.74, −1.29, +0.66 and +2.51 K),
+//! periodic in 21 years (15); in the coupled state of the stage −2.20,
+//! −3.33, +2.47 and +5.11 K, its air up to 18.4 K from its sea in a month.
+//! The stage's annual sea is up to 12.3 K colder than the single layer's
+//! stage at the upwelling coasts and 8.3 K warmer at the separated boundary
+//! currents, its annual temperature on land within 4.9 K of it (1.0 K
+//! RMS). A coastal cell whose upwelling follows the monsoon swings by up to
+//! 17.0 K through the year in the tropics (63 ocean cells within 30° of the
+//! equator by more than 8 K; the single layer up to 9.3 K, 30 cells),
+//! where the observed seasonal cooling of the strongest upwelling, off
+//! Somalia, is about 8–10 K (`κ` is provisional; ticket M4-08). Land
+//! diffuses with the air above the sea, whose column holds little heat,
+//! instead of with the mixed layer, and in the polar night an edge between
+//! the sea and dark snow on land takes `2g/(1 + g)` instead of `g`: against
+//! the stage before ticket M4-37 (band means, land and sea apart) the land
+//! poleward of 70° N is 3.1 and 4.5 K warmer over the year (70–80° and
+//! 80–90° N), the continents of 30–60° swing through the year by 2.8 to
+//! 3.7 K more, the tropics' land is 0.8 K colder and their sea 0.4 to 0.7 K
+//! warmer, the global mean surface temperature the same within 0.01 K.
 //!
 //! # Calibration
 //!
@@ -453,33 +514,49 @@
 //! 0.555 W m⁻² K⁻¹): `A` = 203.0 W/m² and `D⊕` = 0.549 W m⁻² K⁻¹ give
 //! 287.98 K, −28.00 K and every band within 4.1 K (with the winds and
 //! currents of the energy balance alone 287.90 K, −28.37 K and 4.14 K).
+//! With the mixed layer in the Climate stage (ticket M4-37; above, "The
+//! mixed layer"), whose atmosphere needs an air–sea difference to take up
+//! the tropics' heat and whose frozen ocean keeps no winter inversion of
+//! its own, `A` and `D` were fitted again in the same way on the coupled
+//! state (the prototype of the ticket; `∂T̄/∂A` −0.74 K per W/m², `∂P₂/∂D`
+//! +0.37 K per 0.01 W m⁻² K⁻¹): `A` = 203.4 W/m² and `D⊕` = 0.561
+//! W m⁻² K⁻¹ give 287.993 K, −28.011 K and every band within 4.16 K (with
+//! the winds and currents of the energy balance alone 287.96 K, −28.21 K
+//! and 4.02 K; with `A` and `D` of the single layer the coupled state of
+//! the mixed layer was 288.31 K and −28.54 K, ticket M4-35). One pair for
+//! both layers: the single layer, a limit for tests and comparisons since
+//! then, is no longer calibrated on its own (with these `A` and `D` and the
+//! winds of the energy balance alone 287.71 K and −28.03 K). The moisture's
+//! gust speed was lowered with them ([`super::moisture`], "Calibration").
 //! Provisional until ticket M4-08 calibrates on Earth's topography.
 //!
 //! # Limitations
 //!
-//! - The atmosphere's diffusion acts on the sea surface at the grid's
-//!   scale, so the anomalies of the currents and of upwelling spread over
-//!   the diffusion length (about 3,000 km on Earth): the subtropical west
-//!   coasts of the Earth-parameter world are colder than its east coasts
-//!   by about 1 K (observed: 4–8 K), and the cooling of a coastal cell (up
-//!   to about 1,500 W/m²) shows as broad cool water rather than a coastal
-//!   band. With the sea ice (ticket M4-11) the eastern sides of the
-//!   oceans in 45–65° N are only about 0.5 K warmer than the western
-//!   sides (1.8 K before, when the western sides' water cooled below its
-//!   freezing point). The mixed layer under the air keeps sharp fronts
-//!   (above, "The mixed layer"; ticket M4-12), which the Climate stage
-//!   does not use yet (ticket M4-37).
+//! - With the single layer the atmosphere's diffusion acts on the sea
+//!   surface at the grid's scale, so the anomalies of the currents and of
+//!   upwelling spread over the diffusion length (about 3,000 km on Earth):
+//!   the subtropical west coasts of the Earth-parameter world are colder
+//!   than its east coasts by about 1 K (observed: 4–8 K), and the cooling of
+//!   a coastal cell (up to about 1,500 W/m²) shows as broad cool water
+//!   rather than a coastal band. With the sea ice (ticket M4-11) the eastern
+//!   sides of the oceans in 45–65° N are only about 0.5 K warmer than the
+//!   western sides (1.8 K before, when the western sides' water cooled
+//!   below its freezing point). The mixed layer under the air keeps sharp
+//!   fronts (above, "The mixed layer"; ticket M4-12), the Climate stage's
+//!   since ticket M4-37 (2.2 and 3.3 K in the subtropics, 2.5 and 5.1 K in
+//!   45–65°).
 //! - With the mixed layer: `γ` is one midlatitude value for every sea and
 //!   planet (its sensible part scales with the air's density, its latent
 //!   part grows by about 6 % a kelvin); the air has no emission of its
-//!   own; the winter inversion still acts on the diffusion, while the two
-//!   layers already separate the surface of a frozen sea from the transport
-//!   by `1/γ`, so that the frozen polar ocean north of 70° N swings by
-//!   37.1 K against 33.5 K with one layer (observed about 33–34 K; ticket
-//!   M4-37 fits the Climate stage again); the partial years are not run
-//!   (above; follow-up M4-38); the years' changes stop falling at about
-//!   10⁻⁶ K, the tolerance of the solves at the air nodes (one layer: a few
-//!   10⁻⁷ K).
+//!   own; the winter inversion acts on land only (above), whose share was
+//!   fitted on the single layer; the frozen ocean's warmest month is about
+//!   +1 °C (+0.1 °C with one layer; observed within a degree of freezing);
+//!   a coastal cell of monsoonal upwelling swings through the year by up to
+//!   17 K (observed 8–10 K off Somalia); the partial years are not run
+//!   (above), so the thin, fast and cold planets take more years (corner 96
+//!   of the bounds tests about 90 instead of 10; follow-up M4-38); the
+//!   years' changes stop falling at about 10⁻⁶ K, the tolerance of the
+//!   solves at the air nodes (one layer: a few 10⁻⁷ K).
 //! - The currents are the barotropic gyres of ticket M4-04: no overturning,
 //!   no Ekman heat transport, no equatorial upwelling or cold tongue. The
 //!   ocean's northward heat transport on Earth is about 0.4 PW at 45–60° N
@@ -551,9 +628,9 @@ pub struct SeaSurfaceParams {
     /// ocean cell and the air above it (W m⁻² K⁻¹; module documentation,
     /// "The mixed layer"; ticket M4-12): positive, or `f64::INFINITY` for
     /// the single layer of tickets M4-05 to M4-34, one temperature per
-    /// cell. [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K) =
-    /// 23.4 for the two layers; [`earth`](Self::earth) keeps the single
-    /// layer until the Climate stage takes the two (ticket M4-37).
+    /// cell ([`single_layer`](Self::single_layer)).
+    /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K) = 23.4 in
+    /// [`earth`](Self::earth), the Climate stage's, since ticket M4-37.
     pub air_sea_coupling_w_m2_k: f64,
 }
 
@@ -576,21 +653,22 @@ impl SeaSurfaceParams {
     /// which the sea is under full ice (ticket M4-28).
     pub const FREEZING_TEMPERATURE_K: f64 = EnergyBalanceParams::SEA_WATER_FREEZING_TEMPERATURE_K;
 
-    /// Earth's `A` (W/m²) for the energy balance with currents: 203.0,
-    /// fitted with the sea's ramp from its freezing point and the winter
-    /// inversion (module documentation, "Calibration"; ticket M4-28; 204.1
-    /// with the sea ice of ticket M4-11 before them, 202.8 with the zenith
-    /// angle law of the albedo before that, 202.6 with the `P₂` form); the
-    /// energy balance alone has 202.8.
-    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 203.0;
+    /// Earth's `A` (W/m²) for the energy balance with currents: 203.4,
+    /// fitted with the mixed layer (module documentation, "Calibration";
+    /// ticket M4-37; 203.0 with the single layer, fitted with the sea's ramp
+    /// from its freezing point and the winter inversion of ticket M4-28,
+    /// 204.1 with the sea ice of ticket M4-11 before them, 202.8 with the
+    /// zenith angle law of the albedo before that, 202.6 with the `P₂`
+    /// form); the energy balance alone has 202.8.
+    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 203.4;
 
-    /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.549,
-    /// fitted with the sea's ramp from its freezing point and the winter
-    /// inversion (module documentation, "Calibration"; ticket M4-28; 0.486
-    /// with the sea ice of ticket M4-11 before them, 0.502 with the zenith
+    /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.561,
+    /// fitted with the mixed layer (module documentation, "Calibration";
+    /// ticket M4-37; 0.549 with the single layer of ticket M4-28, 0.486
+    /// with the sea ice of ticket M4-11 before it, 0.502 with the zenith
     /// angle law before that, 0.508 with the `P₂` form); the energy balance
     /// alone has 0.612.
-    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.549;
+    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.561;
 
     /// `γ` (W m⁻² K⁻¹) of the two layers (module documentation, "The mixed
     /// layer"): 23.4, the coefficient of the ocean's equation `λ_so` of
@@ -602,8 +680,11 @@ impl SeaSurfaceParams {
     /// longwave exchange `4 ε_a σ T̄_a³` with `ε_a` = 0.76 and `T̄_a` = 270 K.
     pub const AIR_SEA_COUPLING_W_M2_K: f64 = 23.4;
 
-    /// The parameters (the same for every planet), with the single layer
-    /// (`γ = ∞`; ticket M4-37 gives the Climate stage the two layers).
+    /// The parameters (the same for every planet), with the mixed layer
+    /// under the air, `γ` =
+    /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K): the sea
+    /// surface of the Climate stage (module documentation, "The mixed
+    /// layer"; ticket M4-37, the single layer before it).
     pub fn earth() -> Self {
         Self {
             upwelling_contrast: Self::UPWELLING_CONTRAST,
@@ -611,16 +692,18 @@ impl SeaSurfaceParams {
             freezing_temperature_k: Self::FREEZING_TEMPERATURE_K,
             volumetric_heat_capacity_j_m3_k: EnergyBalanceParams::SEAWATER_DENSITY_KG_M3
                 * EnergyBalanceParams::SEAWATER_SPECIFIC_HEAT_J_KG_K,
-            air_sea_coupling_w_m2_k: f64::INFINITY,
+            air_sea_coupling_w_m2_k: Self::AIR_SEA_COUPLING_W_M2_K,
         }
     }
 
-    /// [`earth`](Self::earth) with the two layers of the mixed layer,
-    /// `γ` = [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K)
-    /// (module documentation, "The mixed layer"; ticket M4-12).
-    pub fn with_mixed_layer() -> Self {
+    /// [`earth`](Self::earth) with the single layer of tickets M4-05 to
+    /// M4-34, one temperature per cell: the limit `γ = ∞` of the mixed layer
+    /// (module documentation, "The mixed layer"), for tests and comparisons.
+    /// It takes the same [`energy_balance`](Self::energy_balance), whose `A`
+    /// and `D⊕` are fitted with the mixed layer (ticket M4-37).
+    pub fn single_layer() -> Self {
         Self {
-            air_sea_coupling_w_m2_k: Self::AIR_SEA_COUPLING_W_M2_K,
+            air_sea_coupling_w_m2_k: f64::INFINITY,
             ..Self::earth()
         }
     }

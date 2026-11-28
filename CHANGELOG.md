@@ -684,6 +684,9 @@ section: every change after which an existing seed produces a different world
   with the step of M4-12), Earth in 21 years on 40,000 cells with the
   fronts of M4-12. The Climate stage keeps the single layer (M4-37), whose
   loop is unchanged bit for bit.
+- `SeaSurfaceParams::single_layer`: the sea surface's parameters with the
+  single layer of M4-05 to M4-34 (`γ = ∞`), the limit of the mixed layer,
+  for tests and comparisons (M4-37).
 
 ### Changed
 
@@ -1384,10 +1387,40 @@ section: every change after which an existing seed produces a different world
   bounds tests, 10 bar at 1.26 m/s²); a periodic state is still a fixed
   point. Earth's two-layer sea surface keeps its 18 years (its golden value
   recorded again; no world has the two layers yet).
+- The Climate stage's sea surface has the mixed layer under the air
+  (M4-37): `SeaSurfaceParams::earth()` takes `γ` = 23.4 W m⁻² K⁻¹, so the
+  stage's coupled loop and `monthly_sea_surface_temperature` run on the two
+  layers, with the circulation of the sea-level air temperature (M4-35).
+  The two layers' diffusion takes the winter inversion's shares of M4-28
+  on land only, 1 at the ocean cells, where `1/γ` already separates the
+  ice's surface from the transport (the owner's choice; with the shares at
+  sea the frozen ocean north of 70° N swung by 36.5 K). `A` and `D⊕` of the
+  model with currents fitted again on the coupled state, 203.0 → 203.4 W/m²
+  and 0.549 → 0.561 W m⁻² K⁻¹ (one pair for both layers), and the moisture's
+  gust speed `U_g` 2 → 1.5 m/s, whose coupled state rained 1.104 m/yr:
+  on the 40,000-cell Earth-parameter world 287.99 K, `P₂` −28.01 K, every
+  10° band within 4.2 K, 1.079 m/yr and 24.6 kg/m²; the subtropical west
+  coasts 2.2 and 3.3 K colder than the east coasts, the eastern sides of
+  the oceans in 45–65° N and S 2.5 and 5.1 K warmer (0.8, 1.4, 0.8 and
+  3.0 K in the stage's single layer before); the frozen ocean north of
+  70° N 32.6 K, −31.7 °C and +1.0 °C (33.0 K, −32.9 °C and +0.1 °C
+  before); land poleward of 70° N 3 to 4.5 K warmer over the year, the
+  continents of 30–60° swinging about 3 K more through the year, the
+  tropics' land 0.8 K colder and their sea 0.4–0.7 K warmer. Earth's loop
+  settles in 23 years on 40,000 cells (16 before), every planet of the
+  bounds tests at
+  seeds 1–3 (corner 96, without the partial years, in 89–90 years;
+  follow-up M4-38); the stage takes 29.9, 161.6 and 936.9 s on 10,000,
+  40,000 and 160,000 cells (22.1, 105.7 and 523.0 s). M4-28's bound of the
+  frozen ocean's warmest month is +1.5 °C (+0.5 °C); the tests of the
+  single layer's machinery take `single_layer()`, and those of M4-05 and
+  M4-12 on Earth's sea surface, now the same model, are merged.
 
 ### Removed
 
 - The hand-written argument parser and usage text of the CLI (M1-09).
+- `SeaSurfaceParams::with_mixed_layer`: `earth()` has the mixed layer
+  (M4-37).
 
 ### Fixed
 
@@ -1512,6 +1545,16 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-37: every world's climate changes: the sea surface of the Climate
+  stage has the mixed layer under the air, with the winter inversion on
+  land only, `A` and `D` fitted again and the gust speed of the moisture
+  lowered. The golden values of the sea surface, the moisture, the coupled
+  loop on the mixed layer, the relaxed loop (now corner 27 of the bounds
+  tests, whose loop needs the relaxation with the mixed layer, instead of
+  corner 83), the hottest orbit, the Climate stage's 30 fields and the
+  CLI's world's 30 climate fields are recorded again; the energy balance,
+  the circulation of its temperatures, the currents of its winds, the
+  other 16 fields, the sea level and the erosion's are unchanged.
 - M4-34: every world whose partial years reach their slow mode (Earth's
   among them), and every world whose final extrapolation was refused at a
   change of at most a ninth of the tolerance (no longer tried again), ends
