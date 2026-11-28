@@ -2448,6 +2448,13 @@ impl EnergyBalance {
             .collect()
     }
 
+    /// `a_i φ(z_i) / P`, the weight of a year's change of heat (J/m²) of
+    /// cell `i` in the balance step: its weight of [`drift`](Self::drift)
+    /// per unit of heat capacity (ticket M4-35).
+    pub(crate) fn heat_drift_weight(&self, i: usize) -> f64 {
+        self.drift_weight[i] / self.heat_capacity_j_m2_k[i]
+    }
+
     /// Whether the balance step holds each cell where it is (module
     /// documentation, "The periodic state"; ticket M4-11): an ocean cell
     /// whose sea freezes over in the year, the start of one of its
@@ -2564,9 +2571,34 @@ pub(crate) fn balance_step(
     substeps: &[Vec<f64>],
     insolation_w_m2: &[Vec<f64>; MONTHS],
 ) -> u32 {
+    let drift = balance.drift(start, temperature_k);
+    balance_step_from_drift(
+        balance,
+        (annual, symmetric),
+        drift,
+        temperature_k,
+        substeps,
+        insolation_w_m2,
+    )
+}
+
+/// [`balance_step`] with the year's weighted drift `drift` given (the
+/// units of the rows, one per cell; [`EnergyBalance::drift`] there), for a
+/// model whose cells hold more than one node: the two layers of the sea
+/// surface give the drift of each ocean cell's column, its surface and its
+/// air ([`super::sea_surface`], "The mixed layer"; ticket M4-35). The drift
+/// of a held cell is taken as 0.
+pub(crate) fn balance_step_from_drift(
+    balance: &EnergyBalance,
+    (annual, symmetric): (&Multigrid, bool),
+    mut drift: Vec<f64>,
+    temperature_k: &mut [f64],
+    substeps: &[Vec<f64>],
+    insolation_w_m2: &[Vec<f64>; MONTHS],
+) -> u32 {
     let n = balance.len();
+    assert_eq!(drift.len(), n, "one drift per cell");
     let held = balance.held_by_ice(temperature_k, substeps);
-    let mut drift = balance.drift(start, temperature_k);
     for (r, &h) in drift.iter_mut().zip(&held) {
         if h {
             *r = 0.0;

@@ -12,12 +12,14 @@
 
 use std::sync::OnceLock;
 
-use kuniumi_sphere::SphereGrid;
+use kuniumi_sphere::{SphereGrid, coords};
 use kuniumi_world::{PlanetParams, Settings, World};
 
 use super::circulation::monthly_circulation;
-use super::coupling::{Coupled, coupled_sea_surface};
-use super::energy_balance::{EnergyBalance, EnergyBalanceParams, Temperature};
+use super::coupling::{Control, Coupled, RELAXATION, coupled_run, coupled_sea_surface};
+use super::energy_balance::{
+    EnergyBalance, EnergyBalanceParams, MAX_YEARS, PERIODIC_TOLERANCE_K, Temperature,
+};
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{OceanParams, monthly_wind_stress, ocean_currents};
 use super::sea_surface::{SeaSurfaceModel, SeaSurfaceParams, coastal_upwelling_m3_s};
@@ -201,4 +203,111 @@ pub(crate) fn earth_coupled_reference() -> &'static Coupled {
     } else {
         COUPLED.get_or_init(|| earth_coupled(earth_reference()))
     }
+}
+
+/// The coupled state of the sea surface with the mixed layer of ticket
+/// M4-12, the winds and the currents of the run `run` with Earth's
+/// parameters (ticket M4-35): the loop of [`coupled_sea_surface`] with
+/// [`SeaSurfaceParams::with_mixed_layer`].
+fn earth_two_coupled(run: &Run) -> Coupled {
+    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+    coupled_run(
+        &PlanetParams::earth(),
+        &run.world.grid,
+        heights,
+        run.world.sea_level_m,
+        &run.temperature,
+        Control {
+            tolerance_k: PERIODIC_TOLERANCE_K,
+            max_years: MAX_YEARS,
+            relaxation: RELAXATION,
+        },
+        &SeaSurfaceParams::with_mixed_layer(),
+    )
+}
+
+/// The coupled state with the mixed layer of the 10,000-cell run, once.
+pub(crate) fn earth_two_coupled_10k() -> &'static Coupled {
+    static COUPLED: OnceLock<Coupled> = OnceLock::new();
+    COUPLED.get_or_init(|| earth_two_coupled(earth_10k()))
+}
+
+/// The coupled state with the mixed layer of the run of the criteria:
+/// 40,000 cells in release builds, the 10,000 cells of
+/// [`earth_two_coupled_10k`] in debug builds.
+pub(crate) fn earth_two_coupled_reference() -> &'static Coupled {
+    static COUPLED: OnceLock<Coupled> = OnceLock::new();
+    if cfg!(debug_assertions) {
+        earth_two_coupled_10k()
+    } else {
+        COUPLED.get_or_init(|| earth_two_coupled(earth_reference()))
+    }
+}
+
+/// Whether ocean cell `i` has a land neighbour within 60° of due west
+/// (`west`) and within 60° of due east (`east`), in its local frame (as in
+/// the tests of tickets M4-04 and M4-05).
+fn coast_sides(grid: &SphereGrid, ocean: &[bool], i: usize) -> (bool, bool) {
+    let p = grid.position(i as u32);
+    let e = coords::east(p);
+    let (mut west, mut east) = (false, false);
+    for &j in grid.neighbors(i as u32) {
+        if ocean[j as usize] {
+            continue;
+        }
+        let d = grid.position(j) - p;
+        let c = d.dot(e) / d.length();
+        west |= c < -0.5;
+        east |= c > 0.5;
+    }
+    (west, east)
+}
+
+/// The area-weighted mean of `values` over the ocean cells of the latitudes
+/// `[lo, hi)` (degrees): of the eastern-boundary cells (land within 60° of
+/// due east, none within 60° of due west: the west coasts of continents)
+/// and of the western-boundary cells (the reverse), as ticket M4-05's
+/// criterion 1 (moved here from the tests of ticket M4-12 by ticket M4-35).
+pub(crate) fn coast_means(
+    grid: &SphereGrid,
+    ocean: &[bool],
+    values: &[f64],
+    lo: f64,
+    hi: f64,
+) -> (f64, f64) {
+    let mut sums = [[0.0; 2]; 2];
+    for i in 0..grid.len() {
+        let lat = coords::lat_lon(grid.position(i as u32)).0 / (core::f64::consts::PI / 180.0);
+        if !ocean[i] || lat < lo || lat >= hi {
+            continue;
+        }
+        let (west, east) = coast_sides(grid, ocean, i);
+        let kind = if east && !west {
+            0
+        } else if west && !east {
+            1
+        } else {
+            continue;
+        };
+        let a = grid.area_sr(i as u32);
+        sums[kind][0] += a;
+        sums[kind][1] += a * values[i];
+    }
+    (sums[0][1] / sums[0][0], sums[1][1] / sums[1][0])
+}
+
+/// The annual-mean water temperature `max(T, T_fz)` of each cell of the
+/// monthly sea-level temperatures `months` (K) with the freezing point
+/// `t_fz` (K).
+pub(crate) fn water(months: &[Vec<f64>; MONTHS], t_fz: f64) -> Vec<f64> {
+    let n = months[0].len();
+    (0..n)
+        .map(|i| {
+            months
+                .iter()
+                .map(|m| if m[i] < t_fz { t_fz } else { m[i] })
+                .sum::<f64>()
+                / MONTHS as f64
+        })
+        .collect()
 }

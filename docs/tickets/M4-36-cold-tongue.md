@@ -2,7 +2,7 @@
 
 - Status: draft
 - Milestone: M4
-- Depends on: M4-35
+- Depends on: M4-37
 - Crates: kuniumi-sim (stages/climate)
 - Design: 気候モデル / 構成要素
 - Decisions: none
@@ -28,8 +28,9 @@ Out:
 ## Implementation notes
 
 To be refined, and decided with the owner (found in M4-05's limitations and
-M4-12's scope): the depth of the return flow and its temperature, the
-coupling with the mixed layer of M4-12, the recalibration.
+M4-12's scope; the stage takes the mixed layer in M4-37): the depth of the
+return flow and its temperature, the coupling with the mixed layer of
+M4-12, the recalibration.
 
 ## Acceptance criteria
 

@@ -43,7 +43,7 @@ use crate::stages::climate::energy_balance::{
 use crate::stages::climate::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use crate::stages::climate::ocean::{OceanModel, OceanParams, WindStress};
 use crate::stages::climate::test_worlds::{
-    Run, earth_10k, earth_reference, earth_sea_reference, sea_model_with,
+    Run, coast_means, earth_10k, earth_reference, earth_sea_reference, sea_model_with, water,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -663,11 +663,13 @@ fn the_two_layers_run_no_partial_years() {
 fn the_balance_step_shifts_each_air_node_with_its_cell() {
     // The balance step of the two layers (module documentation, "The mixed
     // layer") is the single layer's step on the cells, whose annual
-    // operator is the limit γ → ∞ of the two layers', and each air node is
-    // shifted by its cell's shift: after a year from the warm start of
-    // Earth's world on 2,000 cells, the cells moved as the single layer's
-    // step moves the same record of the cells, bit for bit, and every air
-    // node by its cell's shift.
+    // operator is the limit γ → ∞ of the two layers', on the drift of each
+    // ocean cell's column (ticket M4-35), and each air node is shifted by
+    // its cell's shift: after a year from the warm start of Earth's world on
+    // 2,000 cells, the cells moved as the single layer's step moves the same
+    // record of the cells on the columns' drift, bit for bit, and every air
+    // node by its cell's shift. The drift itself is checked by hand in
+    // `the_two_layers_step_on_the_column_s_energy`.
     let (_, model, insolation) = earth_two_2k();
     let n = model.len();
     let annual = model.annual_multigrid();
@@ -686,7 +688,14 @@ fn the_balance_step_shifts_each_air_node_with_its_cell() {
     model.balance_two_layer(&annual, &start, &mut t, &substeps, &insolation);
     let cells: Vec<Vec<f64>> = substeps.iter().map(|s| s[..n].to_vec()).collect();
     let mut expected = end[..n].to_vec();
-    model.balance_step(&annual, &start[..n], &mut expected, &cells, &insolation);
+    energy_balance::balance_step_from_drift(
+        model.balance(),
+        (&annual, false),
+        model.column_drift(&start, &end),
+        &mut expected,
+        &cells,
+        &insolation,
+    );
     let (mut shifted, mut largest) = (0, 0.0_f64);
     for i in 0..n {
         assert_eq!(t[i].to_bits(), expected[i].to_bits(), "cell {i}");
@@ -699,6 +708,160 @@ fn the_balance_step_shifts_each_air_node_with_its_cell() {
     }
     println!("{shifted} cells shifted, by up to {largest:.3} K");
     assert!(shifted > n / 2 && largest > 0.1);
+}
+
+#[test]
+fn the_two_layers_step_on_the_column_s_energy() {
+    // Ticket M4-35, criterion 1. A planet of 2,000 cells (three of them land
+    // 1,000 m above the sea) without diffusion (D = 0), currents or
+    // upwelling, warm enough to hold no snow or ice: its annual operator is
+    // `B a`, the sunlight does not change with a shift, and the balance step
+    // of a year from `x` to `y` shifts each cell by its drift over `B a`.
+    // The drift of an ocean cell is that of its column's energy,
+    //
+    //   a φ(z) [(C − C_air)(y_o − x_o) + C_air (y_a − x_a)] / P,
+    //   φ(z) = z / (e^z − 1),  z = B P / C,
+    //
+    // (C the cell's heat capacity, C − C_air its surface node's and C_air
+    // its air node's, P the year), so the shift is
+    // [(C − C_air) Δ_o + C_air Δ_a] / (C (e^z − 1)), by hand with std's exp;
+    // a land cell's is the single layer's, Δ / (e^z − 1) with C = C_air.
+    // The surfaces warm by 1 K over the year, their air by 0.2 K (even
+    // cells) or with them by 1 K (odd cells, whose column drifts as the
+    // single layer's cell: the two drifts within 10⁻¹² of each other), the
+    // land by 1 K. Every node shifted within 10⁻⁹ K of the hand values, the
+    // air node by its cell's shift. M4-12's step took the surface's drift
+    // for the whole cell's, which overshoots where the air holds much of
+    // the column and lags its sea (finding 1 of the ticket; corner 112).
+    let p = EnergyBalanceParams {
+        diffusion_w_m2_k: 0.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let land = [0, 1, 2];
+    let (grid, model) = small_planet(&p, &land, no_upwelling(2_000));
+    let n = grid.len();
+    let mut start = model.state_of(&vec![290.0; n]);
+    let mut end = model.state_of(&vec![291.0; n]);
+    for i in 0..n {
+        if let Some(k) = model.air_node(i) {
+            start[k] = 289.0;
+            end[k] = if i % 2 == 0 { 289.2 } else { 290.0 };
+        }
+    }
+    let year = PlanetParams::earth().orbital_period_s;
+    let b = p.olr_slope_w_m2_k;
+    let c_air = p.land_heat_capacity_j_m2_k;
+    let c_ocean = p.ocean_heat_capacity_j_m2_k;
+    let lag = |c: f64| (b * year / c).exp() - 1.0;
+    let drift = model.column_drift(&start, &end);
+    let single = model.balance().drift(&start[..n], &end[..n]);
+    for i in (0..n).filter(|&i| i % 2 == 1 && model.air_node(i).is_some()) {
+        assert!(
+            (drift[i] - single[i]).abs() <= 1e-12 * single[i].abs(),
+            "cell {i}"
+        );
+    }
+    let insolation: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![300.0; n]);
+    let record = vec![end.clone(); energy_balance::YEAR_SUBSTEPS];
+    let annual = model.annual_multigrid();
+    let mut stepped = end.clone();
+    model.balance_two_layer(&annual, &start, &mut stepped, &record, &insolation);
+    let mut worst = 0.0_f64;
+    for i in 0..n {
+        let expected = match model.air_node(i) {
+            Some(k) => {
+                let heat = (c_ocean - c_air) * (end[i] - start[i]) + c_air * (end[k] - start[k]);
+                heat / (c_ocean * lag(c_ocean))
+            }
+            None => (end[i] - start[i]) / lag(c_air),
+        };
+        worst = worst.max((stepped[i] - end[i] - expected).abs());
+        if let Some(k) = model.air_node(i) {
+            worst = worst.max((stepped[k] - end[k] - expected).abs());
+        }
+    }
+    println!(
+        "largest difference from the hand values {worst:e} K; shifts {:.6} K (air with 0.2 K), \
+         {:.6} K (air with its sea), land {:.6} K",
+        stepped[4] - end[4],
+        stepped[3] - end[3],
+        stepped[0] - end[0]
+    );
+    assert!(worst <= 1e-9, "{worst:e}");
+}
+
+#[test]
+fn the_months_give_the_air_temperature() {
+    // Ticket M4-35: a month of the two layers gives each cell's sea-level
+    // air temperature, the trapezoidal mean of the ends of the month's
+    // sub-steps of its diffusing node (the air node over the ocean, the
+    // cell itself on land), the same mean as the cells', and the cells'
+    // means of `month_recording`, bit for bit; with a single layer none, and
+    // the same means. A warm planet of 2,000 cells (three of them land)
+    // under a uniform 300 W/m², its air 1 K under its sea at the start; the
+    // reference is four sub-steps of `substep` from the same state.
+    let p = EnergyBalanceParams::earth();
+    let land = [0, 1, 2];
+    let (grid, model) = small_planet(&p, &land, no_upwelling(2_000));
+    let n = grid.len();
+    let mut state = model.state_of(&vec![290.0; n]);
+    for i in 0..n {
+        if let Some(k) = model.air_node(i) {
+            state[k] = 289.0;
+        }
+    }
+    let q = vec![300.0; n];
+    let mut by_month = state.clone();
+    let (cells, air) = model.month_with_air(0, &mut by_month, &q, &mut []);
+    let air = air.expect("the air of the two layers");
+    let mut by_steps = state.clone();
+    let nodes: Vec<usize> = (0..n).map(|i| model.air_node(i).unwrap_or(i)).collect();
+    let mut sum: Vec<f64> = (0..n).map(|i| 0.5 * by_steps[i]).collect();
+    let mut sum_air: Vec<f64> = nodes.iter().map(|&k| 0.5 * by_steps[k]).collect();
+    for step in 0..energy_balance::SUBSTEPS_PER_MONTH {
+        model.substep(0, &mut by_steps, &q);
+        let weight = if step + 1 == energy_balance::SUBSTEPS_PER_MONTH {
+            0.5
+        } else {
+            1.0
+        };
+        for i in 0..n {
+            sum[i] += weight * by_steps[i];
+            sum_air[i] += weight * by_steps[nodes[i]];
+        }
+    }
+    let steps = energy_balance::SUBSTEPS_PER_MONTH as f64;
+    assert_eq!(by_month, by_steps);
+    let mut recorded = state.clone();
+    assert_eq!(cells, model.month_recording(0, &mut recorded, &q, &mut []));
+    let mut warmer = 0;
+    for i in 0..n {
+        assert_eq!(cells[i].to_bits(), (sum[i] / steps).to_bits(), "cell {i}");
+        assert_eq!(air[i].to_bits(), (sum_air[i] / steps).to_bits(), "air {i}");
+        if land.contains(&i) {
+            assert_eq!(air[i].to_bits(), cells[i].to_bits(), "land {i}");
+        } else {
+            warmer += usize::from(cells[i] > air[i]);
+        }
+    }
+    println!("{warmer} of {} seas warmer than their air", n - land.len());
+    assert_eq!(warmer, n - land.len());
+    // A single layer gives no air, and the same months.
+    let balance = model.balance().clone();
+    let single = SeaSurfaceModel::new(
+        balance,
+        &SeaSurfaceParams::earth(),
+        &grid,
+        PlanetParams::earth().radius_m,
+        &vec![0.0; entries(&grid)],
+        no_upwelling(n),
+    );
+    let mut a = vec![290.0; n];
+    let mut b = a.clone();
+    let (means, none) = single.month_with_air(0, &mut a, &q, &mut []);
+    assert!(none.is_none());
+    assert_eq!(means, single.month(0, &mut b, &q));
+    assert_eq!(a, b);
 }
 
 // ---------------------------------------------------------------------------
@@ -743,61 +906,6 @@ fn earth_two_reference() -> &'static EarthTwo {
     } else {
         TWO.get_or_init(|| earth_two(earth_reference()))
     }
-}
-
-/// Whether ocean cell `i` has a land neighbour within 60° of due west
-/// (`west`) and within 60° of due east (`east`), in its local frame (as in
-/// the tests of tickets M4-04 and M4-05).
-fn coast_sides(grid: &SphereGrid, ocean: &[bool], i: usize) -> (bool, bool) {
-    let p = grid.position(i as u32);
-    let e = coords::east(p);
-    let (mut west, mut east) = (false, false);
-    for &j in grid.neighbors(i as u32) {
-        if ocean[j as usize] {
-            continue;
-        }
-        let d = grid.position(j) - p;
-        let c = d.dot(e) / d.length();
-        west |= c < -0.5;
-        east |= c > 0.5;
-    }
-    (west, east)
-}
-
-/// The area-weighted mean of `values` over the ocean cells of the latitudes
-/// `[lo, hi)`: of the eastern-boundary cells (land within 60° of due east,
-/// none within 60° of due west: the west coasts of continents) and of the
-/// western-boundary cells (the reverse), as ticket M4-05's criterion 1.
-fn coast_means(grid: &SphereGrid, ocean: &[bool], values: &[f64], lo: f64, hi: f64) -> (f64, f64) {
-    let mut sums = [[0.0; 2]; 2];
-    for i in 0..grid.len() {
-        let lat = latitude_deg(grid, i);
-        if !ocean[i] || lat < lo || lat >= hi {
-            continue;
-        }
-        let (west, east) = coast_sides(grid, ocean, i);
-        let kind = if east && !west {
-            0
-        } else if west && !east {
-            1
-        } else {
-            continue;
-        };
-        let a = grid.area_sr(i as u32);
-        sums[kind][0] += a;
-        sums[kind][1] += a * values[i];
-    }
-    (sums[0][1] / sums[0][0], sums[1][1] / sums[1][0])
-}
-
-/// The annual-mean water temperature `max(T, T_fz)` of each cell.
-fn water(months: &[Vec<f64>; MONTHS], t_fz: f64) -> Vec<f64> {
-    annual(&core::array::from_fn(|k| {
-        months[k]
-            .iter()
-            .map(|&t| if t < t_fz { t_fz } else { t })
-            .collect()
-    }))
 }
 
 #[test]
@@ -910,7 +1018,7 @@ fn earth_with_a_mixed_layer_swings_with_the_seasons() {
     // bands; 4.93 and 5.41 in two on 10,000). Printed besides: the seasonal
     // range of the frozen ocean north of 70° N, which the two layers widen
     // (measured 37.1 K against 33.5 K with one layer, 33.8 against 28.9 K on
-    // 10,000 cells; observed about 33–34 K; ticket M4-35).
+    // 10,000 cells; observed about 33–34 K; ticket M4-37).
     let run = earth_reference();
     let two = earth_two_reference();
     let grid = &run.world.grid;
@@ -1114,4 +1222,8 @@ fn golden_fingerprint_of_earth_two_layer_sea_surface() {
 /// The fingerprint of `golden_fingerprint_of_earth_two_layer_sea_surface`,
 /// recorded in ticket M4-12 after the other tests passed and the images of
 /// out/M4-12 were viewed (18 years).
-const GOLDEN_FINGERPRINT: u64 = 0xB189_DAF5_FD7F_022F;
+/// Recorded again in ticket M4-35 (the balance step on the drift of each
+/// column's energy: the periodic state within its tolerance, 18 years; no
+/// world has the two layers yet; was 0xB189_DAF5_FD7F_022F) after the other
+/// tests passed and the maps of out/M4-35 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x5B95_BF81_9CD4_D872;

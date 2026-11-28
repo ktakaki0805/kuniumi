@@ -256,9 +256,10 @@
 //! # The mixed layer
 //!
 //! (Ticket M4-12; [`SeaSurfaceParams::with_mixed_layer`]. The Climate stage
-//! keeps the single layer above until ticket M4-35.) With one temperature
-//! per cell the atmosphere's diffusion acts on the sea surface at the
-//! grid's scale (the first limitation below). With a finite air–sea
+//! keeps the single layer above until ticket M4-37; the coupled loop of
+//! [`super::coupling`] can run on the two layers since ticket M4-35.) With
+//! one temperature per cell the atmosphere's diffusion acts on the sea
+//! surface at the grid's scale (the first limitation below). With a finite air–sea
 //! coupling `γ` ([`SeaSurfaceParams::air_sea_coupling_w_m2_k`]) each ocean
 //! cell has two nodes, land keeps its one:
 //!
@@ -337,12 +338,35 @@
 //! warm start is the single layer's, each air node at its cell's
 //! temperature ([`SeaSurfaceModel::state_of`]); the balance step is the
 //! single layer's on the cells, whose annual operator `B a + D L + q + ū`
-//! is the limit `γ → ∞` of the two layers', and shifts each air node with
-//! its cell (a periodic state still gives a shift of 0, so the step does
-//! not move the fixed points); the step's damping and the extrapolations
-//! act on the whole state, each node by its own drift, so that an air
-//! node's shift may be damped apart from its cell's (the air follows its
-//! sea within days).
+//! is the limit `γ → ∞` of the two layers', on the drift of the energy of
+//! each ocean cell's column,
+//!
+//! ```text
+//! a φ(z) [(C − C_air)(y_o − x_o) + C_air (y_a − x_a)] / P
+//! ```
+//!
+//! (the year from `x` to `y`, `o` the surface node, `a` the air node, `C`
+//! the cell's heat capacity and `a φ(z) / P` its weight of the single
+//! layer's step; ticket M4-35), and shifts each air node with its cell (a
+//! periodic state still gives a shift of 0, so the step does not move the
+//! fixed points). Ticket M4-12 took the surface's drift times the cell's
+//! whole heat capacity, as if the air drifted with its sea, which it does
+//! not where the column of air holds much of the cell's heat and lags its
+//! sea: on corner 112 of the bounds tests (1,500 km, 1.26 m/s², 8-hour
+//! days, a 90-day year, 2,500 W/m², all ocean, 10 bar) `C_air = p c_p / g`
+//! = 8.0 × 10⁸ J m⁻² K⁻¹ is 2.6 times the mixed layer's and follows its sea
+//! in `C_air / γ` ≈ 1.1 years, so the step took the surface's drift for 3.6
+//! times the column's energy, and the coupled loop ran away (changes of 6
+//! to 28 K a year from year 2, monthly means above 2,000 K by year 26, a
+//! temperature below 0 K in year 29), where on the column's drift it
+//! settles in 17 years and the sea surface alone in 11 (ticket M4-35; on
+//! Earth `C_air` is 3 % of the column). A month also gives the sea-level
+//! air temperature of each cell, the mean of its air node over the ocean
+//! and of the cell on land, from which the coupled loop makes its
+//! circulation ([`super::coupling`], "The drive"; ticket M4-35). The
+//! step's damping and the extrapolations act on the whole state, each node
+//! by its own drift, so that an air node's shift may be damped apart from
+//! its cell's (the air follows its sea within days).
 //! The partial years of the frozen seas (above) are not run: with the
 //! other cells held, the surface of a sea, coupled to the air only through
 //! `γ`, can freeze or melt with its own ice–albedo feedback (the albedo of
@@ -353,7 +377,8 @@
 //! 20 K for 100 years. Without them Earth's sea surface with the mixed
 //! layer is periodic in 18 years on 40,000 cells and on 10,000 (15 and 14
 //! with one layer), and the planets of 8-hour days at 0.1 bar and of a
-//! water world on 2,000 cells in 21 and 17 years (12 and 22 with the
+//! water world on 2,000 cells in 20 and 16 years since the step on the
+//! columns' drift of ticket M4-35 (21 and 17 before it; 12 and 22 with the
 //! partial years; ticket M4-12, release).
 //!
 //! **Measured** (ticket M4-12, release; the Earth-parameter world of seed 1
@@ -443,7 +468,7 @@
 //!   sides (1.8 K before, when the western sides' water cooled below its
 //!   freezing point). The mixed layer under the air keeps sharp fronts
 //!   (above, "The mixed layer"; ticket M4-12), which the Climate stage
-//!   does not use yet (ticket M4-35).
+//!   does not use yet (ticket M4-37).
 //! - With the mixed layer: `γ` is one midlatitude value for every sea and
 //!   planet (its sensible part scales with the air's density, its latent
 //!   part grows by about 6 % a kelvin); the air has no emission of its
@@ -451,9 +476,10 @@
 //!   layers already separate the surface of a frozen sea from the transport
 //!   by `1/γ`, so that the frozen polar ocean north of 70° N swings by
 //!   37.1 K against 33.5 K with one layer (observed about 33–34 K; ticket
-//!   M4-35 fits the Climate stage again); the partial years are not run
-//!   (above); the years' changes stop falling at about 10⁻⁶ K, the
-//!   tolerance of the solves at the air nodes (one layer: a few 10⁻⁷ K).
+//!   M4-37 fits the Climate stage again); the partial years are not run
+//!   (above; follow-up M4-38); the years' changes stop falling at about
+//!   10⁻⁶ K, the tolerance of the solves at the air nodes (one layer: a few
+//!   10⁻⁷ K).
 //! - The currents are the barotropic gyres of ticket M4-04: no overturning,
 //!   no Ekman heat transport, no equatorial upwelling or cold tongue. The
 //!   ocean's northward heat transport on Earth is about 0.4 PW at 45–60° N
@@ -527,7 +553,7 @@ pub struct SeaSurfaceParams {
     /// the single layer of tickets M4-05 to M4-34, one temperature per
     /// cell. [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K) =
     /// 23.4 for the two layers; [`earth`](Self::earth) keeps the single
-    /// layer until the Climate stage takes the two (ticket M4-35).
+    /// layer until the Climate stage takes the two (ticket M4-37).
     pub air_sea_coupling_w_m2_k: f64,
 }
 
@@ -577,7 +603,7 @@ impl SeaSurfaceParams {
     pub const AIR_SEA_COUPLING_W_M2_K: f64 = 23.4;
 
     /// The parameters (the same for every planet), with the single layer
-    /// (`γ = ∞`; ticket M4-35 gives the Climate stage the two layers).
+    /// (`γ = ∞`; ticket M4-37 gives the Climate stage the two layers).
     pub fn earth() -> Self {
         Self {
             upwelling_contrast: Self::UPWELLING_CONTRAST,
@@ -1839,7 +1865,9 @@ impl SeaSurfaceModel {
         assert!(month < MONTHS, "a month is 0 to 11, got {month}");
         energy_balance::check_starts(starts);
         if self.two_layer.is_some() {
-            return self.month_two_layer(month, temperature_k, insolation_w_m2, starts);
+            return self
+                .month_two_layer(month, temperature_k, insolation_w_m2, starts)
+                .0;
         }
         let matrix = self.matrix(&self.step_mass, &self.upwelling_coupling[month]);
         let steps = energy_balance::SUBSTEPS_PER_MONTH;
@@ -1873,6 +1901,31 @@ impl SeaSurfaceModel {
             }
         }
         sum.iter().map(|s| s / steps as f64).collect()
+    }
+
+    /// [`month_recording`](Self::month_recording), which also gives with
+    /// the mixed layer the month's sea-level air temperature of each cell
+    /// (K): the trapezoidal mean of the ends of its sub-steps of the air node
+    /// over the ocean and of the cell on land (module documentation, "The
+    /// mixed layer"; ticket M4-35), and none with a single layer, whose air
+    /// temperature is the cell's. The months of the same record and their
+    /// means, bit for bit.
+    pub(crate) fn month_with_air(
+        &self,
+        month: usize,
+        temperature_k: &mut [f64],
+        insolation_w_m2: &[f64],
+        starts: &mut [Vec<f64>],
+    ) -> (Vec<f64>, Option<Vec<f64>>) {
+        if self.two_layer.is_some() {
+            assert!(month < MONTHS, "a month is 0 to 11, got {month}");
+            energy_balance::check_starts(starts);
+            let (cells, air) = self.month_two_layer(month, temperature_k, insolation_w_m2, starts);
+            (cells, Some(air))
+        } else {
+            let cells = self.month_recording(month, temperature_k, insolation_w_m2, starts);
+            (cells, None)
+        }
     }
 
     /// The warmest annual-mean steady state (K, sea level) with the

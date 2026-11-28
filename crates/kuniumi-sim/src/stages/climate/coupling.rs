@@ -17,8 +17,10 @@
 //!
 //! 1. the monthly circulation ([`CirculationModel::monthly`], ticket M4-03,
 //!    with its thermal anomaly smoothed over 1,000 km) of the monthly
-//!    sea-level temperatures of year `y − 1` (of `start` for `y` = 1), or
-//!    of their relaxation once the loop oscillates (below, "Relaxation");
+//!    sea-level air temperatures of year `y − 1` (of `start` for `y` = 1;
+//!    with a single layer the sea surface's sea-level temperatures, below,
+//!    "The drive"), or of their relaxation once the loop oscillates (below,
+//!    "Relaxation");
 //! 2. the currents of its annual-mean wind stress
 //!    ([`OceanModel::currents`], ticket M4-04), solved once a year, and the
 //!    coastal upwelling of its monthly stress
@@ -61,19 +63,50 @@
 //! the coupling is not damped: the temperatures that drive the
 //! circulation are the year before's own.
 //!
+//! # The drive
+//!
+//! The circulation is made from the sea-level air temperature ("海面気温",
+//! design: 気候モデル / 構成要素, row 気圧帯): with the mixed layer of ticket
+//! M4-12 ([`super::sea_surface`], "The mixed layer") the monthly mean of
+//! the air node above each ocean cell and of the land's temperature at sea
+//! level ([`Coupled::air_temperature_k`]); with a single layer the sea
+//! surface's sea-level temperatures, which are the air's, so that the loop
+//! is that of ticket M4-17 bit for bit (ticket M4-35). The year's largest
+//! residual is that of its air temperatures from those that drove its
+//! circulation (with a single layer and until the loop is relaxed, the
+//! year's change), and the loop settles when both the year's change of
+//! the sea-level temperatures and that residual reach the tolerance.
+//! Made from the sea surface's temperature instead, the coupled loops of 12
+//! corners of the bounds tests and an orbit planet (13,000 km, 2,500 W/m²
+//! and 10 bar without water; 1,500 km, 240-hour days, 2,500 W/m², all ocean
+//! and 10 bar; obliquity 90°, e = 0.99 and 10 bar; 1,000 cells, seed 3) did
+//! not settle within their 100 years with the mixed layer (last change 0.12
+//! to 90 K), all of which settle with one layer: where the air is almost
+//! isothermal (`D` up to 1,000 `D⊕`) and holds its seas only through the
+//! air–sea coupling, the surfaces of corner 85's seas spread from 366–374 K
+//! to 297–383 K, and the circulation turned those contrasts into thermal
+//! highs and lows that moved the upwelling (the feedback of ticket M4-17,
+//! "Convergence"); the air varies on the scale of the atmosphere's
+//! transport. With the air temperature all 135 planets of the bounds tests
+//! settle with the mixed layer at seeds 1, 2 and 3 (with the balance step
+//! of [`super::sea_surface`] on each column's energy; a scratch scan of
+//! ticket M4-35), in 1,658, 1,362 and 1,639 years summed, 11, 9 and 16 of
+//! them relaxed, corner 85 in 10 years, corner 96 in 100, 100 and 99, the
+//! slowest (10 with the single layer's partial years; follow-up M4-38).
+//!
 //! # Relaxation
 //!
 //! The loop is a fixed-point iteration `D_{y+1} = G(D_y)` of the monthly
 //! sea-level temperatures `D_y` that drive the circulation of year `y`
 //! (with the sea surface's own state carried from year to year): `G`
-//! gives the year's temperatures `T_y`, and the loop takes
-//! `D_{y+1} = T_y`. On some planets at the corners of the v1 range it
-//! swings from one year to the next instead of settling (ticket M4-20):
-//! the year's lag between the temperatures and the winds made from them,
-//! with a gain below −1 at the coastal upwelling near the equator, makes
-//! the temperatures alternate between two years, or cycle over three or
-//! four, around a state that exists. From the year after the first year
-//! that *oscillates* the drive is relaxed,
+//! gives the year's temperatures `T_y` (its air temperatures, "The
+//! drive"), and the loop takes `D_{y+1} = T_y`. On some planets at the
+//! corners of the v1 range it swings from one year to the next instead of
+//! settling (ticket M4-20): the year's lag between the temperatures and the
+//! winds made from them, with a gain below −1 at the coastal upwelling near
+//! the equator, makes the temperatures alternate between two years, or
+//! cycle over three or four, around a state that exists. From the year
+//! after the first year that *oscillates* the drive is relaxed,
 //!
 //! ```text
 //! D_{y+1} = D_y + β (T_y − D_y),   β = 1/3 (RELAXATION)
@@ -227,9 +260,15 @@
 //! in 15, 18 and 22 on 10,000 (14, 18 and 22), at seed 1 2.3 × 10⁻⁴ K from
 //! the loop run on to 10⁻⁵ K on 40,000 cells, never relaxed but on 10,000
 //! cells at seed 3, as before; a snowball (Earth at 1,282 W/m², 10,000
-//! cells) in 7 years with 13 partial years (34). Those
-//! that do not settle keep their last year, which [`super::Climate::warnings`]
-//! reports; every value stays finite.
+//! cells) in 7 years with 13 partial years (34). With the mixed layer of
+//! ticket M4-12 (not yet in the Climate stage, ticket M4-37), which runs no
+//! partial years, and the circulation of its air temperature ("The
+//! drive"; ticket M4-35) Earth's loop settles in 21 years on 40,000 cells
+//! and on 10,000, never relaxed, within 8.2 × 10⁻⁵ K of the loop run on to
+//! 10⁻⁵ K on 10,000 cells (28 years on 40,000 cells with the circulation of
+//! the sea surface's temperature, in the prototype of the ticket).
+//! Those that do not settle keep their last year, which
+//! [`super::Climate::warnings`] reports; every value stays finite.
 //!
 //! # Cost
 //!
@@ -274,6 +313,12 @@
 //! only where a cell exceeds it; the two planets of the bounds tests that
 //! it settles run 10 to 79 years instead of all 100.
 //!
+//! The loop on the mixed layer (ticket M4-35) runs more years at more cost
+//! a year: Earth on 10,000 cells 21 years in 21.0 s against the single
+//! layer's 15 in 14.1 s, on 40,000 cells 21 years in 113.6 s against 16 in
+//! 63.9 s (release, this machine, one run at a time, from the energy
+//! balance's state).
+//!
 //! Everything runs sequentially over the cells in index order with IEEE
 //! arithmetic; there is no randomness.
 
@@ -297,9 +342,9 @@ use super::sea_surface::{SeaSurface, SeaSurfaceModel, SeaSurfaceParams, coastal_
 #[derive(Clone, Debug, PartialEq)]
 pub struct Coupled {
     /// The monthly circulation of the last year: that of the monthly
-    /// sea-level temperatures that drove it, those of the year before it
-    /// or, once the loop is relaxed, their relaxation (module
-    /// documentation, "Relaxation").
+    /// sea-level air temperatures that drove it (module documentation, "The
+    /// drive"), those of the year before it or, once the loop is relaxed,
+    /// their relaxation ("Relaxation").
     pub circulation: Circulation,
     /// The currents of the annual-mean wind stress of `circulation`.
     pub currents: OceanCurrents,
@@ -318,6 +363,12 @@ pub struct Coupled {
     /// (module documentation, "Relaxation"); none where the loop did not
     /// oscillate, as on Earth.
     pub relaxed_from_year: Option<u32>,
+    /// The monthly sea-level air temperature of the year of `sea_surface`
+    /// (K, each month and cell; module documentation, "The drive"; ticket
+    /// M4-35): with the mixed layer the air above each ocean cell and the
+    /// land's temperature at sea level, with a single layer the sea
+    /// surface's sea-level temperatures themselves.
+    pub air_temperature_k: [Vec<f64>; MONTHS],
 }
 
 /// `β`, the factor of the relaxation of the temperatures that drive the
@@ -331,8 +382,9 @@ pub const RELAXATION: f64 = 1.0 / 3.0;
 /// `sea_level_m`, ocean where at most the sea level), from the monthly
 /// sea-level temperatures of `start` (the periodic state of the energy
 /// balance without currents, ticket M4-02): the loop of the module
-/// documentation, to [`PERIODIC_TOLERANCE_K`] within [`MAX_YEARS`], relaxed
-/// by [`RELAXATION`] once it oscillates.
+/// documentation with the sea surface of [`SeaSurfaceParams::earth`], to
+/// [`PERIODIC_TOLERANCE_K`] within [`MAX_YEARS`], relaxed by [`RELAXATION`]
+/// once it oscillates.
 ///
 /// # Panics
 ///
@@ -359,6 +411,7 @@ pub fn coupled_sea_surface(
             max_years: MAX_YEARS,
             relaxation: RELAXATION,
         },
+        &SeaSurfaceParams::earth(),
     )
 }
 
@@ -409,8 +462,11 @@ fn replace_residual(
     sum < 0.0
 }
 
-/// [`coupled_sea_surface`] with the controls `control`: to its tolerance
-/// within its years, relaxed by its factor once the loop oscillates.
+/// [`coupled_sea_surface`] with the controls `control` and the sea
+/// surface's parameters `sea` (with the mixed layer of ticket M4-12, or
+/// the single layer of [`SeaSurfaceParams::earth`]; ticket M4-35): to its
+/// tolerance within its years, relaxed by its factor once the loop
+/// oscillates.
 pub(crate) fn coupled_run(
     params: &PlanetParams,
     grid: &SphereGrid,
@@ -418,6 +474,7 @@ pub(crate) fn coupled_run(
     sea_level_m: f64,
     start: &Temperature,
     control: Control,
+    sea: &SeaSurfaceParams,
 ) -> Coupled {
     let balance = EnergyBalance::new(
         &SeaSurfaceParams::energy_balance(params),
@@ -431,7 +488,6 @@ pub(crate) fn coupled_run(
     let ocean_params = OceanParams::for_planet(params);
     let ocean_model = OceanModel::new(&ocean_params, grid, &ocean);
     let circulation_model = CirculationModel::new(&CirculationParams::for_planet(params), grid);
-    let sea = SeaSurfaceParams::earth();
     let insolation = monthly_insolation(params, grid);
     let n = grid.len();
     let areas_sr: Vec<f64> = (0..n as u32).map(|i| grid.area_sr(i)).collect();
@@ -444,7 +500,8 @@ pub(crate) fn coupled_run(
         relaxation > 0.0 && relaxation <= 1.0,
         "the relaxation needs a factor in (0, 1], got {relaxation}"
     );
-    let mut damping = StepDamping::new(n);
+    // Sized by the model's state, a value per node (ticket M4-35).
+    let mut damping: Option<StepDamping> = None;
     let mut extrapolation = Extrapolation::new();
     // The years after an extrapolation whose residuals are not compared.
     let mut digesting = 0;
@@ -454,9 +511,12 @@ pub(crate) fn coupled_run(
     let mut refused = 0;
     // The temperatures at the start of the year's sub-steps, for the step.
     let mut substeps = year_substeps(true);
-    // The state at the end of the year before, and its monthly means.
+    // The state at the end of the year before, its monthly means and, with
+    // the mixed layer, its monthly air temperatures (module documentation,
+    // "The drive").
     let mut state_k: Option<Vec<f64>> = None;
     let mut previous: Option<[Vec<f64>; MONTHS]> = None;
+    let mut previous_air: Option<[Vec<f64>; MONTHS]> = None;
     // The relaxed drive of the year, once the loop is relaxed.
     let mut relaxed: Option<[Vec<f64>; MONTHS]> = None;
     let mut relaxed_from_year = None;
@@ -468,6 +528,7 @@ pub(crate) fn coupled_run(
         years += 1;
         let drive = relaxed
             .as_ref()
+            .or(previous_air.as_ref())
             .or(previous.as_ref())
             .unwrap_or(&start.sea_level_k);
         let circulation = circulation_model.monthly(drive);
@@ -475,11 +536,11 @@ pub(crate) fn coupled_run(
             ocean_model.currents(&annual_wind_stress(&ocean_params, &circulation, drive));
         let stress = monthly_wind_stress(&ocean_params, &circulation, drive);
         let upwelling_m3_s: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
-            coastal_upwelling_m3_s(&sea, &ocean_params, grid, &ocean, &stress[k])
+            coastal_upwelling_m3_s(sea, &ocean_params, grid, &ocean, &stress[k])
         });
         let model = SeaSurfaceModel::new(
             balance.clone(),
-            &sea,
+            sea,
             grid,
             params.radius_m,
             &currents.transport_m3_s,
@@ -491,30 +552,47 @@ pub(crate) fn coupled_run(
             None => model.start(&annual, &insolation),
         };
         let year_start = temperature_k.clone();
+        let mut months_air: [Option<Vec<f64>>; MONTHS] = core::array::from_fn(|_| None);
         let means: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
-            model.step_month(
+            let (cells, air) = model.month_with_air(
                 k,
                 &mut temperature_k,
                 &insolation[k],
                 month_substeps(&mut substeps, k),
-            )
+            );
+            months_air[k] = air;
+            cells
         });
+        // The year's air temperatures with the mixed layer, none with a
+        // single layer, whose air temperatures are its means.
+        let year_air: Option<[Vec<f64>; MONTHS]> = if months_air.iter().all(Option::is_some) {
+            Some(months_air.map(|m| m.expect("every month has its air")))
+        } else {
+            None
+        };
+        let air = year_air.as_ref().unwrap_or(&means);
         let change_k = match &previous {
             None => f64::INFINITY,
             Some(last) => largest_change_k(last, &means),
         };
-        // The largest residual, from the drive: the change itself until the
-        // loop is relaxed, as the drive is then the year before's.
-        let residual_k = if relaxed.is_some() {
-            largest_change_k(drive, &means)
-        } else {
-            change_k
+        // The largest residual, of the year's air temperatures from the
+        // drive (module documentation, "The drive"): the change itself with a
+        // single layer until the loop is relaxed, as the drive is then the
+        // year before's means, bit for bit.
+        let residual_k = match &previous {
+            None => f64::INFINITY,
+            Some(_) => largest_change_k(drive, air),
         };
         let converged = change_k <= tolerance_k && residual_k <= tolerance_k;
         // The final extrapolation of the energy balance's periodic state
         // (`energy_balance`, "The extrapolation"; ticket M4-29).
         let finish = converged && years < max_years && extrapolation.can_finish();
-        let result = |circulation, currents, means: [Vec<f64>; MONTHS], ocean, upwelling_m3_s| {
+        let result = |circulation,
+                      currents,
+                      means: [Vec<f64>; MONTHS],
+                      air_temperature_k,
+                      ocean,
+                      upwelling_m3_s| {
             let surface_k = core::array::from_fn(|k| model.surface_k(&means[k]));
             Coupled {
                 circulation,
@@ -535,6 +613,7 @@ pub(crate) fn coupled_run(
                     upwelling_m3_s,
                 },
                 relaxed_from_year,
+                air_temperature_k,
             }
         };
         if (converged || years >= max_years) && !finish {
@@ -544,7 +623,8 @@ pub(crate) fn coupled_run(
             if let (false, Some(kept)) = (converged, settled.take()) {
                 return kept;
             }
-            return result(circulation, currents, means, ocean, upwelling_m3_s);
+            let air = air.clone();
+            return result(circulation, currents, means, air, ocean, upwelling_m3_s);
         }
         let end = temperature_k.clone();
         model.balance_year(
@@ -554,7 +634,9 @@ pub(crate) fn coupled_run(
             &substeps,
             &insolation,
         );
-        damping.apply(&year_start, &end, &mut temperature_k);
+        damping
+            .get_or_insert_with(|| StepDamping::new(model.state_len()))
+            .apply(&year_start, &end, &mut temperature_k);
         model.partial_years(&annual, (&substeps, &end), &mut temperature_k, &insolation);
         let extrapolated = if !finish {
             extrapolation.apply(&year_start, &mut temperature_k)
@@ -563,6 +645,7 @@ pub(crate) fn coupled_run(
                 circulation,
                 currents,
                 means.clone(),
+                air.clone(),
                 ocean.clone(),
                 upwelling_m3_s,
             ));
@@ -580,12 +663,14 @@ pub(crate) fn coupled_run(
                 circulation,
                 currents,
                 means.clone(),
+                air.clone(),
                 ocean.clone(),
                 upwelling_m3_s,
             ));
             extrapolation.apply(&year_start, &mut temperature_k)
         } else {
-            return result(circulation, currents, means, ocean, upwelling_m3_s);
+            let air = air.clone();
+            return result(circulation, currents, means, air, ocean, upwelling_m3_s);
         };
         state_k = Some(temperature_k);
         // A year that settled, extrapolated by the final extrapolation or
@@ -605,12 +690,12 @@ pub(crate) fn coupled_run(
             match &mut last_residual {
                 None => {
                     let residual = core::array::from_fn(|k| {
-                        means[k].iter().zip(&drive[k]).map(|(t, d)| t - d).collect()
+                        air[k].iter().zip(&drive[k]).map(|(t, d)| t - d).collect()
                     });
                     last_residual = Some((residual, residual_k, false));
                 }
                 Some((residual, last_k, reversed_before)) => {
-                    let reversed = replace_residual(&areas_sr, &means, drive, residual);
+                    let reversed = replace_residual(&areas_sr, air, drive, residual);
                     if oscillates(*last_k, residual_k, reversed, *reversed_before) {
                         relaxed_from_year = Some(years + 1);
                         last_residual = None;
@@ -625,13 +710,14 @@ pub(crate) fn coupled_run(
             core::array::from_fn(|k| {
                 drive[k]
                     .iter()
-                    .zip(&means[k])
+                    .zip(&air[k])
                     .map(|(d, t)| d + relaxation * (t - d))
                     .collect()
             })
         });
         relaxed = next;
         previous = Some(means);
+        previous_air = year_air;
         if extrapolated {
             digesting = EXTRAPOLATION_WAIT_YEARS + 1;
         }

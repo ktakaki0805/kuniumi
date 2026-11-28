@@ -672,7 +672,18 @@ section: every change after which an existing seed produces a different world
   Barsugli & Battisti 1998), `with_mixed_layer`, `has_mixed_layer`;
   `SeaSurfaceModel::state_len`, `air_node`, `state_of`;
   `SeaSurfaceBudget::exchanged_w_m2`. The Climate stage keeps the single
-  layer (M4-35).
+  layer (M4-37).
+- The coupled loop on the mixed layer (`coupling`, "The drive"; M4-35):
+  `Coupled::air_temperature_k`, the monthly sea-level air temperature of
+  the coupled state (the air above each ocean cell with the mixed layer,
+  the sea surface's sea-level temperature with a single layer), from which
+  the loop makes its circulation, its currents' stress and its upwelling.
+  With the mixed layer every planet of the bounds tests settles (1,000
+  cells, seeds 1–3; 12 corners and an orbit planet of 10 bar did not with
+  the circulation of the sea surface's temperature, and corner 112 ran away
+  with the step of M4-12), Earth in 21 years on 40,000 cells with the
+  fronts of M4-12. The Climate stage keeps the single layer (M4-37), whose
+  loop is unchanged bit for bit.
 
 ### Changed
 
@@ -1365,6 +1376,14 @@ section: every change after which an existing seed produces a different world
   before M4-33); a snowball's (Earth at 1,282 W/m², 10,000 cells) Climate
   stage 29.7 → 15.6 s (16.6 s before M4-33); the thin, fast planets keep
   their years.
+- The balance step of the sea surface's mixed layer takes the drift of each
+  ocean cell's column, `a φ(z) [(C − C_air)(y_o − x_o) + C_air (y_a −
+  x_a)] / P`, instead of its surface's drift times the cell's whole heat
+  capacity (`sea_surface`, "The mixed layer"; M4-35), which ran away where
+  the air holds much of the column and lags its sea (corner 112 of the
+  bounds tests, 10 bar at 1.26 m/s²); a periodic state is still a fixed
+  point. Earth's two-layer sea surface keeps its 18 years (its golden value
+  recorded again; no world has the two layers yet).
 
 ### Removed
 

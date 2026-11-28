@@ -9,7 +9,9 @@
 //! matrices are those of the single layer's sub-step with the air nodes
 //! added: the diffusion between the nodes that diffuse (the air nodes and
 //! land), the air–sea coupling `a γ` between each surface node and its air
-//! node, and the upwind advection between the surface nodes.
+//! node, and the upwind advection between the surface nodes. Its balance
+//! step takes the drift of each ocean cell's column (`column_drift`), and
+//! its months the sea-level air temperature too (ticket M4-35).
 
 use kuniumi_math::units::ZERO_CELSIUS_K;
 
@@ -454,17 +456,23 @@ impl SeaSurfaceModel {
     /// the month's sub-step before, as the single layer's
     /// `month_recording`. Returns the month's mean of each cell (the
     /// trapezoidal mean of the ends of its sub-steps; the surface node of an
-    /// ocean cell).
+    /// ocean cell) and the month's sea-level air temperature of each cell,
+    /// the same mean of its diffusing node: the air node over the ocean, the
+    /// cell itself on land (the parent module's "The mixed layer"; ticket
+    /// M4-35).
     pub(super) fn month_two_layer(
         &self,
         month: usize,
         state_k: &mut [f64],
         insolation_w_m2: &[f64],
         starts: &mut [Vec<f64>],
-    ) -> Vec<f64> {
+    ) -> (Vec<f64>, Vec<f64>) {
         let n = self.len();
         let steps = SUBSTEPS_PER_MONTH;
+        let layout = &self.two().layout;
+        let nodes: Vec<usize> = (0..n).map(|i| layout.diffusing(i)).collect();
         let mut sum: Vec<f64> = state_k[..n].iter().map(|t| 0.5 * t).collect();
+        let mut air: Vec<f64> = nodes.iter().map(|&k| 0.5 * state_k[k]).collect();
         let mut system = None;
         let mut previous: Option<Vec<f64>> = None;
         for step in 0..steps {
@@ -488,8 +496,14 @@ impl SeaSurfaceModel {
             for (s, &t) in sum.iter_mut().zip(state_k[..n].iter()) {
                 *s += weight * t;
             }
+            for (s, &k) in air.iter_mut().zip(&nodes) {
+                *s += weight * state_k[k];
+            }
         }
-        sum.iter().map(|s| s / steps as f64).collect()
+        (
+            sum.iter().map(|s| s / steps as f64).collect(),
+            air.iter().map(|s| s / steps as f64).collect(),
+        )
     }
 
     /// The state of the two layers with each cell at `cells_k` (K, one per
@@ -504,9 +518,10 @@ impl SeaSurfaceModel {
     }
 
     /// The balance step of the two layers (the parent module's "The
-    /// periodic state"): the single layer's on the cells, whose annual
-    /// operator is the limit `γ → ∞` of the two layers', and each air node
-    /// shifted by its cell's shift.
+    /// mixed layer"): the single layer's on the cells, whose annual
+    /// operator is the limit `γ → ∞` of the two layers', on the drift of
+    /// each ocean cell's column (`column_drift`; ticket M4-35), and each air
+    /// node shifted by its cell's shift.
     pub(super) fn balance_two_layer(
         &self,
         annual: &Multigrid,
@@ -518,14 +533,49 @@ impl SeaSurfaceModel {
         let two = self.two();
         let n = self.len();
         let cells: Vec<Vec<f64>> = substeps.iter().map(|s| s[..n].to_vec()).collect();
+        let drift = self.column_drift(start, state_k);
         let mut end = state_k[..n].to_vec();
-        self.balance_step(annual, &start[..n], &mut end, &cells, insolation_w_m2);
+        energy_balance::balance_step_from_drift(
+            &self.balance,
+            (annual, false),
+            drift,
+            &mut end,
+            &cells,
+            insolation_w_m2,
+        );
         for i in 0..n {
             if let Some(k) = two.air_of(i) {
                 state_k[k] += end[i] - state_k[i];
             }
             state_k[i] = end[i];
         }
+    }
+
+    /// The weighted drift of the year from the state `start` to `end` (K,
+    /// `n + m` values each) for the balance step (the parent module's "The
+    /// mixed layer"; ticket M4-35): the drift of the energy of each ocean
+    /// cell's column,
+    /// `a φ(z) [(C − C_air)(y_o − x_o) + C_air (y_a − x_a)] / P`, its
+    /// surface node `o` holding the cell's heat capacity `C` less the column
+    /// of air `C_air` and its air node `a` the column, with the cell's
+    /// weight `a φ(z) / P` of the single layer
+    /// ([`EnergyBalance::drift`](super::EnergyBalance)); a land cell's the
+    /// single layer's. Where the air drifts with its sea it is the single
+    /// layer's drift of the cell; at a periodic state it is 0.
+    pub(super) fn column_drift(&self, start: &[f64], end: &[f64]) -> Vec<f64> {
+        let two = self.two();
+        let n = self.len();
+        let c_air = self.balance.params().land_heat_capacity_j_m2_k;
+        let capacities = self.balance.heat_capacity_j_m2_k();
+        let mut drift = self.balance.drift(&start[..n], &end[..n]);
+        for (i, d) in drift.iter_mut().enumerate() {
+            if let Some(k) = two.air_of(i) {
+                let heat =
+                    (capacities[i] - c_air) * (end[i] - start[i]) + c_air * (end[k] - start[k]);
+                *d = self.balance.heat_drift_weight(i) * heat;
+            }
+        }
+        drift
     }
 }
 
