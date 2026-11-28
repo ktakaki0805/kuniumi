@@ -27,10 +27,18 @@
 //!   `golden_fingerprint_of_earth_sea_surface`);
 //!   besides, the periodic state's machinery:
 //!   `the_balance_step_shifts_each_air_node_with_its_cell`,
-//!   `the_two_layers_run_no_partial_years`.
+//!   `the_two_layers_run_no_partial_years` (since ticket M4-38
+//!   `the_two_layers_run_partial_years`).
 //!
 //! Ticket M4-37 (the winter inversion on land only):
 //! `the_winter_inversion_separates_only_the_land_from_its_air`.
+//!
+//! Ticket M4-38 (the partial years of the two layers):
+//! `a_frozen_sub_step_of_two_layers_is_its_whole_sub_step`,
+//! `the_other_cells_answer_the_change_of_the_frozen_seas_air`,
+//! `the_two_layers_run_partial_years`,
+//! `partial_years_keep_the_two_layers_periodic_state`; the sea surface's
+//! `slow_sea_surfaces_reach_a_stable_periodic_state` on the two layers.
 //!
 //! The Earth tests share the runs of `test_worlds` (the Earth-parameter
 //! world of seed 1 with the temperatures of its energy balance alone,
@@ -46,8 +54,8 @@ use kuniumi_world::{PlanetParams, Settings, World};
 use super::super::{SeaSurfaceModel, SeaSurfaceParams, coastal_upwelling_m3_s};
 use super::land_shares;
 use crate::stages::climate::energy_balance::{
-    self, EnergyBalance, EnergyBalanceParams, Seasons, Temperature, largest_difference_k,
-    monthly_temperature,
+    self, EnergyBalance, EnergyBalanceParams, FrozenSeas, FrozenSeasons, FrozenStep, Seasons,
+    Temperature, largest_difference_k, monthly_temperature,
 };
 use crate::stages::climate::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use crate::stages::climate::ocean::{OceanModel, OceanParams, WindStress};
@@ -703,17 +711,323 @@ fn earth_two_2k() -> (World, SeaSurfaceModel, [Vec<f64>; MONTHS]) {
     (world, model, insolation)
 }
 
-#[test]
-fn the_two_layers_run_no_partial_years() {
-    // The partial years of the frozen seas (tickets M4-32 to M4-34) are not
-    // run with the mixed layer (module documentation, "The mixed layer"):
-    // after a year from the warm start of Earth's world on 2,000 cells and
-    // its balance step, with seas under full ice, the next start is left as
-    // it is; the single layer of the same world runs them.
-    let (_, model, insolation) = earth_two_2k();
-    let annual = model.annual_multigrid();
-    let mut t = model.warm_start(&insolation);
+/// The year from the warm start of `model`: the starts of its sub-steps,
+/// its start and its end.
+fn first_year(
+    model: &SeaSurfaceModel,
+    insolation: &[Vec<f64>; MONTHS],
+) -> (Vec<Vec<f64>>, Vec<f64>, Vec<f64>) {
+    let mut t = model.warm_start(insolation);
     let start = t.clone();
+    let mut substeps = energy_balance::year_substeps(true);
+    for (k, q) in insolation.iter().enumerate() {
+        model.month_recording(
+            k,
+            &mut t,
+            q,
+            energy_balance::month_substeps(&mut substeps, k),
+        );
+    }
+    (substeps, start, t)
+}
+
+/// The values of the frozen nodes `frozen` of `values`, in their order.
+fn gather(frozen: &FrozenSeas, values: &[f64]) -> Vec<f64> {
+    frozen.cells().iter().map(|&k| values[k]).collect()
+}
+
+/// The bound of `check_frozen_substep` (K): 10⁻⁵, the precision of the
+/// solves at the air nodes (each to 10⁻¹⁰ of right-hand sides of about
+/// `C T/Δt` ≈ 10⁵ W/m² a row, which leaves an air node, of diagonal
+/// `C_air/Δt + γ`, up to about 10⁻⁵ K off), the bound of the by-hand tests
+/// of ticket M4-12; measured 5.7 × 10⁻⁷ and 1.1 × 10⁻⁶ K (ticket M4-38).
+const FROZEN_STEP_BOUND_K: f64 = 1e-5;
+
+/// The frozen sub-step of the two layers for the seas `mask` (one flag per
+/// cell) from `state` in month `month`, the other nodes at `state` and at
+/// the whole sub-step's end `whole`, against the whole sub-step: within
+/// [`FROZEN_STEP_BOUND_K`] and in the same pieces and states of the water,
+/// from the start's pieces, from the exact end and from a guess 3 K low.
+/// Returns the frozen seas and how many of them were under full ice, open,
+/// upwelling, in another piece at the end than at the start, next to land
+/// whose share of the transport is below 1, and fed by a current from a
+/// cell that is not frozen.
+fn check_frozen_substep(
+    model: &SeaSurfaceModel,
+    insolation: &[Vec<f64>; MONTHS],
+    month: usize,
+    (state, whole): (&[f64], &[f64]),
+    mask: &[bool],
+) -> [usize; 7] {
+    let p = *model.balance().params();
+    let t_fz = model.params().freezing_temperature_k;
+    let n = model.len();
+    let ocean = model.balance().ocean();
+    let u = &model.upwelling_coupling[month];
+    let nodes = <SeaSurfaceModel as FrozenSeasons>::frozen_nodes(model, mask);
+    let frozen = FrozenSeas::new(&nodes);
+    let seas: Vec<usize> = (0..n).filter(|&i| mask[i]).collect();
+    assert_eq!(frozen.len(), 2 * seas.len(), "each sea and its air node");
+    let count = |f: &dyn Fn(usize) -> bool| seas.iter().filter(|&&i| f(i)).count();
+    let neighbours = |i: usize| {
+        (model.offsets[i] as usize..model.offsets[i + 1] as usize)
+            .map(|k| (model.neighbors[k] as usize, model.advection[k]))
+    };
+    let counts = [
+        seas.len(),
+        count(&|i| whole[i] < t_fz),
+        count(&|i| whole[i] >= p.melting_temperature_k),
+        count(&|i| u[i] > 0.0 && whole[i] >= t_fz),
+        count(&|i| p.ocean_piece(state[i]) != p.ocean_piece(whole[i])),
+        count(&|i| {
+            neighbours(i).any(|(j, _)| {
+                !ocean[j]
+                    && model
+                        .balance()
+                        .cell_share(month, j, state[j], insolation[month][j])
+                        < 1.0
+            })
+        }),
+        count(&|i| neighbours(i).any(|(j, q)| q < 0.0 && !mask[j])),
+    ];
+    println!(
+        "{} seas: {} under full ice, {} open, {} upwelling, {} crossing a piece, {} next to \
+         decoupled land, {} fed from other cells",
+        counts[0], counts[1], counts[2], counts[3], counts[4], counts[5], counts[6]
+    );
+    let hierarchy = SeaSurfaceModel::frozen_hierarchy(model, &frozen);
+    let expected = gather(&frozen, whole);
+    let wrong_guess: Vec<f64> = gather(&frozen, state).iter().map(|t| t - 3.0).collect();
+    for guess in [
+        None,
+        Some(expected.as_slice()),
+        Some(wrong_guess.as_slice()),
+    ] {
+        let mut values = gather(&frozen, state);
+        let (iterations, settled) = model.frozen_substep(
+            &frozen,
+            (&hierarchy, &mut None),
+            FrozenStep {
+                month,
+                insolation_w_m2: &insolation[month],
+                around_k: (state, whole),
+                guess,
+            },
+            &mut values,
+        );
+        let difference = largest_difference_k(&values, &expected);
+        println!(
+            "guess {}: {iterations} Newton iterations, settled {settled}, {difference:.2e} K from \
+             the whole sub-step",
+            guess.is_some()
+        );
+        assert!(settled);
+        assert!(difference <= FROZEN_STEP_BOUND_K, "{difference:e}");
+        for (l, &i) in seas.iter().enumerate() {
+            assert_eq!(p.ocean_piece(values[l]), p.ocean_piece(whole[i]), "sea {i}");
+            assert_eq!(values[l] < t_fz, whole[i] < t_fz, "sea {i}");
+        }
+    }
+    counts
+}
+
+#[test]
+fn a_frozen_sub_step_of_two_layers_is_its_whole_sub_step() {
+    // Ticket M4-38, as the single layer's
+    // `a_frozen_sub_step_of_the_sea_surface_is_its_whole_sub_step`: with the
+    // other nodes at the start and the end that the whole sub-step gives
+    // them, the frozen sub-step of the two layers is the whole sub-step's
+    // block system restricted to the rows of the frozen seas' surface and
+    // air nodes, so its solution is the whole sub-step's there. Earth's
+    // world on 2,000 cells with the mixed layer, three months from the warm
+    // start, then the first sub-step of the next. Two sets of seas: every
+    // ocean cell below T_m at the start and their ocean neighbours, so that
+    // water under full ice, in the ramp and open flows between them and from
+    // other cells, some of them upwell and the return of their heat is the
+    // rank-one term, and their air diffuses towards land whose share of the
+    // transport is below 1; and the ocean cells at or above T_fz next to a
+    // sea below it, so that water flows in from other cells under full ice.
+    // Each within 10⁻⁵ K (`FROZEN_STEP_BOUND_K`), from the start's
+    // pieces, from the exact end and from a guess 3 K low, the same pieces
+    // and states of the water settled; the reference is the model's own
+    // sub-step.
+    let (world, model, insolation) = earth_two_2k();
+    let p = *model.balance().params();
+    let t_fz = model.params().freezing_temperature_k;
+    let n = model.len();
+    let ocean = model.balance().ocean().to_vec();
+    let mut state = model.warm_start(&insolation);
+    let month = 3;
+    for (k, q) in insolation.iter().enumerate().take(month) {
+        model.month(k, &mut state, q);
+    }
+    let mut whole = state.clone();
+    let budget = model.substep(month, &mut whole, &insolation[month]);
+    assert!(budget.settled && budget.solve.converged());
+    let next_to = |i: usize, set: &[bool]| {
+        world
+            .grid
+            .neighbors(i as u32)
+            .iter()
+            .any(|&j| set[j as usize])
+    };
+    let cold: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && state[i] < p.melting_temperature_k)
+        .collect();
+    let around_the_cold: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && (cold[i] || next_to(i, &cold)))
+        .collect();
+    let [_, iced, open, upwelling, crossed, decoupled, fed] = check_frozen_substep(
+        &model,
+        &insolation,
+        month,
+        (&state, &whole),
+        &around_the_cold,
+    );
+    assert!(iced > 10 && open > 10 && upwelling > 0 && crossed > 0);
+    assert!(decoupled > 0 && fed > 0);
+    let below: Vec<bool> = (0..n).map(|i| ocean[i] && state[i] < t_fz).collect();
+    let the_edge: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && !below[i] && next_to(i, &below))
+        .collect();
+    let [seas, ..] = check_frozen_substep(&model, &insolation, month, (&state, &whole), &the_edge);
+    assert!(seas > 10);
+}
+
+#[test]
+fn the_other_cells_answer_the_change_of_the_frozen_seas_air() {
+    // Ticket M4-38 (module documentation, "The mixed layer"): after the
+    // frozen seas' annual means change, the other cells answer the change of
+    // their air nodes through the single layer's annual operator, as the
+    // single layer's `frozen_answer` answers a change of its cells, and each
+    // air node is shifted with its cell. Earth's world on 2,000 cells with
+    // the mixed layer, the seas under full ice in a year from its warm
+    // start: a change of 1 K at their air nodes and of 0.5 K at their
+    // surfaces gives every cell the single layer's answer to 1 K at the
+    // frozen seas, bit for bit, every air node its cell's, and 0 at the
+    // frozen nodes; a change of the surfaces alone moves no node.
+    let (_, model, insolation) = earth_two_2k();
+    let n = model.len();
+    let (substeps, _, end) = first_year(&model, &insolation);
+    let mask = model.balance().frozen_seas(&end, &substeps);
+    let count = mask.iter().filter(|&&f| f).count();
+    assert!(count > 20, "{count} frozen seas");
+    let nodes = <SeaSurfaceModel as FrozenSeasons>::frozen_nodes(&model, &mask);
+    let annual = model.annual_multigrid();
+    let others = energy_balance::without_held(annual.matrix(), &mask);
+    let change: Vec<f64> = (0..model.state_len())
+        .map(|k| match (nodes[k], k < n) {
+            (true, true) => 0.5,
+            (true, false) => 1.0,
+            (false, _) => 0.0,
+        })
+        .collect();
+    let answer =
+        <SeaSurfaceModel as FrozenSeasons>::answer(&model, (&others, &annual), &mask, &change);
+    let ones: Vec<f64> = mask.iter().map(|&f| if f { 1.0 } else { 0.0 }).collect();
+    let cells = energy_balance::frozen_answer(&model, (&others, &annual), &mask, &ones);
+    assert_eq!(answer.len(), model.state_len());
+    let mut largest = 0.0_f64;
+    for i in 0..n {
+        assert_eq!(answer[i].to_bits(), cells[i].to_bits(), "cell {i}");
+        if let Some(k) = model.air_node(i) {
+            assert_eq!(answer[k].to_bits(), cells[i].to_bits(), "air of {i}");
+        }
+        if mask[i] {
+            assert_eq!(answer[i].to_bits(), 0.0_f64.to_bits(), "cell {i}");
+        }
+        largest = largest.max(answer[i]);
+    }
+    println!("{count} frozen seas; the others' answer up to {largest:.3} K");
+    assert!(largest > 0.1);
+    let surfaces: Vec<f64> = (0..model.state_len())
+        .map(|k| if nodes[k] && k < n { 1.0 } else { 0.0 })
+        .collect();
+    let none =
+        <SeaSurfaceModel as FrozenSeasons>::answer(&model, (&others, &annual), &mask, &surfaces);
+    assert!(none.iter().all(|&a| a == 0.0));
+}
+
+#[test]
+fn the_two_layers_run_partial_years() {
+    // Ticket M4-38 (module documentation, "The mixed layer"; until then the
+    // two layers ran none, `the_two_layers_run_no_partial_years`): after a
+    // year from the warm start of Earth's world on 2,000 cells and its
+    // balance step, the seas under full ice run partial years with their air
+    // nodes; every other node keeps the shift of its step and its answer,
+    // each air node of an open sea moved as its cell (within 10⁻⁹ K: the
+    // same shifts added to other ends), and the frozen nodes start from the
+    // end of their last partial year.
+    let (_, model, insolation) = earth_two_2k();
+    let n = model.len();
+    let annual = model.annual_multigrid();
+    let (substeps, start, end) = first_year(&model, &insolation);
+    let mut t = end.clone();
+    <SeaSurfaceModel as Seasons>::balance_year(
+        &model,
+        &annual,
+        &start,
+        &mut t,
+        &substeps,
+        &insolation,
+    );
+    let mask = model.balance().frozen_seas(&end, &substeps);
+    let frozen = mask.iter().filter(|&&f| f).count();
+    let stepped = t.clone();
+    let years = <SeaSurfaceModel as Seasons>::partial_years(
+        &model,
+        &annual,
+        (&substeps, &end),
+        &mut t,
+        &insolation,
+    );
+    let (mut moved_seas, mut moved_air, mut answered, mut largest) = (0, 0, 0, 0.0_f64);
+    for i in 0..n {
+        let k = model.air_node(i);
+        let shift = t[i] - stepped[i];
+        if mask[i] {
+            let k = k.expect("a sea");
+            moved_seas += usize::from(t[i].to_bits() != stepped[i].to_bits());
+            moved_air += usize::from(t[k].to_bits() != stepped[k].to_bits());
+        } else {
+            answered += usize::from(shift != 0.0);
+            largest = largest.max(shift.abs());
+            if let Some(k) = k {
+                let air = t[k] - stepped[k];
+                assert!(
+                    (air - shift).abs() <= 1e-9,
+                    "air of {i}: {air} against {shift}"
+                );
+            }
+        }
+    }
+    println!(
+        "{frozen} frozen seas, {years} partial years: {moved_seas} seas and {moved_air} of their \
+         air nodes moved; {answered} other cells answered, by up to {largest:.3} K"
+    );
+    assert!(frozen > 20);
+    assert!(years > 1);
+    assert!(moved_seas > frozen / 2 && moved_air > frozen / 2);
+    assert!(answered > 0 && largest > 0.01);
+}
+
+#[test]
+fn partial_years_keep_the_two_layers_periodic_state() {
+    // Ticket M4-38, as the single layer's
+    // `partial_years_keep_the_sea_surface_s_periodic_state`: at a periodic
+    // state the frozen nodes' partial year is their year and the other
+    // nodes' answer 0, so the partial years stop after one and leave the
+    // next start where the year ends. Earth's world on 2,000 cells with the
+    // mixed layer run to 10⁻⁵ K (the years' changes of the two layers stop
+    // falling at about 10⁻⁶ K, the precision of the solves at the air nodes;
+    // ticket M4-12), its last year again from its start, its balance step,
+    // then the partial years: one, every node within 10⁻⁵ K of the year's
+    // end (measured 1.0 × 10⁻⁶ K, 243 frozen seas).
+    let (_, model, insolation) = earth_two_2k();
+    let (state, start) = energy_balance::periodic_run(&model, &insolation, None, true, 1e-5, 1_000);
+    assert!(state.converged);
+    let annual = model.annual_multigrid();
+    let mut t = start.clone();
     let mut substeps = energy_balance::year_substeps(true);
     for (k, q) in insolation.iter().enumerate() {
         model.month_recording(
@@ -738,7 +1052,6 @@ fn the_two_layers_run_no_partial_years() {
         .iter()
         .filter(|&&f| f)
         .count();
-    let stepped = t.clone();
     let years = <SeaSurfaceModel as Seasons>::partial_years(
         &model,
         &annual,
@@ -746,37 +1059,15 @@ fn the_two_layers_run_no_partial_years() {
         &mut t,
         &insolation,
     );
-    println!("{frozen} frozen seas, {years} partial years");
+    let moved = largest_difference_k(&end, &t);
+    println!(
+        "{} years to 10⁻⁵ K; {frozen} frozen seas, {years} partial years, the next start within \
+         {moved:.2e} K of the year's end",
+        state.years
+    );
     assert!(frozen > 20);
-    assert_eq!(years, 0);
-    assert_eq!(t, stepped);
-    // The single layer of the same world runs them.
-    let params = PlanetParams::earth();
-    let (single, _) = sea_of(
-        &params,
-        &world_of(&params, 2_000),
-        &SeaSurfaceParams::single_layer(),
-    );
-    let annual = single.annual_multigrid();
-    let mut t = single.warm_start(&insolation);
-    let mut substeps = energy_balance::year_substeps(true);
-    for (k, q) in insolation.iter().enumerate() {
-        single.month_recording(
-            k,
-            &mut t,
-            q,
-            energy_balance::month_substeps(&mut substeps, k),
-        );
-    }
-    let end = t.clone();
-    let years = <SeaSurfaceModel as Seasons>::partial_years(
-        &single,
-        &annual,
-        (&substeps, &end),
-        &mut t,
-        &insolation,
-    );
-    assert!(years > 0);
+    assert_eq!(years, 1);
+    assert!(moved <= 1e-5, "{moved:e}");
 }
 
 #[test]

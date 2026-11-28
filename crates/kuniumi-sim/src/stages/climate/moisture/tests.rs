@@ -2116,4 +2116,8 @@ fn golden_fingerprint_of_earth_moisture() {
 /// winter inversion on land only, `A` and `D` fitted again and the gust
 /// speed lowered to 1.5 m/s; world-breaking; was 0x4DF4_C432_23A0_8ADE)
 /// after the other tests passed and the maps of out/M4-37 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xDE41_3D3B_6D3A_D350;
+/// Recorded again in ticket M4-38 (the partial years of the two layers'
+/// frozen seas in the coupled loop whose temperatures and winds drive it;
+/// world-breaking; was 0xDE41_3D3B_6D3A_D350) after the other tests passed
+/// and the maps of out/M4-38 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x93DC_0DA0_6005_9447;

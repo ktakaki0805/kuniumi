@@ -158,6 +158,7 @@ parallel with later milestones.
 | [M4-35](M4-35-climate-mixed-layer.md) | The coupled loop on the mixed layer | M4-12 |
 | [M4-37](M4-37-climate-stage-mixed-layer.md) | The Climate stage on the mixed layer | M4-35 |
 | [M4-38](M4-38-mixed-layer-frozen-seas.md) | The frozen seas of the mixed layer on thin, fast and cold planets | M4-37 |
+| [M4-39](M4-39-partial-years-safeguard.md) | Partial years that do not settle | M4-38 |
 | [M4-36](M4-36-cold-tongue.md) | The cold tongue: Ekman overturning and equatorial upwelling | M4-37 |
 | [M4-13](M4-13-latent-heat.md) | Latent heat: evaporation paid by the energy balance | M4-06 |
 | [M4-18](M4-18-climate-maps.md) | Climate maps on shared scales | M4-07 |

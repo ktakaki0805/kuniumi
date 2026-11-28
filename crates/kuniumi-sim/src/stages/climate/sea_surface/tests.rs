@@ -62,6 +62,10 @@
 //! the frozen polar ocean, the extreme planets and the golden fingerprint)
 //! on the mixed layer, merged with their duplicates of ticket M4-12.
 //!
+//! Ticket M4-38 (the partial years of the two layers): criterion 1,
+//! `slow_sea_surfaces_reach_a_stable_periodic_state` on the mixed layer
+//! again; the two layers' own machinery in `two_layer/tests.rs`.
+//!
 //! The Earth tests share one run of the Earth-parameter world of seed 1
 //! with its M4-02 temperatures, M4-03 winds and M4-04 currents: 40,000
 //! cells in release builds, the world of the calibration (about half a
@@ -2033,11 +2037,12 @@ fn the_frozen_polar_ocean_swings_as_observed() {
 fn earth_converges_to_a_periodic_state() {
     // Criterion 3: periodic within 40 years (prototype: 12 years on 40,000
     // cells, 9 on 10,000), every temperature finite and positive. Since
-    // ticket M4-37 on the mixed layer, which runs no partial years (merged
+    // ticket M4-37 on the mixed layer, which ran no partial years (merged
     // with ticket M4-12's `earth_with_a_mixed_layer_converges`: 18 years on
     // 40,000 and on 10,000 cells there; since the winter inversion on land
     // only and the `A` and `D` of ticket M4-37 21 and 18, the single layer
-    // 15 and 14, printed).
+    // 15 and 14, printed); with the partial years of the two layers (ticket
+    // M4-38) 16 and 16.
     let t = &earth_sea_reference().temperature;
     let single = &earth_single_sea_reference().temperature;
     println!(
@@ -2250,11 +2255,16 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
     // 30 years without the step moving it by 9.2 × 10⁻⁵ K (seeds 2 and 3:
     // 19 and 28 years); Earth at 1,282 W/m² 7 years on 10,000 cells and on
     // 2,000, 60° on 2,000 cells 10 (the prototype of the ticket). Since the
-    // mixed layer of ticket M4-37, which runs no partial years, the test runs
+    // mixed layer of ticket M4-37, which ran no partial years, the test ran
     // the single layer (the owner's limit: the mixed layer's 60° planet on
-    // 10,000 cells takes 61 years from its warm start; follow-up M4-38);
-    // with the `A` and `D` of ticket M4-37 Earth at 1,282 W/m² takes 7 years
-    // and the 60° planet 25 on 10,000 cells and 11 on 2,000.
+    // 10,000 cells took 61 years from its warm start); with the `A` and `D`
+    // of ticket M4-37 Earth at 1,282 W/m² took 7 years and the 60° planet 25
+    // on 10,000 cells and 11 on 2,000. Since the partial years of the two
+    // layers (ticket M4-38) the test runs the mixed layer, the stage's sea
+    // surface: Earth at 1,282 W/m² in 6 years and the 60° planet in 19 on
+    // 10,000 cells (61 without them, 30 years without the step moving it by
+    // 2.0 × 10⁻⁴ K) and 10 on 2,000 (23); in debug builds, on 2,000 cells, 6
+    // and 10.
     let cells = if cfg!(debug_assertions) {
         2_000
     } else {
@@ -2297,7 +2307,7 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
             grid,
             (heights, world.sea_level_m),
             &temperature,
-            &SeaSurfaceParams::single_layer(),
+            &SeaSurfaceParams::earth(),
         );
         let insolation = monthly_insolation(params, grid);
         let (t, start) = energy_balance::periodic_run(
@@ -2793,4 +2803,7 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// it replaces ticket M4-12's `golden_fingerprint_of_earth_two_layer_sea_surface`,
 /// 0x5B95_BF81_9CD4_D872, the same run before ticket M4-37) after the other
 /// tests passed and the maps of out/M4-37 were viewed (18 years).
-const GOLDEN_FINGERPRINT: u64 = 0x2026_03CF_9952_5146;
+/// Recorded again in ticket M4-38 (the partial years of the two layers'
+/// frozen seas; world-breaking; was 0x2026_03CF_9952_5146) after the other
+/// tests passed and the maps of out/M4-38 were viewed (16 years).
+const GOLDEN_FINGERPRINT: u64 = 0xC7D4_A244_64E6_D59D;

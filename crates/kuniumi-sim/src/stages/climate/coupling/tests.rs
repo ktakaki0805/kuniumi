@@ -137,9 +137,9 @@ fn earth_reaches_its_coupled_periodic_state() {
     // on 40,000 cells, 11 on 10,000; the sea surface alone takes 7; since
     // the sea ice of ticket M4-11 17 and 16, since the sea's ramp and the
     // winter inversion of ticket M4-28 22 on 40,000 cells; with the mixed
-    // layer of ticket M4-37 23 on 40,000 cells and 22 on 10,000), every value
-    // finite, the temperatures
-    // positive, the currents 0 on land.
+    // layer of ticket M4-37 23 on 40,000 cells and 22 on 10,000; with its
+    // partial years, ticket M4-38, 19 and 16), every value finite, the
+    // temperatures positive, the currents 0 on land.
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let t = &coupled.sea_surface.temperature;
@@ -195,7 +195,11 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     // test so): to 10⁻⁵ K in 31 years (23 to 10⁻³ K), 7.4 × 10⁻⁵ K away,
     // the air 8.8 × 10⁻⁶ K, the winds of the air temperatures
     // 4.3 × 10⁻⁶ m/s from the returned winds, the transports 1.2 × 10⁻⁸ of
-    // their largest from the returned ones.
+    // their largest from the returned ones. With the partial years of the
+    // two layers' frozen seas (ticket M4-38), whose fixed points are the
+    // loop's own, to 10⁻⁵ K in 25 years (19 to 10⁻³ K), 4.3 × 10⁻⁵ K away,
+    // the air 6.1 × 10⁻⁶ K, the winds 1.3 × 10⁻⁵ m/s, the transports
+    // 8.7 × 10⁻⁸ of their largest.
     if cfg!(debug_assertions) {
         return;
     }
@@ -457,7 +461,13 @@ fn a_loop_that_settled_is_not_undone_by_its_final_extrapolation() {
     // it settles in year 3 (a change of 7.6 × 10⁻⁴ K), changes by
     // 2.9 × 10⁻³ K in year 4 after its final extrapolation and settles again
     // in year 5 (a scratch scan of ticket M4-37 over the bounds tests'
-    // planets); cut at 4 years it returns year 3.
+    // planets); cut at 4 years it returned year 3. Since the partial years of
+    // the two layers' frozen seas (ticket M4-38; its seas, the cells at the
+    // sea level, freeze) it settles in year 4 (5.8 × 10⁻⁴ K), changes by
+    // 4.6 × 10⁻³ K in year 5 after its final extrapolation and settles again
+    // in year 6 (2.0 × 10⁻⁵ K; a scratch trace of the ticket); cut at 5 years
+    // it returns year 4, which the loop without the kept year (a scratch
+    // copy) does not: it returns year 5, unsettled.
     let params = bounds_corner(70);
     let settings = Settings {
         cells: 1_000,
@@ -482,18 +492,18 @@ fn a_loop_that_settled_is_not_undone_by_its_final_extrapolation() {
             &SeaSurfaceParams::earth(),
         )
     };
-    let cut = run(4);
+    let cut = run(5);
     let t = &cut.sea_surface.temperature;
     println!(
-        "cut at 4: {} years, change {:e} K, converged {}",
+        "cut at 5: {} years, change {:e} K, converged {}",
         t.years, t.change_k, t.converged
     );
     assert!(t.converged);
-    assert_eq!(t.years, 3);
-    assert!(cut == run(3));
+    assert_eq!(t.years, 4);
+    assert!(cut == run(4));
     let whole = run(MAX_YEARS);
     assert!(whole.sea_surface.temperature.converged);
-    assert_eq!(whole.sea_surface.temperature.years, 5);
+    assert_eq!(whole.sea_surface.temperature.years, 6);
 }
 
 #[test]
@@ -518,7 +528,20 @@ fn an_extrapolation_is_not_taken_for_an_oscillation() {
     // year 19 settles at a change of 1.3 × 10⁻⁴ K, its final extrapolation
     // is refused, and year 20 settles at 8.4 × 10⁻⁵ K (a scratch trace of
     // the ticket, with the pause and without).
-    let params = PlanetParams::earth();
+    // Since the partial years of the two layers' frozen seas (ticket M4-38)
+    // Earth's loop on those cells extrapolates in year 11 and settles in 16
+    // years unrelaxed with the pause and without it, and of the bounds tests'
+    // planets on 1,000 cells at seeds 1 to 3 only corner 70 at seed 3
+    // (1,500 km, the gravity of the largest bulk density, 240-hour days, a
+    // 90-day year, 400 W/m², no water, 10 bar; also
+    // `a_loop_that_settled_is_not_undone_by_its_final_extrapolation`)
+    // relaxes without the pause (a scratch scan of the ticket's traces with
+    // the pause and without): its year 4 settles at a change of
+    // 5.8 × 10⁻⁴ K and is extrapolated by the final extrapolation; year 5,
+    // the jump, changes by 4.6 × 10⁻³ K, more than year 4 and reversing,
+    // which without the pause relaxed the loop from year 6 (10 years); with
+    // it the loop settles unrelaxed in year 6 (2.0 × 10⁻⁵ K).
+    let params = bounds_corner(70);
     let settings = Settings {
         cells: 1_000,
         allow_partial: true,
@@ -535,7 +558,7 @@ fn an_extrapolation_is_not_taken_for_an_oscillation() {
     );
     assert!(t.converged);
     assert_eq!(coupled.relaxed_from_year, None);
-    assert_eq!(t.years, 20);
+    assert_eq!(t.years, 6);
 }
 
 /// The planet of the relaxed loop's tests: corner 27 of the bounds tests of
@@ -666,7 +689,11 @@ fn golden_fingerprint_of_a_relaxed_loop() {
 /// corner 27 instead of corner 83, whose loop no longer needs the
 /// relaxation; world-breaking; was 0x4DCC_4BCA_7AF2_6A30) after the other
 /// tests passed and the maps of out/M4-37 were viewed.
-const RELAXED_GOLDEN_FINGERPRINT: u64 = 0x0FB2_1CE6_D9E7_D64E;
+/// Recorded again in ticket M4-38 (the partial years of the two layers'
+/// frozen seas: some of corner 27's seas freeze in the winters of its
+/// 10-year orbit; world-breaking; was 0x0FB2_1CE6_D9E7_D64E) after the other
+/// tests passed and the maps of out/M4-38 were viewed (49 years, as before).
+const RELAXED_GOLDEN_FINGERPRINT: u64 = 0x6126_59CF_912A_370E;
 
 #[test]
 fn an_oscillating_loop_settles_relaxed() {
@@ -728,7 +755,11 @@ fn an_oscillating_loop_settles_relaxed() {
     // 48 settles, is extrapolated by the final extrapolation, and year 49
     // settles with a change of 2.0 × 10⁻⁴ K and a residual of
     // 6.16 × 10⁻⁴ K, the residual (corner 83's was 9.166305467829261e-4).
-    assert_eq!(t.change_k.to_bits(), 6.163867959685376e-4_f64.to_bits());
+    // Recorded again in ticket M4-38 from the test's run: the partial years
+    // of the two layers' frozen seas (some of its seas, the cells at the sea
+    // level, freeze in the winters of its 10-year orbit) move it by
+    // 1.1 × 10⁻⁸ K, in the same years (was 6.163867959685376e-4).
+    assert_eq!(t.change_k.to_bits(), 6.163754171097935e-4_f64.to_bits());
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
         assert!(month.iter().all(|v| v.is_finite() && *v > 0.0));
     }
@@ -1081,6 +1112,23 @@ fn assert_settled(name: &str, coupled: &Coupled, years: u32) -> u32 {
 }
 
 #[test]
+fn a_frozen_thick_planet_settles_with_the_partial_years() {
+    // Ticket M4-38, criterion 1: corner 96 of the bounds tests (1,500 km,
+    // the gravity of the smallest bulk density, 8-hour days, a 90-day year,
+    // 400 W/m², all ocean, 10 bar), whose sea freezes over entirely and
+    // whose heat lies in its column of air of 10 bar over the ice, which the
+    // balance step holds: without the partial years of the two layers' frozen
+    // seas its loop took 89 years on the 1,000 cells of the bounds tests
+    // (seed 3; 90 and 90 at seeds 1 and 2), at the edge of `MAX_YEARS`; with
+    // them, their slow mode (ticket M4-34) taking the partial years left at
+    // once, 8 (8 and 10 at seeds 1 and 2; a scratch scan of the ticket).
+    // Within 20 years, never relaxed.
+    let coupled = bounds_loop(&bounds_corner(96), &SeaSurfaceParams::earth());
+    assert_settled("corner 96", &coupled, 20);
+    assert_eq!(coupled.relaxed_from_year, None);
+}
+
+#[test]
 fn a_thick_atmosphere_steps_on_its_column() {
     // Ticket M4-35, criterion 1: corner 112 of the bounds tests (1,500 km,
     // the gravity of the smallest bulk density, 1.26 m/s², 8-hour days, a
@@ -1183,7 +1231,8 @@ fn earth_s_coupled_loop_on_the_mixed_layer() {
     // shared run `earth_coupled_reference`), 40,000 cells in release builds
     // and 10,000 in debug builds: periodic within 40 years, never relaxed
     // (measured 21 and 21 years with the single layer's `A` and `D` and the
-    // winter inversion's shares at sea; since ticket M4-37 23 and 22; the
+    // winter inversion's shares at sea; since ticket M4-37 23 and 22; with
+    // the partial years of the two layers, ticket M4-38, 19 and 16; the
     // single layer 15 and 14); the
     // air temperature that of the land on land, bit for bit, and over the
     // sea that of the air above it, which differs from the sea surface's; the
@@ -1200,7 +1249,8 @@ fn earth_s_coupled_loop_on_the_mixed_layer() {
     // (measured on 40,000 cells: −2.21, −3.38, +2.60 and +5.32 K; the single
     // layer's coupled state −0.80, −1.37, +0.82 and +3.00 K; since ticket
     // M4-37 −2.20, −3.33, +2.47 and +5.11 K, and −2.06, −3.39, +2.87 and
-    // +7.41 K on 10,000 cells). Its calibration is printed (the targets are
+    // +7.41 K on 10,000 cells; the same on 40,000 cells to the printed
+    // digits since ticket M4-38). Its calibration is printed (the targets are
     // `earth_is_calibrated_with_its_coupled_climate`'s; measured with the
     // single layer's `A` and `D` and the winter inversion's shares at sea:
     // 288.310 K, `P₂` −28.544 K, the worst 10° band 4.67 K from North &
@@ -1292,4 +1342,7 @@ fn golden_fingerprint_of_the_coupled_mixed_layer() {
 /// inversion on land only, `A` and `D` fitted again; world-breaking; was
 /// 0x698F_EC19_B6C0_720D) after the other tests passed and the maps of
 /// out/M4-37 were viewed (22 years).
-const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0xDBCC_74AA_99D7_A3E5;
+/// Recorded again in ticket M4-38 (the partial years of the two layers'
+/// frozen seas; world-breaking; was 0xDBCC_74AA_99D7_A3E5) after the other
+/// tests passed and the maps of out/M4-38 were viewed (16 years).
+const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x59F5_9DA0_437B_7264;

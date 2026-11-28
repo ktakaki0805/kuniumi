@@ -39,7 +39,8 @@
 //!    M4-15 with this year's model, its damping, the partial years of the
 //!    model's frozen seas (tickets M4-32 and M4-33; [`super::sea_surface`],
 //!    "The periodic state"; those left taken at once along their slow mode,
-//!    ticket M4-34) and the extrapolation of the year's change of
+//!    ticket M4-34; with the mixed layer, its frozen seas and their air,
+//!    ticket M4-38) and the extrapolation of the year's change of
 //!    ticket M4-29, as in the periodic state of the energy balance
 //!    ([`super::energy_balance`], "The periodic state", "The partial years"
 //!    and "The extrapolation"), and year `y + 1`. The first year that
@@ -93,11 +94,19 @@
 //! of [`super::sea_surface`] on each column's energy; a scratch scan of
 //! ticket M4-35), in 1,658, 1,362 and 1,639 years summed, 11, 9 and 16 of
 //! them relaxed, corner 85 in 10 years, corner 96 in 100, 100 and 99, the
-//! slowest (10 with the single layer's partial years; follow-up M4-38).
+//! slowest (10 with the single layer's partial years; ticket M4-38, below).
 //! With the winter inversion on land only and the `A` and `D` of ticket
 //! M4-37 they settle in 1,686, 1,333 and 1,679 years summed, 12, 7 and 17
 //! of them relaxed, corner 85 in 10 years at seed 3, corner 96 in 90, 90
-//! and 89 (a scratch scan of ticket M4-37).
+//! and 89 (a scratch scan of ticket M4-37). With the partial years of the
+//! two layers' frozen seas (ticket M4-38; [`super::sea_surface`], "The
+//! mixed layer") in 1,479, 1,239 and 1,492 years summed, 11, 10 and 16 of
+//! them relaxed, corner 96 in 8, 10 and 8 years, the slowest corner 16 in
+//! 77 at seed 1, orbit 0 in 58 at seed 2 and corner 19 in 71 at seed 3; at
+//! seed 2 corners 49 and 51 and orbit 2 (Earth with obliquity 180°) now
+//! relax and take 33, 43 and 27 years (17, 25 and 13) (a scratch scan of the
+//! ticket). Off the bounds tests' planets corner 48 at obliquity 0° no
+//! longer settles at most seeds (`super::sea_surface`, "Limitations").
 //!
 //! # Relaxation
 //!
@@ -275,7 +284,11 @@
 //! inversion on land only and `A` and `D` fitted again, in 23 years on
 //! 40,000 cells and 22 on 10,000, never relaxed, 7.4 × 10⁻⁵ K from the
 //! loop run on to 10⁻⁵ K (31 years) on 40,000 cells, and in 22, 20 and 20
-//! years on the 1,000 cells of seeds 1 to 3.
+//! years on the 1,000 cells of seeds 1 to 3. With the partial years of the
+//! two layers' frozen seas (ticket M4-38) in 19 years on 40,000 cells and
+//! 16 on 10,000, never relaxed, 4.3 × 10⁻⁵ K from the loop run on to
+//! 10⁻⁵ K (25 years) on 40,000 cells, and in 15, 14 and 16 years on the
+//! 1,000 cells of seeds 1 to 3.
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!
@@ -329,7 +342,10 @@
 //! balance's state). In the Climate stage (ticket M4-37) Earth's loop runs
 //! 22, 23 and 23 years on 10,000, 40,000 and 160,000 cells (15, 16 and 18
 //! with the single layer), and the stage takes 1.35, 1.53 and 1.79 times as
-//! long ([`super`], "Cost").
+//! long ([`super`], "Cost"). With the partial years of its frozen seas
+//! (ticket M4-38) the loop runs 16, 19 and 19 years, and the partial years
+//! cost about what the fewer years save: the stage takes 0.96, 1.02 and
+//! 1.03 times as long as before them.
 //!
 //! Everything runs sequentially over the cells in index order with IEEE
 //! arithmetic; there is no randomness.

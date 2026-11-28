@@ -1415,6 +1415,32 @@ section: every change after which an existing seed produces a different world
   frozen ocean's warmest month is +1.5 °C (+0.5 °C); the tests of the
   single layer's machinery take `single_layer()`, and those of M4-05 and
   M4-12 on Earth's sea surface, now the same model, are merged.
+- M4-38: the sea surface's mixed layer runs the partial years of its frozen
+  seas (M4-32 to M4-34), which it did not since M4-12: each such sea's
+  surface and the air above it run them together, the other nodes held on
+  their stepped cycle, and after each the other cells answer the change of
+  the frozen seas' air through the single layer's annual operator, each air
+  node shifted with its cell (M4-12 had answered the change of their
+  surfaces, which moved the ice edge a cell a partial year and left Earth
+  unsettled). `run_partial_years` runs on the nodes of a model's state
+  (`FrozenSeasons::frozen_nodes` and `answer`), the energy balance and the
+  single layer unchanged bit for bit. 8-hour days at 0.1 bar and 60° on
+  10,000 cells settle in 19 years from the sea surface's warm start (61),
+  Earth's sea surface in 16 years on 40,000 cells (21) and the stage's
+  coupled loop in 19 (23), within its tolerance of the same state; corner 96
+  of the bounds tests in 8 to 10 years (89 to 90) and the bounds planets in
+  about a tenth fewer years summed. Limitations, accepted with the owner: as
+  the single layer's, the partial years may stop on another stable periodic
+  state with a few more seas open along the ice edge (the 60° planet: 4 to
+  15 of about 7,000 seas), and corner 48 at obliquity 0° (off the bounds
+  tests), whose loop settled without them, no longer settles within 100
+  years at 17 of 24 seeds and eccentricities (follow-up M4-39), while corner
+  96 at obliquity 0° and e = 0.6, which settled at none of seeds 1 to 8,
+  settles at all of them. The CLI's warnings test takes corner 48 at
+  obliquity 90° (seed 7), whose loop does not settle before or after. The
+  stage on Earth's world takes 28.6, 163.9 and 957.1 s on 10,000, 40,000 and
+  160,000 cells (29.8, 160.4 and 927.6 s): the partial years cost about the
+  years they save.
 
 ### Removed
 
@@ -1545,6 +1571,20 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-38: every world with a sea under full ice in a year of its sea
+  surface (the partial years of the mixed layer's frozen seas, in the
+  coupled loop of the Climate stage) ends its climate elsewhere within the
+  loop's tolerance: Earth's world of 40,000 cells (the CLI's, seed 1, no
+  erosion) moves by at most 3.8 × 10⁻⁵ K in its monthly temperatures,
+  5.5 × 10⁻⁶ m/s in its winds, 5.1 × 10⁻⁸ m/s in its currents and
+  2.5 × 10⁻⁶ of its monthly precipitation; planets of little heat
+  transport may settle on another stable state with a few more seas open
+  along the ice edge. The golden values of the sea surface, the moisture,
+  the coupled loop on the mixed layer, the relaxed loop, the Climate
+  stage's 30 fields and the CLI's world's 30 climate fields are recorded
+  again; the energy balance, the circulation of its temperatures, the
+  currents of its winds, the hottest orbit (no sea freezes), the other 16
+  fields, the sea level and the erosion's are unchanged.
 - M4-37: every world's climate changes: the sea surface of the Climate
   stage has the mixed layer under the air, with the winter inversion on
   land only, `A` and `D` fitted again and the gust speed of the moisture

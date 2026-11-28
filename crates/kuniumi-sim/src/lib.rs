@@ -632,6 +632,16 @@ mod tests {
     /// and 89 years, near `MAX_YEARS`, whose frozen seas the mixed layer runs
     /// without partial years (10 years with the single layer's; follow-up
     /// M4-38); the energy balance without currents is unchanged.
+    ///
+    /// The partial years of the mixed layer's frozen seas of ticket M4-38
+    /// keep every list empty: the bounds tests at seed 3 in release and debug
+    /// builds, and a scratch scan of the coupled loops of the 135 planets at
+    /// seeds 1 to 3, in which every loop settles with every value finite, in
+    /// 1,479, 1,239 and 1,492 years summed, 11, 10 and 16 of them relaxed;
+    /// corner 96 in 8, 10 and 8 years, the slowest corner 16 in 77 at seed
+    /// 1, orbit 0 in 58 at seed 2 and corner 19 in 71 at seed 3. Off the
+    /// box, corner 48 at obliquity 0° no longer settles at most seeds (the
+    /// sea surface's limitation, accepted with the owner; follow-up M4-39).
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

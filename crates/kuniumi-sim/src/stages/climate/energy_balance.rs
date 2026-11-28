@@ -547,7 +547,12 @@
 //! with the frozen seas following in its operator (the Schur complement)
 //! diverged; stopping the partial years where their change falls by less
 //! than a factor (0.5 to 0.99) left 45° above 40 years and at 0.99 the 60°
-//! planet unsettled.
+//! planet unsettled. The sea surface with the mixed layer runs them on the
+//! nodes of its state (ticket M4-38; [`super::sea_surface`], "The mixed
+//! layer"): each frozen sea's surface and the air above it run the partial
+//! years together, and the other cells answer the change of that air, each
+//! air node shifted with its cell (`FrozenSeasons::frozen_nodes` and
+//! `FrozenSeasons::answer`).
 //!
 //! **The slow mode** (ticket M4-34). Where the frozen seas are strongly
 //! coupled to the cells around them (Earth's polar seas, a snowball), one
@@ -2690,15 +2695,17 @@ pub(crate) fn without_held(matrix: &SparseMatrix, held: &[bool]) -> SparseMatrix
     SparseMatrix::from_rows(matrix.diagonal().to_vec(), &rows)
 }
 
-/// The seas under full ice in a year ([`EnergyBalance::frozen_seas`]) and
-/// their own numbering, for the systems of their partial years (module
-/// documentation, "The partial years"; ticket M4-32).
+/// The seas under full ice in a year ([`EnergyBalance::frozen_seas`]), or
+/// their nodes (with the mixed layer each sea and its air node,
+/// [`FrozenSeasons::frozen_nodes`]; ticket M4-38), and their own numbering,
+/// for the systems of their partial years (module documentation, "The
+/// partial years"; ticket M4-32). Its "cells" are the nodes of the state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FrozenSeas {
-    /// The frozen cells, in index order.
+    /// The frozen cells (nodes), in index order.
     cells: Vec<usize>,
-    /// The number of each cell among the frozen ones, [`NOT_FROZEN`] where
-    /// it is not frozen.
+    /// The number of each cell (node) among the frozen ones, [`NOT_FROZEN`]
+    /// where it is not frozen.
     local: Vec<u32>,
 }
 
@@ -2709,7 +2716,8 @@ impl FrozenSeas {
         let mut local = vec![NOT_FROZEN; frozen.len()];
         for (i, &f) in frozen.iter().enumerate() {
             if f {
-                // At most `kuniumi_sphere::MAX_CELLS` cells, below u32::MAX.
+                // At most `kuniumi_sphere::MAX_CELLS` cells and as many air
+                // nodes, below u32::MAX.
                 local[i] = cells.len() as u32;
                 cells.push(i);
             }
@@ -2771,24 +2779,36 @@ pub(crate) struct FrozenStep<'a> {
     pub(crate) month: usize,
     /// The month's insolation (W/m², one per cell).
     pub(crate) insolation_w_m2: &'a [f64],
-    /// Every cell's sea-level temperature (K) at the sub-step's start and
-    /// at its end; the frozen seas' entries are not read.
+    /// Every node's temperature (K) at the sub-step's start and at its end:
+    /// each cell's sea-level temperature, and with the mixed layer then the
+    /// air nodes (ticket M4-38; [`FrozenSeasons::frozen_nodes`]); the frozen
+    /// nodes' entries are not read.
     pub(crate) around_k: (&'a [f64], &'a [f64]),
-    /// A guess of the frozen seas' end (K, in their order), whose pieces start
-    /// the Newton iteration where they differ from the start's.
+    /// A guess of the frozen nodes' end (K, in their order), whose pieces
+    /// start the Newton iteration where they differ from the start's.
     pub(crate) guess: Option<&'a [f64]>,
 }
 
 /// A model whose frozen seas run partial years ([`run_partial_years`]; module
 /// documentation, "The partial years"): the energy balance (ticket M4-32)
-/// and the sea surface (`SeaSurfaceModel::frozen_substep`, ticket M4-33).
+/// and the sea surface (`SeaSurfaceModel::frozen_substep`, ticket M4-33),
+/// with the mixed layer too (ticket M4-38). Its state holds one node per
+/// cell, in index order, and with the mixed layer the air nodes after them.
 pub(crate) trait FrozenSeasons {
     /// The model's energy balance, which says which seas are frozen.
     fn energy_balance(&self) -> &EnergyBalance;
+    /// The nodes of the state that run the partial years of the frozen seas
+    /// `frozen` (one flag per cell), one flag per node: the seas themselves
+    /// where the state holds one node per cell (the energy balance, the
+    /// single layer of the sea surface); with the mixed layer each sea and
+    /// the air node above it (ticket M4-38).
+    fn frozen_nodes(&self, frozen: &[bool]) -> Vec<bool> {
+        frozen.to_vec()
+    }
     /// The hierarchy that preconditions the frozen sub-steps of the frozen
-    /// seas `frozen` ([`EnergyBalance::frozen_hierarchy`]).
+    /// nodes `frozen` ([`EnergyBalance::frozen_hierarchy`]).
     fn frozen_hierarchy(&self, frozen: &FrozenSeas) -> Multigrid;
-    /// One sub-step of the frozen seas alone
+    /// One sub-step of the frozen nodes alone
     /// ([`EnergyBalance::frozen_substep`]).
     fn frozen_substep(
         &self,
@@ -2808,6 +2828,22 @@ pub(crate) trait FrozenSeasons {
         rhs: &[f64],
         response: &mut [f64],
     );
+    /// The other nodes' answer to a change `change_k` (K, one per node, 0
+    /// but at the frozen nodes) of the frozen nodes' annual means, with the
+    /// model's annual operator of the cells in the multigrid `annual` and
+    /// `others`, that operator with the frozen seas `frozen` (one flag per
+    /// cell) held: the shift of each node, 0 at the frozen nodes. Where the
+    /// state holds one node per cell [`frozen_answer`]; with the mixed layer
+    /// that of the change of the seas' air nodes, each air node shifted with
+    /// its cell (ticket M4-38).
+    fn answer(
+        &self,
+        (others, annual): (&SparseMatrix, &Multigrid),
+        frozen: &[bool],
+        change_k: &[f64],
+    ) -> Vec<f64> {
+        frozen_answer(self, (others, annual), frozen, change_k)
+    }
 }
 
 impl FrozenSeasons for EnergyBalance {
@@ -2883,24 +2919,27 @@ pub(crate) fn frozen_answer<M: FrozenSeasons + ?Sized>(
 /// The partial years of the frozen seas of `model` (module documentation,
 /// "The partial years"; ticket M4-32) after a year whose sub-steps started
 /// at `substeps` ([`YEAR_SUBSTEPS`] in order) and which ended at `end` (K,
-/// sea level), under `insolation_w_m2`, and whose balance step and damping
-/// gave the next start `next` (K, in place), with the multigrid `annual`
-/// of the model's annual operator. The seas under full ice in the year
-/// ([`EnergyBalance::frozen_seas`]) run up to [`PARTIAL_YEARS`] years
-/// alone, from their stepped start `next`, each sub-step a frozen sub-step
-/// with the other cells on their stepped cycle (the year's record shifted
-/// by their step, `next − end`); after each the other cells answer the
-/// frozen seas' change of annual mean from their stepped cycle
-/// ([`frozen_answer`]) and shift their cycle by it; the years stop after
-/// the first whose largest change of a frozen sea's annual mean is at most
-/// [`PERIODIC_TOLERANCE_K`], or after the first whose change is a slow mode
-/// along the one before ([`slow_mode`]; ticket M4-34), whose partial years
-/// left are then taken at once along it: the frozen seas' cycle moved on by
-/// `F` times its change in the partial year and the others' shift by `F`
-/// times their answer. `next` becomes the frozen seas' end of their last
-/// partial year (moved on along the slow mode) and the others' shifted end.
-/// Returns the partial years run: 0 where no sea is frozen, `next`
-/// unchanged.
+/// the model's state: sea level, and with the mixed layer the air nodes),
+/// under `insolation_w_m2`, and whose balance step and damping gave the
+/// next start `next` (K, in place), with the multigrid `annual` of the
+/// model's annual operator. The seas under full ice in the year
+/// ([`EnergyBalance::frozen_seas`]), their nodes
+/// ([`FrozenSeasons::frozen_nodes`]; with the mixed layer each sea and its
+/// air, ticket M4-38), run up to [`PARTIAL_YEARS`] years alone, from their
+/// stepped start `next`, each sub-step a frozen sub-step with the other
+/// nodes on their stepped cycle (the year's record shifted by their step,
+/// `next − end`); after each the other nodes answer the frozen nodes'
+/// change of annual mean from their stepped cycle
+/// ([`FrozenSeasons::answer`]) and shift their cycle by it; the years stop
+/// after the first whose largest change of a frozen sea's annual mean (its
+/// node of the cell) is at most [`PERIODIC_TOLERANCE_K`], or after the
+/// first whose change of the frozen nodes is a slow mode along the one
+/// before ([`slow_mode`]; ticket M4-34), whose partial years left are then
+/// taken at once along it: the frozen nodes' cycle moved on by `F` times its
+/// change in the partial year and the others' shift by `F` times their
+/// answer. `next` becomes the frozen nodes' end of their last partial year
+/// (moved on along the slow mode) and the others' shifted end. Returns the
+/// partial years run: 0 where no sea is frozen, `next` unchanged.
 pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
     model: &M,
     annual: &Multigrid,
@@ -2909,20 +2948,22 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
     insolation_w_m2: &[Vec<f64>; MONTHS],
 ) -> u32 {
     let mask = model.energy_balance().frozen_seas(end, substeps);
-    let frozen = FrozenSeas::new(&mask);
+    // The frozen nodes: the frozen seas, and with the mixed layer their air.
+    let frozen = FrozenSeas::new(&model.frozen_nodes(&mask));
     if frozen.is_empty() {
         return 0;
     }
     let n = mask.len();
+    let nodes = end.len();
     assert!(
-        next.len() == n && end.len() == n,
-        "one temperature per cell at the end and the next start"
+        next.len() == nodes && nodes >= n,
+        "one temperature per node at the end and the next start"
     );
     let m = frozen.len();
     let hierarchy = model.frozen_hierarchy(&frozen);
     let others = without_held(annual.matrix(), &mask);
-    // Each cell's shift of the year's record by its step (0 where it is
-    // held), and the frozen seas' cycle: the starts of their sub-steps and
+    // Each node's shift of the year's record by its step (0 where it is
+    // held), and the frozen nodes' cycle: the starts of their sub-steps and
     // the end of their last year, from the year's shifted record.
     let mut shift: Vec<f64> = next.iter().zip(end).map(|(t, e)| t - e).collect();
     let stepped = |values: &[f64]| -> Vec<f64> {
@@ -2937,9 +2978,9 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
         .map(|s| stepped(s))
         .chain(core::iter::once(stepped(end)))
         .collect();
-    let (mut around_start, mut around_end) = (vec![0.0; n], vec![0.0; n]);
+    let (mut around_start, mut around_end) = (vec![0.0; nodes], vec![0.0; nodes]);
     let mut years = 0;
-    // The frozen seas' change of annual mean in the partial year before, in
+    // The frozen nodes' change of annual mean in the partial year before, in
     // their order, for the slow mode.
     let mut last: Option<Vec<f64>> = None;
     while years < PARTIAL_YEARS {
@@ -2954,7 +2995,7 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
                 system = None;
             }
             let record_end = substeps.get(s + 1).map_or(end, |v| v.as_slice());
-            for i in 0..n {
+            for i in 0..nodes {
                 around_start[i] = substeps[s][i] + shift[i];
                 around_end[i] = record_end[i] + shift[i];
             }
@@ -2974,8 +3015,9 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
             );
             new_cycle.push(values.clone());
         }
-        // The change of each frozen sea's annual mean, the trapezoid of the
-        // year's sub-steps.
+        // The change of each frozen node's annual mean, the trapezoid of the
+        // year's sub-steps; the largest of the frozen seas' (the nodes of the
+        // cells).
         let annual_mean = |c: &[Vec<f64>], l: usize| {
             let mut sum = 0.0;
             for s in 0..YEAR_SUBSTEPS {
@@ -2983,19 +3025,19 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
             }
             sum / YEAR_SUBSTEPS as f64
         };
-        let mut change = vec![0.0; n];
+        let mut change = vec![0.0; nodes];
         let mut ours = Vec::with_capacity(m);
         let mut largest = 0.0_f64;
         for (l, &i) in frozen.cells().iter().enumerate() {
             let d = annual_mean(&new_cycle, l) - annual_mean(&cycle, l);
             change[i] = d;
             ours.push(d);
-            if d.abs() > largest {
+            if i < n && d.abs() > largest {
                 largest = d.abs();
             }
         }
         // The slow mode (ticket M4-34): the partial years left taken at once
-        // along this change, the frozen seas' cycle moved on by `F` times
+        // along this change, the frozen nodes' cycle moved on by `F` times
         // its change and the others' shift by `F` times the answer.
         let step = match &last {
             Some(before) if largest > PERIODIC_TOLERANCE_K => {
@@ -3011,7 +3053,7 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
             }
         }
         cycle = new_cycle;
-        let answer = frozen_answer(model, (&others, annual), &mask, &change);
+        let answer = model.answer((&others, annual), &mask, &change);
         // 1 exactly where there is no step, which leaves the shift as `+= a`.
         let scale = 1.0 + step.unwrap_or(0.0);
         for (s, a) in shift.iter_mut().zip(&answer) {
@@ -3022,7 +3064,7 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
         }
         last = Some(ours);
     }
-    for i in 0..n {
+    for i in 0..nodes {
         next[i] = match frozen.local(i) {
             Some(l) => cycle[YEAR_SUBSTEPS][l],
             None => end[i] + shift[i],

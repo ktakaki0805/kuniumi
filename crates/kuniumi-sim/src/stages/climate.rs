@@ -91,10 +91,12 @@
 //! 40,000, since the extrapolation of the year's change of ticket M4-29 in
 //! 18 ([`energy_balance`], "The extrapolation"), since the partial years of
 //! the sea surface's frozen seas of ticket M4-33 in 15, and since the mixed
-//! layer of ticket M4-37, which runs no partial years, in 23 (22 on
-//! 10,000 cells), with `A` and `D` fitted again and the gust speed of the
-//! moisture lowered to 1.5 m/s ([`sea_surface`], "Calibration";
-//! [`moisture`], "Calibration").
+//! layer of ticket M4-37, which ran no partial years, in 23 (22 on 10,000
+//! cells), with `A` and `D` fitted again and the gust speed of the moisture
+//! lowered to 1.5 m/s ([`sea_surface`], "Calibration"; [`moisture`],
+//! "Calibration"), and since the partial years of its frozen seas of ticket
+//! M4-38 ([`sea_surface`], "The mixed layer") in 19 (16 on 10,000 cells),
+//! the climate the same within the loop's tolerance.
 //!
 //! A model that does not reach its periodic state keeps the months of its
 //! last year, which may be those of a climate in transition (an ice front
@@ -122,7 +124,8 @@
 //! fast one at obliquity 90° and e = 0.99 under 2,500 W/m² from ticket
 //! M4-10; with the mixed layer of ticket M4-37 within 90 years at seeds 1 to
 //! 3, the slowest corner 96, which the single layer's partial years settled
-//! in 10, follow-up M4-38; [`coupling`], "The drive"), and every moisture
+//! in 10, and since the mixed layer's partial years of ticket M4-38 within
+//! 77, corner 96 in 8 to 10; [`coupling`], "The drive"), and every moisture
 //! within 7 years (8 on 10,000 cells)
 //! since its Newton–Krylov step (ticket M4-23; 16 planets without water
 //! were not after their 10 years until ticket M4-22). The temperatures
@@ -261,7 +264,11 @@
 //! instead of 15, 16 and 18) at more cost a year (two nodes a sea, no partial
 //! years): the stage on 10,000 cells 22.1 → 29.9 s, on 40,000 105.7 →
 //! 161.6 s and on 160,000 523.0 → 936.9 s, 1.35, 1.53 and 1.79 times
-//! (release, this machine, one run at a time).
+//! (release, this machine, one run at a time). The partial years of its
+//! frozen seas (ticket M4-38; [`sea_surface`], "The mixed layer") take the
+//! loop to 16, 19 and 19 years and cost about what they save: 29.8 → 28.6 s,
+//! 160.4 → 163.9 s and 927.6 → 957.1 s (release, this machine, one run at a
+//! time, against the stage before them).
 //! [`climate`] reports the progress [`PROGRESS`] after each model.
 
 pub mod circulation;

@@ -252,7 +252,9 @@
 //! and the partial years stop (ticket M4-34; [`super::energy_balance`],
 //! "The slow mode"): the 60° planet's sea surface in 35, 19 and 28 years at
 //! seeds 1 to 3 (33, 19 and 28), Earth's in 15 years on 40,000 cells,
-//! 4.11 × 10⁻⁵ K from its state run to 10⁻⁶ K.
+//! 4.11 × 10⁻⁵ K from its state run to 10⁻⁶ K. With the mixed layer the
+//! frozen seas run them with the air above them (below, "The mixed layer";
+//! ticket M4-38).
 //!
 //! # The mixed layer
 //!
@@ -399,23 +401,52 @@
 //! step's damping and the extrapolations act on the whole state, each node
 //! by its own drift, so that an air node's shift may be damped apart from
 //! its cell's (the air follows its sea within days).
-//! The partial years of the frozen seas (above) are not run: with the
-//! other cells held, the surface of a sea, coupled to the air only through
-//! `γ`, can freeze or melt with its own ice–albedo feedback (the albedo of
-//! full ice takes about 70 W/m² of sunlight, more than `γ + B` times the
-//! sea's ramp of 1.8 K), and on Earth's world of 10,000 cells the frozen
-//! seas' partial years moved the edge of the ice by a cell a partial year
-//! for ten partial years in each counted year, whose changes stayed near
-//! 20 K for 100 years. Without them Earth's sea surface with the mixed
-//! layer is periodic in 18 years on 40,000 cells and on 10,000 (15 and 14
-//! with one layer), and the planets of 8-hour days at 0.1 bar and of a
-//! water world on 2,000 cells in 20 and 16 years since the step on the
-//! columns' drift of ticket M4-35 (21 and 17 before it; 12 and 22 with the
-//! partial years; ticket M4-12, release); since the winter inversion on land
-//! only and the `A` and `D` of ticket M4-37 Earth's in 21 years on 40,000
-//! cells and 18 on 10,000 (15 and 14 with one layer), and 8-hour days at
-//! 0.1 bar and 60° on 10,000 cells in 61 years from the warm start (25 with
-//! one layer and its partial years; follow-up M4-38).
+//!
+//! **The partial years of the two layers** (ticket M4-38). The frozen seas
+//! (above, "The partial years") run their partial years with the air nodes
+//! above them: the frozen nodes are each such sea's surface and air nodes
+//! (`FrozenSeasons::frozen_nodes`), the other nodes (land, the open seas'
+//! surfaces and their air) are held on their stepped cycle, and each
+//! sub-step is the two layers' restricted to the frozen nodes' rows
+//! (`SeaSurfaceModel::frozen_substep`): the diffusion of a frozen sea's air
+//! towards the other cells' diffusing nodes at their ends,
+//! with the land's shares at their starts, the water their currents bring
+//! in at `θ(T_j)` and the return of their upwelled heat on the right-hand
+//! side, the coupling `γ` between a frozen sea's surface and its air in the
+//! matrix. After each partial year the other cells answer the change of
+//! the frozen seas' air nodes through the single layer's annual operator
+//! `B a + D L + q + ū` with the frozen seas held, and each air node is
+//! shifted with its cell, as the balance step shifts it: in the limit
+//! `γ → ∞` the single layer's partial years. Ticket M4-12 answered the
+//! change of the frozen seas' surface nodes through that operator, as if
+//! each sea's air changed with the surface of its ice, which under full ice
+//! is joined to it only by `γ` (about 5 K under its air in the polar
+//! night): the answer cooled or warmed the open sea along the ice edge as
+//! much as the ice itself, the edge moved by a cell a partial year, and
+//! Earth's sea surface on 10,000 cells was not periodic after 100 years
+//! (its last change 17.2 K, its frozen seas between 1,064 and 1,205 from
+//! one counted year to the next, all ten partial years run in each;
+//! reproduced in the prototype of ticket M4-38), so the two layers ran none
+//! until ticket M4-38. Taking the change of the air, which the atmosphere's
+//! diffusion carries to the neighbours, Earth's sea surface with the mixed
+//! layer is periodic in 16 years on 40,000 cells and on 10,000 (21 and 18
+//! without the partial years, 15 and 14 with one layer), within
+//! 3.3 × 10⁻⁵ K of its run without them taken on to 10⁻⁵ K (10,000 cells);
+//! 8-hour days at 0.1 bar and 60° on 10,000 cells in 19 years from the warm
+//! start instead of 61 (seeds 2 and 3: 20 and 19 instead of 57 and 63; 45°
+//! and 90° 18 and 17 instead of 64 and 40; on 2,000 cells 10 instead of
+//! 23), Earth at 1,282 W/m², a snowball, in 6 instead of 5 (release; the
+//! prototype of the ticket and its tests). As the single layer's (the
+//! energy balance's "Two limits"), they may stop on another stable periodic
+//! state than the years without them, with less ice along the edge: on the
+//! 60° planet at seeds 1 to 3 15, 4 and 6 more seas open all year (of about
+//! 7,000), the annual means of 154, 23 and 87 cells more than 1 K warmer
+//! (up to 12.1 K), the global means by 0.069, 0.013 and 0.034 K; at 45° the
+//! same state, at 90° two cells more than 1 K apart; each stable under 30
+//! years without the step. A partial year costs about a fifth of a year on
+//! the 60° planet, whose sea surface takes 95.8 s instead of 118.6 s
+//! (release, one run at a time); the Climate stage's coupled loop runs them
+//! too ([`super::coupling`], "Convergence" and "Cost").
 //!
 //! **Measured** (ticket M4-12, release; the Earth-parameter world of seed 1
 //! with the winds and currents of the energy balance alone, 40,000 cells;
@@ -552,11 +583,19 @@
 //!   fitted on the single layer; the frozen ocean's warmest month is about
 //!   +1 °C (+0.1 °C with one layer; observed within a degree of freezing);
 //!   a coastal cell of monsoonal upwelling swings through the year by up to
-//!   17 K (observed 8–10 K off Somalia); the partial years are not run
-//!   (above), so the thin, fast and cold planets take more years (corner 96
-//!   of the bounds tests about 90 instead of 10; follow-up M4-38); the
-//!   years' changes stop falling at about 10⁻⁶ K, the tolerance of the
-//!   solves at the air nodes (one layer: a few 10⁻⁷ K).
+//!   17 K (observed 8–10 K off Somalia); the partial years (above) do not
+//!   settle where the frozen seas flip between ice and open water from one
+//!   partial year to the next, as the single layer's do not: corner 48 of
+//!   the bounds tests (1,500 km, 8-hour days, a 90-day year, 2,500 W/m², the
+//!   most water, 0.1 bar) at obliquity 0°, whose coupled loop settled
+//!   without them (relaxed, in 37 to 69 years), does not within
+//!   [`MAX_YEARS`] at 17 of 24 seeds and eccentricities (seeds 1 to 8, e =
+//!   0.0167, 0.3 and 0.6; the single layer with its partial years at 18 of
+//!   them), each counted year running all ten partial years with changes of
+//!   several kelvins, its frozen seas between 39 and 86 cells from one
+//!   counted year to the next (accepted with the owner in ticket M4-38;
+//!   follow-up M4-39); the years' changes stop falling at about 10⁻⁶ K, the
+//!   tolerance of the solves at the air nodes (one layer: a few 10⁻⁷ K).
 //! - The currents are the barotropic gyres of ticket M4-04: no overturning,
 //!   no Ekman heat transport, no equatorial upwelling or cold tongue. The
 //!   ocean's northward heat transport on Earth is about 0.4 PW at 45–60° N
@@ -1668,6 +1707,19 @@ impl SeaSurfaceModel {
         }
     }
 
+    /// The hierarchy that preconditions the frozen sub-steps
+    /// ([`frozen_substep`](Self::frozen_substep)) of the frozen seas
+    /// `frozen`: the energy balance's ([`EnergyBalance::frozen_hierarchy`]);
+    /// with the mixed layer that of the frozen nodes' rows of the two layers'
+    /// symmetric sub-step matrix of open water (ticket M4-38).
+    pub(crate) fn frozen_hierarchy(&self, frozen: &FrozenSeas) -> Multigrid {
+        if self.two_layer.is_some() {
+            self.frozen_hierarchy_two_layer(frozen)
+        } else {
+            self.balance.frozen_hierarchy(frozen)
+        }
+    }
+
     /// One sub-step of the frozen seas `frozen` alone (module documentation,
     /// "The periodic state"; ticket M4-33): the implicit step of
     /// [`substep`](Self::substep) restricted to their rows, as the energy
@@ -1692,7 +1744,10 @@ impl SeaSurfaceModel {
     /// With the other cells at the values of the whole sub-step, its
     /// solution is the whole sub-step's on the frozen seas. Returns the
     /// Newton iterations and whether the pieces and the states of the water
-    /// settled.
+    /// settled. With the mixed layer `frozen` holds the frozen nodes, the
+    /// seas and their air nodes ([`FrozenSeasons::frozen_nodes`]), and the
+    /// sub-step is that of the two layers restricted to their rows (module
+    /// documentation, "The mixed layer"; ticket M4-38).
     ///
     /// # Panics
     ///
@@ -1704,6 +1759,9 @@ impl SeaSurfaceModel {
         step: FrozenStep<'_>,
         values: &mut [f64],
     ) -> (u32, bool) {
+        if self.two_layer.is_some() {
+            return self.frozen_substep_two_layer(frozen, (hierarchy, system), step, values);
+        }
         let n = self.len();
         let m = frozen.len();
         let FrozenStep {
@@ -2186,11 +2244,6 @@ impl Seasons for SeaSurfaceModel {
         next: &mut [f64],
         insolation_w_m2: &[Vec<f64>; MONTHS],
     ) -> u32 {
-        if self.two_layer.is_some() {
-            // None with the mixed layer (module documentation, "The mixed
-            // layer").
-            return 0;
-        }
         run_partial_years(self, annual, record, next, insolation_w_m2)
     }
 }
@@ -2200,8 +2253,16 @@ impl FrozenSeasons for SeaSurfaceModel {
         &self.balance
     }
 
+    fn frozen_nodes(&self, frozen: &[bool]) -> Vec<bool> {
+        if self.two_layer.is_some() {
+            self.frozen_nodes_two_layer(frozen)
+        } else {
+            frozen.to_vec()
+        }
+    }
+
     fn frozen_hierarchy(&self, frozen: &FrozenSeas) -> Multigrid {
-        self.balance.frozen_hierarchy(frozen)
+        SeaSurfaceModel::frozen_hierarchy(self, frozen)
     }
 
     fn frozen_substep(
@@ -2229,6 +2290,19 @@ impl FrozenSeasons for SeaSurfaceModel {
             crate::operators::SOLVER_MAX_ITERATIONS,
             response,
         );
+    }
+
+    fn answer(
+        &self,
+        (others, annual): (&SparseMatrix, &Multigrid),
+        frozen: &[bool],
+        change_k: &[f64],
+    ) -> Vec<f64> {
+        if self.two_layer.is_some() {
+            self.answer_two_layer((others, annual), frozen, change_k)
+        } else {
+            energy_balance::frozen_answer(self, (others, annual), frozen, change_k)
+        }
     }
 }
 

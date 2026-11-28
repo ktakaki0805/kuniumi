@@ -1,6 +1,7 @@
 //! The mixed layer under the air (ticket M4-12): the sub-step, the month,
-//! the start and the balance step of the sea surface with two nodes per
-//! ocean cell (the parent module's documentation, "The mixed layer").
+//! the start, the balance step and the partial years of the sea surface with
+//! two nodes per ocean cell (the parent module's documentation, "The mixed
+//! layer").
 //!
 //! The state of a sea surface with a mixed layer holds `n + m` values: the
 //! `n` cells in index order (the surface node of an ocean cell, its mixed
@@ -13,7 +14,11 @@
 //! surface node and its air node, and the upwind advection between the
 //! surface nodes. Its balance
 //! step takes the drift of each ocean cell's column (`column_drift`), and
-//! its months the sea-level air temperature too (ticket M4-35).
+//! its months the sea-level air temperature too (ticket M4-35). Its frozen
+//! seas run their partial years with their air nodes, the other cells
+//! answering the change of that air (`frozen_nodes_two_layer`,
+//! `frozen_substep_two_layer`, `answer_two_layer`; the parent module's "The
+//! mixed layer"; ticket M4-38).
 
 use kuniumi_math::units::ZERO_CELSIUS_K;
 
@@ -24,7 +29,7 @@ use crate::multigrid::{self, Multigrid};
 use crate::operators::Solve;
 use crate::sparse::SparseMatrix;
 use crate::stages::climate::energy_balance::{
-    self, ENTHALPY_ITERATIONS, Piece, SUBSTEPS_PER_MONTH,
+    self, ENTHALPY_ITERATIONS, FrozenSeas, FrozenStep, Piece, SUBSTEPS_PER_MONTH,
 };
 use crate::stages::climate::insolation::MONTHS;
 
@@ -579,6 +584,342 @@ impl SeaSurfaceModel {
             }
         }
         drift
+    }
+
+    /// The nodes that run the partial years of the frozen seas `frozen`
+    /// (one flag per cell) with the mixed layer, one flag per node: each sea
+    /// and the air node above it (the parent module's "The mixed layer";
+    /// ticket M4-38).
+    pub(super) fn frozen_nodes_two_layer(&self, frozen: &[bool]) -> Vec<bool> {
+        let two = self.two();
+        assert_eq!(frozen.len(), self.len(), "one flag per cell");
+        let mut nodes = frozen.to_vec();
+        nodes.resize(two.len(), false);
+        for (i, &f) in frozen.iter().enumerate() {
+            if f {
+                if let Some(k) = two.air_of(i) {
+                    nodes[k] = true;
+                }
+            }
+        }
+        nodes
+    }
+
+    /// The hierarchy of the frozen nodes' rows of the two layers' symmetric
+    /// sub-step matrix of open water (`TwoLayer::symmetric`, the other
+    /// nodes' columns taken out, [`FrozenSeas::rows_of`]): the
+    /// preconditioner of the frozen sub-steps of a counted year's partial
+    /// years, whose months make their own coarse levels on its aggregates,
+    /// as the single layer's (ticket M4-38).
+    pub(super) fn frozen_hierarchy_two_layer(&self, frozen: &FrozenSeas) -> Multigrid {
+        Multigrid::new(frozen.rows_of(self.two().symmetric.matrix()))
+    }
+
+    /// The other nodes' answer to a change `change_k` (K, one per node, 0
+    /// but at the frozen nodes) of the frozen nodes' annual means with the
+    /// mixed layer (the parent module's "The mixed layer"; ticket M4-38):
+    /// the single layer's answer of the cells
+    /// ([`energy_balance::frozen_answer`], the annual operator `K` of the
+    /// cells in `annual`, `others` with the frozen seas `frozen` held) to the
+    /// change of each frozen sea's air node, the node through which the
+    /// atmosphere's diffusion carries it to its neighbours, and each air node
+    /// shifted with its cell, as the balance step shifts it; 0 at the frozen
+    /// nodes. The change of the frozen seas' surfaces is left out: the
+    /// neighbours feel a frozen sea through its air, and through its water
+    /// only while it is open (under the ice it lies at `T_fz`); the cells'
+    /// operator, the limit `γ → ∞`, would pass the surface's change on as
+    /// the air's (ticket M4-12, which answered it and did not settle). That
+    /// operator's advection carries the air's change too, to the cells
+    /// downstream of a frozen sea, as if it were its water's even under full
+    /// ice: an approximation of the answer, which only moves the iterates;
+    /// at a periodic state the change is 0 and the fixed point is kept.
+    pub(super) fn answer_two_layer(
+        &self,
+        (others, annual): (&SparseMatrix, &Multigrid),
+        frozen: &[bool],
+        change_k: &[f64],
+    ) -> Vec<f64> {
+        let two = self.two();
+        let n = self.len();
+        assert!(
+            frozen.len() == n && change_k.len() == two.len(),
+            "one flag per cell and one change per node"
+        );
+        let air: Vec<f64> = (0..n)
+            .map(|i| match two.air_of(i) {
+                Some(k) if frozen[i] => change_k[k],
+                _ => 0.0,
+            })
+            .collect();
+        let cells = energy_balance::frozen_answer(self, (others, annual), frozen, &air);
+        let mut answer = cells.clone();
+        answer.extend(two.layout.cells_of_air.iter().map(|&i| cells[i as usize]));
+        answer
+    }
+
+    /// One sub-step of the frozen nodes `frozen` alone with the mixed layer
+    /// (the parent module's "The mixed layer"; ticket M4-38): the sub-step
+    /// of the two layers ([`step_two_layer`](Self::step_two_layer))
+    /// restricted to the rows of the frozen seas' surface and air nodes, from
+    /// their values `values` (K, in their order: the seas, then their air
+    /// nodes, in place), the other nodes at `step.around_k` (every node at the
+    /// sub-step's start and at its end; the frozen nodes' entries are not
+    /// read) as Dirichlet values, as the single layer's
+    /// [`frozen_substep`](Self::frozen_substep):
+    ///
+    /// - a sea's surface row: `a (c_o/Δt + B + γ)`, its outflow and its
+    ///   upwelling on the diagonal (none under full ice, whose water lies at
+    ///   `T_fz`), `−a γ` towards its air, the inflow from frozen seas in the
+    ///   matrix and the water that the other cells' currents bring in at
+    ///   their ends' `θ(T_j)` on the right-hand side, the return of the other
+    ///   cells' upwelled heat at their ends, `s_i Σ_j u_j (θ(T_j) − T_fz)`,
+    ///   on the right-hand side and that of the frozen seas' own the rank-one
+    ///   term of [`multigrid::bicgstab_rank_one`];
+    /// - a sea's air row: `a (C_air/Δt + γ) + Σ_j D w_ij h_ij`, `−a γ`
+    ///   towards its surface, `−D w_ij h_ij` towards the air of a frozen
+    ///   neighbour, and each other neighbour's diffusing node (its air over
+    ///   the ocean, the cell on land) at its end on the right-hand side,
+    ///   with `h_ij` 1 towards the ocean and `2g/(1 + g)` towards land of
+    ///   share `g` at its start (`land_shares`, ticket M4-37).
+    ///
+    /// Newton's method on the seas' pieces of the enthalpy and the states of
+    /// their water as the sub-step's, from those of `step.guess` where they
+    /// differ from the start's, each solve BiCGSTAB preconditioned by the
+    /// month's hierarchy in `systems.1`, made by its first iteration on the
+    /// aggregates of `systems.0`
+    /// ([`frozen_hierarchy_two_layer`](Self::frozen_hierarchy_two_layer)) if
+    /// it holds none. With the other nodes at the values of the whole
+    /// sub-step, its solution is the whole sub-step's on the frozen nodes.
+    /// Returns the Newton iterations and whether the pieces and the states
+    /// of the water settled.
+    ///
+    /// # Panics
+    ///
+    /// If `month` is not below 12, if the frozen nodes are not seas and
+    /// their air nodes, if `values` or the guess does not hold one value per
+    /// frozen node, or the insolation one per cell and the other nodes'
+    /// values one per node.
+    pub(super) fn frozen_substep_two_layer(
+        &self,
+        frozen: &FrozenSeas,
+        (hierarchy, system): (&Multigrid, &mut Option<Multigrid>),
+        step: FrozenStep<'_>,
+        values: &mut [f64],
+    ) -> (u32, bool) {
+        let two = self.two();
+        let n = self.len();
+        let FrozenStep {
+            month,
+            insolation_w_m2,
+            around_k: (around_start, around_end),
+            guess,
+        } = step;
+        assert!(month < MONTHS, "a month is 0 to 11, got {month}");
+        let nodes = frozen.cells();
+        let total = nodes.len();
+        assert_eq!(values.len(), total, "one temperature per frozen node");
+        assert!(
+            insolation_w_m2.len() == n
+                && around_start.len() == two.len()
+                && around_end.len() == two.len(),
+            "one insolation per cell and one temperature at each end per node"
+        );
+        // The frozen seas come first in the numbering, their air nodes after
+        // them in the same order.
+        let m = nodes.iter().take_while(|&&k| k < n).count();
+        assert_eq!(total, 2 * m, "the frozen seas and their air nodes");
+        let seas = &nodes[..m];
+        let air_of: Vec<usize> = seas
+            .iter()
+            .map(|&i| {
+                two.air_of(i)
+                    .and_then(|k| frozen.local(k))
+                    .expect("a frozen sea and its air node")
+            })
+            .collect();
+        let balance = &self.balance;
+        let p = balance.params();
+        let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
+        let c_air = p.land_heat_capacity_j_m2_k;
+        let (d, dt) = (p.diffusion_w_m2_k, balance.substep_s());
+        let gamma = two.layout.coupling_w_m2_k;
+        let areas = balance.areas_sr();
+        let ocean = balance.ocean();
+        let laplacian = balance.laplacian();
+        let u = &self.upwelling_coupling[month];
+        let t_fz = self.params.freezing_temperature_k;
+        let absorbed: Vec<f64> = (0..m)
+            .map(|l| {
+                let i = seas[l];
+                balance
+                    .cell_sunlight(month, i, values[l], insolation_w_m2[i])
+                    .1
+            })
+            .collect();
+        // The air rows, which do not depend on the iteration, and of the
+        // surface rows the edges (the neighbour's number among the frozen
+        // nodes, none for another cell, and the advection `q_e` out of the
+        // sea) and the water the other cells' currents bring in.
+        let mut air_diagonal = Vec::with_capacity(m);
+        let mut air_rows = Vec::with_capacity(m);
+        let mut air_rhs = Vec::with_capacity(m);
+        let mut edges: Vec<(Option<usize>, f64)> = Vec::new();
+        let mut first_edge = Vec::with_capacity(m + 1);
+        let mut inflow = Vec::with_capacity(m);
+        for (l, &i) in seas.iter().enumerate() {
+            first_edge.push(edges.len());
+            let weights = laplacian.weights(i as u32);
+            let mut sum = 0.0;
+            let mut row = Vec::with_capacity(weights.len() + 1);
+            let mut rhs = areas[i] * (c_air * values[air_of[l]] / dt);
+            let mut brought = 0.0;
+            for (s, k) in (self.offsets[i] as usize..self.offsets[i + 1] as usize).enumerate() {
+                let j = self.neighbors[k] as usize;
+                // The harmonic mean of the shares, 1 at the ocean cells
+                // (`land_shares`).
+                let h = if ocean[j] {
+                    1.0
+                } else {
+                    let g = balance.cell_share(month, j, around_start[j], insolation_w_m2[j]);
+                    if g >= 1.0 { 1.0 } else { 2.0 * g / (1.0 + g) }
+                };
+                let conductance = d * weights[s] * h;
+                sum += conductance;
+                let diffusing = two.layout.diffusing(j);
+                match frozen.local(diffusing) {
+                    // At most `MAX_CELLS` cells and their air nodes, numbered
+                    // from 0.
+                    Some(lj) => row.push((lj as u32, -conductance)),
+                    None => rhs += conductance * around_end[diffusing],
+                }
+                let local = frozen.local(j);
+                let q = self.advection[k];
+                if local.is_none() && q < 0.0 {
+                    brought -= q * self.water_k(around_end[j]);
+                }
+                edges.push((local, q));
+            }
+            let exchange = areas[i] * gamma;
+            row.push((l as u32, -exchange));
+            row.sort_unstable_by_key(|e| e.0);
+            air_diagonal.push(sum + exchange + areas[i] * (c_air / dt));
+            air_rows.push(row);
+            air_rhs.push(rhs);
+            inflow.push(brought);
+        }
+        first_edge.push(edges.len());
+        // The upwelled heat of the other cells at their ends, which the
+        // return brings to the frozen seas, and the nodes' shares of it.
+        let returns = self.returns_heat(u);
+        let mut returned = 0.0;
+        if returns {
+            for k in 0..n {
+                if frozen.local(k).is_none() {
+                    returned += u[k] * (self.water_k(around_end[k]) - t_fz);
+                }
+            }
+        }
+        let share: Vec<f64> = nodes
+            .iter()
+            .map(|&k| if k < n { self.share[k] } else { 0.0 })
+            .collect();
+        let before = values.to_vec();
+        let start: Vec<Piece> = (0..m).map(|l| p.ocean_piece(before[l])).collect();
+        let mut pieces = start.clone();
+        let mut iced: Vec<bool> = (0..m).map(|l| before[l] < t_fz).collect();
+        if let Some(guess) = guess {
+            assert_eq!(guess.len(), total, "one guess per frozen node");
+            let predicted: Vec<Piece> = (0..m).map(|l| p.ocean_piece(guess[l])).collect();
+            let predicted_iced: Vec<bool> = (0..m).map(|l| guess[l] < t_fz).collect();
+            if predicted != pieces || predicted_iced != iced {
+                pieces = predicted;
+                iced = predicted_iced;
+                values.copy_from_slice(guess);
+            }
+        }
+        let mut rhs = vec![0.0; total];
+        let mut couplings = vec![0.0; total];
+        let mut iterations = 0;
+        let settled = loop {
+            iterations += 1;
+            let mut coupled = 0.0;
+            for l in 0..m {
+                couplings[l] = if iced[l] { 0.0 } else { u[seas[l]] };
+                coupled += couplings[l];
+            }
+            let mut diagonal = Vec::with_capacity(total);
+            let mut rows = Vec::with_capacity(total);
+            for (l, &i) in seas.iter().enumerate() {
+                let c = balance.capacity_in(i, pieces[l]);
+                let stored =
+                    balance.storage_term(i, (start[l], before[l]), (pieces[l], values[l]), c);
+                // The surface node holds the enthalpy less the column of air.
+                let c_o = c - c_air;
+                let exchange = areas[i] * gamma;
+                let mut r = areas[i]
+                    * ((stored - c_air * before[l]) / dt + absorbed[l] - a + b * ZERO_CELSIUS_K)
+                    + couplings[l] * t_fz
+                    + inflow[l];
+                let mut diag = exchange;
+                let mut row = Vec::with_capacity(first_edge[l + 1] - first_edge[l] + 1);
+                for &(local, q) in &edges[first_edge[l]..first_edge[l + 1]] {
+                    if q > 0.0 {
+                        // The outflow at the sea's own water temperature.
+                        if iced[l] {
+                            r -= q * t_fz;
+                        } else {
+                            diag += q;
+                        }
+                    } else if let Some(k) = local.filter(|_| q < 0.0) {
+                        // The inflow from a frozen sea, at its water's.
+                        if iced[k] {
+                            r -= q * t_fz;
+                        } else {
+                            row.push((k as u32, q));
+                        }
+                    }
+                }
+                if returns {
+                    r += share[l] * (returned - coupled * t_fz);
+                }
+                row.push((air_of[l] as u32, -exchange));
+                row.sort_unstable_by_key(|e| e.0);
+                diagonal.push(diag + areas[i] * (c_o / dt + b) + couplings[l]);
+                rows.push(row);
+                rhs[l] = r;
+            }
+            diagonal.extend_from_slice(&air_diagonal);
+            rows.extend(air_rows.iter().cloned());
+            rhs[m..].copy_from_slice(&air_rhs);
+            let matrix = SparseMatrix::from_rows(diagonal, &rows);
+            let month_hierarchy = system
+                .get_or_insert_with(|| Multigrid::with_prolongators_of(matrix.clone(), hierarchy));
+            two_layer_solve(
+                (&matrix, month_hierarchy),
+                (
+                    returns && couplings.iter().any(|&x| x != 0.0),
+                    &share,
+                    &couplings,
+                ),
+                &rhs,
+                values,
+            );
+            let next: Vec<Piece> = (0..m).map(|l| p.ocean_piece(values[l])).collect();
+            let next_iced: Vec<bool> = (0..m).map(|l| values[l] < t_fz).collect();
+            if next == pieces && next_iced == iced {
+                break true;
+            }
+            if iterations >= ENTHALPY_ITERATIONS {
+                break false;
+            }
+            pieces = next;
+            iced = next_iced;
+        };
+        debug_assert!(
+            values.iter().all(|t| t.is_finite()),
+            "a temperature is not finite"
+        );
+        (iterations, settled)
     }
 }
 
