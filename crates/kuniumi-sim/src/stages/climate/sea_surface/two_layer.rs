@@ -20,6 +20,8 @@
 //! `frozen_substep_two_layer`, `answer_two_layer`; the parent module's "The
 //! mixed layer"; ticket M4-38).
 
+use std::borrow::Cow;
+
 use kuniumi_math::units::ZERO_CELSIUS_K;
 
 use super::{
@@ -94,15 +96,16 @@ impl Layout {
     /// `operator_with`; the sub-step passes those of `land_shares`, 1 at
     /// the ocean cells); between the surface and the air node of an ocean
     /// cell the coupling `a γ`; and, with `advect`, the upwind advection
-    /// between the surface nodes, with that of the water of the cells
-    /// `frozen` (at `T_fz` under their ice) taken out of the matrix as the
-    /// single layer does.
+    /// `advection` (per CSR entry, the month's: `SeaSurfaceModel::
+    /// month_advection`) between the surface nodes, with that of the water
+    /// of the cells `frozen` (at `T_fz` under their ice) taken out of the
+    /// matrix as the single layer does.
     fn operator_with(
         &self,
         model: &SeaSurfaceModel,
         frozen: &[bool],
         factors: Option<&[f64]>,
-        advect: bool,
+        (advect, advection): (bool, &[f64]),
     ) -> SparseMatrix {
         let balance = &model.balance;
         let n = balance.len();
@@ -141,9 +144,11 @@ impl Layout {
                 let mut diag = exchange;
                 let mut surface = Vec::with_capacity(w.len() + 1);
                 if advect {
-                    for k in model.offsets[i] as usize..model.offsets[i + 1] as usize {
-                        let q = model.advection[k];
-                        let j = model.neighbors[k];
+                    let entries = model.offsets[i] as usize..model.offsets[i + 1] as usize;
+                    for (&q, &j) in advection[entries.clone()]
+                        .iter()
+                        .zip(&model.neighbors[entries])
+                    {
                         if q > 0.0 {
                             if !frozen[i] {
                                 diag += q;
@@ -175,7 +180,8 @@ pub(super) struct TwoLayer {
     layout: Layout,
     /// The operator of open water without the winter inversion: the
     /// diffusion, the air–sea coupling and the advection, without the
-    /// masses (`Layout::operator_with`).
+    /// masses (`Layout::operator_with`); with the Ekman overturning that of
+    /// the annual-mean transports, the months' being `month_operator`'s.
     operator: SparseMatrix,
     /// The masses of open water and land per node: `a ((C_ocean −
     /// C_air)/Δt + B)` at a surface node, `a C_air/Δt` at an air node,
@@ -222,9 +228,9 @@ impl TwoLayer {
         let mut share = model.share.clone();
         share.resize(layout.len(), 0.0);
         let no_cell = vec![false; n];
-        let operator = layout.operator_with(model, &no_cell, None, true);
+        let operator = layout.operator_with(model, &no_cell, None, (true, &model.advection));
         let symmetric = Multigrid::new(with_masses(
-            &layout.operator_with(model, &no_cell, None, false),
+            &layout.operator_with(model, &no_cell, None, (false, &model.advection)),
             &step_mass,
             None,
         ));
@@ -252,6 +258,27 @@ impl TwoLayer {
     /// The air node of cell `i`, none on land.
     pub(super) fn air_of(&self, i: usize) -> Option<usize> {
         self.layout.air_of(i)
+    }
+
+    /// The operator of open water of month `month` of the two layers of
+    /// `model`: [`Self::operator`], or with the Ekman overturning that of the
+    /// month's transports of the surface layer, assembled here (the parent
+    /// module's "The Ekman overturning"; ticket M4-36).
+    pub(super) fn month_operator(
+        &self,
+        model: &SeaSurfaceModel,
+        month: usize,
+    ) -> Cow<'_, SparseMatrix> {
+        if model.overturning.is_none() {
+            return Cow::Borrowed(&self.operator);
+        }
+        let no_cell = vec![false; model.len()];
+        Cow::Owned(self.layout.operator_with(
+            model,
+            &no_cell,
+            None,
+            (true, model.month_advection(month)),
+        ))
     }
 }
 
@@ -283,12 +310,14 @@ impl SeaSurfaceModel {
     /// method on the surface nodes' pieces of the enthalpy and the state of
     /// their water as the single layer's, from the pieces of `guess` where
     /// they differ from the start's, the month's hierarchy under ice or the
-    /// winter inversion in `system`.
+    /// winter inversion in `system`; `operator` is the month's operator of
+    /// open water (`TwoLayer::month_operator`).
     pub(super) fn step_two_layer(
         &self,
         month: usize,
         state_k: &mut [f64],
         insolation_w_m2: &[f64],
+        operator: &SparseMatrix,
         (system, guess): (&mut Option<IcedSystem>, Option<&[f64]>),
     ) -> SeaSurfaceBudget {
         let two = self.two();
@@ -359,7 +388,10 @@ impl SeaSurfaceModel {
                             + b * ZERO_CELSIUS_K)
                         + couplings[i] * t_fz;
                     if any_frozen {
-                        rhs[i] += self.frozen_inflow(i, &frozen);
+                        rhs[i] += self.frozen_inflow(month, i, &frozen);
+                    }
+                    if let Some(heat) = self.divergence_heat(Some(month), i) {
+                        rhs[i] += heat;
                     }
                     let k = two.layout.air[i] as usize;
                     masses[k] = two.step_mass[k];
@@ -370,13 +402,16 @@ impl SeaSurfaceModel {
                 }
             }
             if returns {
-                let returned = coupled * t_fz;
+                let mut returned = coupled * t_fz;
+                if let Some(deep) = self.deep_heat(Some(month)) {
+                    returned += deep;
+                }
                 for (r, s) in rhs.iter_mut().zip(&two.share) {
                     *r -= s * returned;
                 }
             }
             let solve = if plain {
-                let matrix = with_masses(&two.operator, &masses, Some(&couplings));
+                let matrix = with_masses(operator, &masses, Some(&couplings));
                 two_layer_solve(
                     (&matrix, &two.step_multigrid),
                     (returns, &two.share, &couplings),
@@ -390,10 +425,13 @@ impl SeaSurfaceModel {
                 };
                 let mut own = None;
                 if !system.as_ref().is_some_and(same) {
-                    let operator =
-                        two.layout
-                            .operator_with(self, &frozen, factors.as_deref(), true);
-                    let matrix = with_masses(&operator, &masses, Some(&couplings));
+                    let own_operator = two.layout.operator_with(
+                        self,
+                        &frozen,
+                        factors.as_deref(),
+                        (true, self.month_advection(month)),
+                    );
+                    let matrix = with_masses(&own_operator, &masses, Some(&couplings));
                     if system.is_none() {
                         *system = Some(IcedSystem {
                             pieces: pieces.clone(),
@@ -442,6 +480,9 @@ impl SeaSurfaceModel {
             }
             upwelled += couplings[i] * (state_k[i] - t_fz);
         }
+        if let Some(deep) = self.deep_heat(Some(month)) {
+            upwelled -= deep;
+        }
         debug_assert!(
             state_k.iter().all(|t| t.is_finite()),
             "a temperature is not finite"
@@ -481,6 +522,7 @@ impl SeaSurfaceModel {
         let nodes: Vec<usize> = (0..n).map(|i| layout.diffusing(i)).collect();
         let mut sum: Vec<f64> = state_k[..n].iter().map(|t| 0.5 * t).collect();
         let mut air: Vec<f64> = nodes.iter().map(|&k| 0.5 * state_k[k]).collect();
+        let operator = self.two().month_operator(self, month);
         let mut system = None;
         let mut previous: Option<Vec<f64>> = None;
         for step in 0..steps {
@@ -498,6 +540,7 @@ impl SeaSurfaceModel {
                 month,
                 state_k,
                 insolation_w_m2,
+                &operator,
                 (&mut system, guess.as_deref()),
             );
             let weight = if step + 1 == steps { 0.5 } else { 1.0 };
@@ -746,6 +789,7 @@ impl SeaSurfaceModel {
         let areas = balance.areas_sr();
         let ocean = balance.ocean();
         let laplacian = balance.laplacian();
+        let advection = self.month_advection(month);
         let u = &self.upwelling_coupling[month];
         let t_fz = self.params.freezing_temperature_k;
         let absorbed: Vec<f64> = (0..m)
@@ -793,7 +837,7 @@ impl SeaSurfaceModel {
                     None => rhs += conductance * around_end[diffusing],
                 }
                 let local = frozen.local(j);
-                let q = self.advection[k];
+                let q = advection[k];
                 if local.is_none() && q < 0.0 {
                     brought -= q * self.water_k(around_end[j]);
                 }
@@ -823,6 +867,8 @@ impl SeaSurfaceModel {
             .iter()
             .map(|&k| if k < n { self.share[k] } else { 0.0 })
             .collect();
+        // With the Ekman overturning, the deep ocean's constant `Σ δ T_fz`.
+        let deep = self.deep_heat(Some(month));
         let before = values.to_vec();
         let start: Vec<Piece> = (0..m).map(|l| p.ocean_piece(before[l])).collect();
         let mut pieces = start.clone();
@@ -860,6 +906,9 @@ impl SeaSurfaceModel {
                     * ((stored - c_air * before[l]) / dt + absorbed[l] - a + b * ZERO_CELSIUS_K)
                     + couplings[l] * t_fz
                     + inflow[l];
+                if let Some(heat) = self.divergence_heat(Some(month), i) {
+                    r += heat;
+                }
                 let mut diag = exchange;
                 let mut row = Vec::with_capacity(first_edge[l + 1] - first_edge[l] + 1);
                 for &(local, q) in &edges[first_edge[l]..first_edge[l + 1]] {
@@ -880,7 +929,7 @@ impl SeaSurfaceModel {
                     }
                 }
                 if returns {
-                    r += share[l] * (returned - coupled * t_fz);
+                    r += share[l] * (returned - coupled * t_fz - deep.unwrap_or(0.0));
                 }
                 row.push((air_of[l] as u32, -exchange));
                 row.sort_unstable_by_key(|e| e.0);

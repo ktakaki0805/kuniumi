@@ -406,9 +406,12 @@ fn the_winter_inversion_separates_only_the_land_from_its_air() {
         assert_eq!(g.to_bits(), expected.to_bits(), "cell {i}");
     }
     let two = model.two();
-    let operator = two
-        .layout
-        .operator_with(&model, &vec![false; n], Some(&shares), false);
+    let operator = two.layout.operator_with(
+        &model,
+        &vec![false; n],
+        Some(&shares),
+        (false, &model.advection),
+    );
     let d = p.diffusion_w_m2_k;
     let weights = model.balance().laplacian();
     let (mut coasts, mut seas) = (0, 0);
@@ -892,6 +895,60 @@ fn a_frozen_sub_step_of_two_layers_is_its_whole_sub_step() {
         .collect();
     let [seas, ..] = check_frozen_substep(&model, &insolation, month, (&state, &whole), &the_edge);
     assert!(seas > 10);
+}
+
+#[test]
+fn a_frozen_sub_step_of_two_layers_with_the_overturning_is_its_whole_sub_step() {
+    // Ticket M4-36 (review): as `a_frozen_sub_step_of_two_layers_is_its_
+    // whole_sub_step` with the Ekman overturning, whose month's transports,
+    // `δ T_fz` in the surface rows and deep constant in the return the
+    // frozen sub-step takes: Earth's world on 2,000 cells with the mixed
+    // layer, months 3 and 7 from the warm start, two sets of seas: every
+    // ocean cell below T_m and its ocean neighbours, and every ocean cell
+    // within 10° of the equator, where the divergence is largest; each
+    // within `FROZEN_STEP_BOUND_K`.
+    let params = PlanetParams::earth();
+    let world = world_of(&params, 2_000);
+    let sea = SeaSurfaceParams {
+        ekman_overturning: true,
+        ..mixed()
+    };
+    let (model, insolation) = sea_of(&params, &world, &sea);
+    let p = *model.balance().params();
+    let n = model.len();
+    let ocean = model.balance().ocean().to_vec();
+    let tropics = (10.0 * DEG).sin();
+    for month in [3, 7] {
+        let mut state = model.warm_start(&insolation);
+        for (k, q) in insolation.iter().enumerate().take(month) {
+            model.month(k, &mut state, q);
+        }
+        let mut whole = state.clone();
+        let budget = model.substep(month, &mut whole, &insolation[month]);
+        assert!(budget.settled && budget.solve.converged());
+        let cold: Vec<bool> = (0..n)
+            .map(|i| ocean[i] && state[i] < p.melting_temperature_k)
+            .collect();
+        let around_the_cold: Vec<bool> = (0..n)
+            .map(|i| {
+                ocean[i]
+                    && (cold[i]
+                        || world
+                            .grid
+                            .neighbors(i as u32)
+                            .iter()
+                            .any(|&j| cold[j as usize]))
+            })
+            .collect();
+        let equatorial: Vec<bool> = (0..n)
+            .map(|i| ocean[i] && world.grid.position(i as u32).z.abs() < tropics)
+            .collect();
+        for mask in [&around_the_cold, &equatorial] {
+            let [seas, .., fed] =
+                check_frozen_substep(&model, &insolation, month, (&state, &whole), mask);
+            assert!(seas > 10 && fed > 0);
+        }
+    }
 }
 
 #[test]

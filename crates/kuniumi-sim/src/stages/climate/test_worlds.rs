@@ -12,7 +12,8 @@
 //! The sea surface and the coupled state are those of the Climate stage,
 //! with the mixed layer of ticket M4-12 since ticket M4-37; the sea surface
 //! with the single layer of tickets M4-05 to M4-34 is shared too, for the
-//! tests of its machinery and the comparisons.
+//! tests of its machinery and the comparisons, and so are the sea surface
+//! and the coupled loop with the Ekman overturning of ticket M4-36.
 
 use std::sync::OnceLock;
 
@@ -20,11 +21,13 @@ use kuniumi_sphere::{SphereGrid, coords};
 use kuniumi_world::{PlanetParams, Settings, World};
 
 use super::circulation::monthly_circulation;
-use super::coupling::{Coupled, coupled_sea_surface};
-use super::energy_balance::{EnergyBalance, EnergyBalanceParams, Temperature};
+use super::coupling::{Control, Coupled, RELAXATION, coupled_run, coupled_sea_surface};
+use super::energy_balance::{
+    EnergyBalance, EnergyBalanceParams, MAX_YEARS, PERIODIC_TOLERANCE_K, Temperature,
+};
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{OceanParams, monthly_wind_stress, ocean_currents};
-use super::sea_surface::{SeaSurfaceModel, SeaSurfaceParams, coastal_upwelling_m3_s};
+use super::sea_surface::{SeaSurfaceModel, SeaSurfaceParams};
 use crate::stages::crust::SURFACE_HEIGHT;
 
 /// A world and the periodic state of its energy balance.
@@ -151,16 +154,13 @@ pub(crate) fn sea_model_of(
     );
     let ocean_params = OceanParams::for_planet(params);
     let stress = monthly_wind_stress(&ocean_params, &circulation, &temperature.sea_level_k);
-    let upwelling: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
-        coastal_upwelling_m3_s(sea, &ocean_params, grid, balance.ocean(), &stress[k])
-    });
-    SeaSurfaceModel::new(
+    SeaSurfaceModel::from_stress(
         balance,
         sea,
+        &ocean_params,
         grid,
-        params.radius_m,
         &currents.transport_m3_s,
-        upwelling,
+        &stress,
     )
 }
 
@@ -247,6 +247,60 @@ pub(crate) fn earth_coupled_reference() -> &'static Coupled {
     } else {
         COUPLED.get_or_init(|| earth_coupled(earth_reference()))
     }
+}
+
+/// The sea surface's parameters of the Climate stage with the Ekman
+/// overturning of ticket M4-36.
+pub(crate) fn overturning() -> SeaSurfaceParams {
+    SeaSurfaceParams {
+        ekman_overturning: true,
+        ..SeaSurfaceParams::earth()
+    }
+}
+
+/// The sea surface of the 10,000-cell run with the overturning ([`overturning`],
+/// the winds and currents of the energy balance alone), once.
+pub(crate) fn earth_overturning_sea_10k() -> &'static EarthSea {
+    static SEA: OnceLock<EarthSea> = OnceLock::new();
+    SEA.get_or_init(|| earth_sea(earth_10k(), &overturning()))
+}
+
+/// The sea surface with the overturning of the run of the criteria: 40,000
+/// cells in release builds, the 10,000 cells of [`earth_overturning_sea_10k`]
+/// in debug builds.
+pub(crate) fn earth_overturning_sea_reference() -> &'static EarthSea {
+    static SEA: OnceLock<EarthSea> = OnceLock::new();
+    if cfg!(debug_assertions) {
+        earth_overturning_sea_10k()
+    } else {
+        SEA.get_or_init(|| earth_sea(earth_reference(), &overturning()))
+    }
+}
+
+/// The coupled loop of the Climate stage with the overturning of the run
+/// `run` (ticket M4-36), with the controls of [`coupled_sea_surface`].
+fn earth_overturning_coupled(run: &Run) -> Coupled {
+    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+    coupled_run(
+        &PlanetParams::earth(),
+        &run.world.grid,
+        heights,
+        run.world.sea_level_m,
+        &run.temperature,
+        Control {
+            tolerance_k: PERIODIC_TOLERANCE_K,
+            max_years: MAX_YEARS,
+            relaxation: RELAXATION,
+        },
+        &overturning(),
+    )
+}
+
+/// The coupled loop with the overturning of the run of the criteria: 40,000
+/// cells in release builds, 10,000 in debug builds; once.
+pub(crate) fn earth_overturning_coupled_reference() -> &'static Coupled {
+    static COUPLED: OnceLock<Coupled> = OnceLock::new();
+    COUPLED.get_or_init(|| earth_overturning_coupled(earth_reference()))
 }
 
 /// Whether ocean cell `i` has a land neighbour within 60° of due west

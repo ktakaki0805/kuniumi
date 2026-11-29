@@ -24,8 +24,10 @@
 //! 2. the currents of its annual-mean wind stress
 //!    ([`OceanModel::currents`], ticket M4-04), solved once a year, and the
 //!    coastal upwelling of its monthly stress
-//!    ([`coastal_upwelling_m3_s`]);
-//! 3. the sea surface with them ([`SeaSurfaceModel::new`]; the energy
+//!    ([`super::sea_surface::coastal_upwelling_m3_s`]), or with the Ekman
+//!    overturning of ticket M4-36 where the sea surface's parameters ask
+//!    for it its Ekman fluxes ([`super::sea_surface::ekman_flux_m3_s`]);
+//! 3. the sea surface with them ([`SeaSurfaceModel::from_stress`]; the energy
 //!    balance and the ocean's basins are built once): twelve months from
 //!    the state at the end of year `y − 1`, or from the sea surface's warm
 //!    start for `y` = 1, so that the first year is the first year of the
@@ -369,7 +371,7 @@ use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{
     OceanCurrents, OceanModel, OceanParams, annual_wind_stress, monthly_wind_stress,
 };
-use super::sea_surface::{SeaSurface, SeaSurfaceModel, SeaSurfaceParams, coastal_upwelling_m3_s};
+use super::sea_surface::{SeaSurface, SeaSurfaceModel, SeaSurfaceParams};
 
 /// The coupled periodic state of the sea surface, the winds and the
 /// currents ([`coupled_sea_surface`]).
@@ -424,9 +426,8 @@ pub const RELAXATION: f64 = 1.0 / 3.0;
 /// # Panics
 ///
 /// As [`EnergyBalance::new`], [`CirculationModel::month`],
-/// [`OceanModel::currents`], [`coastal_upwelling_m3_s`] and
-/// [`SeaSurfaceModel::new`]: if `heights_m` does not hold one finite height
-/// per cell, the sea level is not finite, or a month of `start` does not
+/// [`OceanModel::currents`] and [`SeaSurfaceModel::from_stress`]: if
+/// `heights_m` does not hold one finite height per cell, the sea level is not finite, or a month of `start` does not
 /// hold one finite positive temperature per cell.
 pub fn coupled_sea_surface(
     params: &PlanetParams,
@@ -573,17 +574,15 @@ pub(crate) fn coupled_run(
         let currents =
             ocean_model.currents(&annual_wind_stress(&ocean_params, &circulation, drive));
         let stress = monthly_wind_stress(&ocean_params, &circulation, drive);
-        let upwelling_m3_s: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
-            coastal_upwelling_m3_s(sea, &ocean_params, grid, &ocean, &stress[k])
-        });
-        let model = SeaSurfaceModel::new(
+        let model = SeaSurfaceModel::from_stress(
             balance.clone(),
             sea,
+            &ocean_params,
             grid,
-            params.radius_m,
             &currents.transport_m3_s,
-            upwelling_m3_s.clone(),
+            &stress,
         );
+        let upwelling_m3_s = model.upwelling_m3_s().clone();
         let annual = model.annual();
         let mut temperature_k = match state_k.take() {
             Some(t) => t,

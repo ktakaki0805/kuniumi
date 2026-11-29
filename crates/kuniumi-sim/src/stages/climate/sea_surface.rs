@@ -1,6 +1,8 @@
 //! The sea-surface temperature: the energy balance with the heat carried by
 //! the ocean currents and taken by coastal upwelling (design: 気候モデル /
-//! 構成要素, row 海面水温; ticket M4-05).
+//! 構成要素, row 海面水温; ticket M4-05), and, as an option, by the Ekman
+//! overturning of its surface layer with equatorial and open-ocean upwelling
+//! (below, "The Ekman overturning"; ticket M4-36).
 //!
 //! The design asks that the currents move heat ("海流で熱を移流") and that
 //! coastal upwelling on the eastern shores of the oceans cool the sea
@@ -127,7 +129,9 @@
 //! [`crate::multigrid`] ([`crate::multigrid::bicgstab`], ticket M4-09) to
 //! a relative residual of [`SOLVER_TOLERANCE`], started from the state.
 //! One hierarchy serves the twelve months, which differ only in the
-//! upwelling on the diagonal: that of the matrix with the annual-mean
+//! upwelling on the diagonal (with the Ekman overturning in their
+//! advection too, below, "The Ekman overturning"): that of the matrix with
+//! the annual-mean
 //! upwelling, with the aggregates and prolongators of the energy balance's
 //! symmetric sub-step matrix (the V-cycle smooths each month's own matrix
 //! on the finest level). The return is
@@ -501,6 +505,126 @@
 //! 3.7 K more, the tropics' land is 0.8 K colder and their sea 0.4 to 0.7 K
 //! warmer, the global mean surface temperature the same within 0.01 K.
 //!
+//! # The Ekman overturning
+//!
+//! (Ticket M4-36; an option of the sea surface,
+//! [`SeaSurfaceParams::ekman_overturning`], off in
+//! [`SeaSurfaceParams::earth`] until the Climate stage takes it, ticket
+//! M4-40.) The currents of ticket M4-04 are barotropic: across a latitude
+//! their transport sums to zero, and the heat they carry comes only from
+//! the east–west contrasts of the sea surface, 0.1–0.3 PW in the tropics,
+//! where the ocean carries about 1.5–2 PW northwards at 10–25° N (K. E.
+//! Trenberth & J. M. Caron 2001, "Estimates of meridional atmosphere and
+//! ocean heat transports", J. Climate 14, 3433–3443; A. Ganachaud &
+//! C. Wunsch 2003, "Large-scale ocean heat and freshwater transports during
+//! the World Ocean Circulation Experiment", J. Climate 16, 696–705), most
+//! of it by the shallow overturning of the trades: their Ekman transport
+//! carries the warm surface water polewards and colder water returns
+//! beneath it (B. A. Klinger & J. Marotzke 2000, "Meridional heat transport
+//! by the subtropical cell", J. Phys. Oceanogr. 30, 696–705; I. M. Held
+//! 2001, "The partitioning of the poleward energy transport between the
+//! tropical ocean and atmosphere", J. Atmos. Sci. 58, 943–948), and the
+//! water that the diverging trades lift at the equator is its cold tongue.
+//! With the option the surface layer, the mixed layer, carries its Ekman
+//! transport, as the surface layer of the intermediate model of Zebiak &
+//! Cane (1987), whose friction `r_E` the Ekman transport above already
+//! has:
+//!
+//! - **The Ekman flux** of each edge between two ocean cells
+//!   ([`ekman_flux_m3_s`]): `F_ij = R ℓ_ij M̄ · n_ij`, with `M̄` the mean of
+//!   the two cells' Ekman transports (above, "The model") and `n_ij` the
+//!   unit chord from `i` to `j`, perpendicular to their Voronoi edge; 0
+//!   through a coast. Each month has its own, from the month's stress.
+//! - **The surface layer's transport** through an edge is the currents'
+//!   `Q_e` plus `F_e`, upwind on their sum, at the water temperature `θ`
+//!   (above). Across a latitude `Q` sums to zero and `F` to the Ekman
+//!   transport, whose return lies below the mixed layer (the next items),
+//!   so the heat the ocean carries across it is the currents' plus that of
+//!   the overturning.
+//! - **Upwelling and subduction.** The divergence of a cell's transport,
+//!   `W_i = Σ_e (Q_e + F_e)` (the currents' part 0 up to rounding): where
+//!   `W > 0` water rises into the mixed layer at the temperature `T_sub =
+//!   θ − κ (θ − T_fz)` of the coastal upwelling (above), Zebiak & Cane's
+//!   `−max(w, 0) (T − T_sub) / h`; where `W < 0` the mixed layer's water
+//!   sinks at `θ` and the cell's temperature does not change. The equator
+//!   under easterlies, the subpolar gyres and the coasts with an offshore
+//!   transport rise; the subtropical gyres sink. The coastal upwelling of
+//!   ticket M4-05 is the coastal part of `W` (its formula is the flux of a
+//!   uniform `M_i` through the coast; on the straight coast of its test the
+//!   two agree within 1.2 %), so the model takes no coastal upwelling of
+//!   its own ([`SeaSurfaceModel::with_overturning`]), and its
+//!   [`SeaSurfaceModel::upwelling_m3_s`] is `max(W, 0)`.
+//! - **The deep ocean**, not modelled, is in a steady state: the heat it
+//!   gains, `H = ρ_w c_w Σ (max(−W, 0) θ − max(W, 0) T_sub)`, goes back to
+//!   the sea surface by the return above, in proportion to the ocean
+//!   cells' areas (the owner's choice in ticket M4-36; returned where the
+//!   water sinks, the ticket's prototype gave it back to the line of
+//!   sinking water that the winds of ticket M4-03 make along the equator,
+//!   33–35 °C there, and the tropical transport was smaller).
+//!
+//! In the rows of the sub-step, with `q_e = ρ_w c_w (Q_e + F_e) / R²`,
+//! `δ_i = Σ_e q_e` and `u_i = κ max(δ_i, 0)`, the diagonal takes the
+//! upwind outflow `Σ_out q_e` as before and the coupling `c_i = u_i − δ_i`
+//! in place of `u_i`, the right-hand side `u_i T_fz = (c_i + δ_i) T_fz`,
+//! and the return is the rank-one term `s cᵀ` with the constant
+//! `Σ_k (c_k + δ_k) T_fz`:
+//!
+//! ```text
+//! [a_i (C_i/Δt + B) + Σ_{e out} q_e + c_i] T'_i + D Σ_j w_ij h_ij (T'_i − T'_j) − Σ_{e in} |q_e| T'_j
+//!     = a_i (C_i T_i/Δt + Q_i (1 − α_i) − A + B T₀) + (c_i + δ_i) T_fz + s_i Σ_k [c_k (T'_k − T_fz) − δ_k T_fz]
+//! ```
+//!
+//! As `Σ_out q_e − Σ_in |q_e| = δ_i`, the diagonal less the off-diagonals
+//! is the mass plus `u_i` (an M-matrix, as before) and each column sums to
+//! its mass: the step creates or destroys no heat, and the Sherman–Morrison
+//! identity of the return (`1 − cᵀ z` is the sum of the masses times `z`)
+//! holds as it did. Under ice (above, "Sea ice") the frozen water at `T_fz`
+//! takes the same masks, `c_i (θ_i − T_fz)` vanishing and `δ_i T_fz`
+//! staying in its row. The transports change each month, so the month's
+//! operator is assembled when the month starts, from the months' `q_e`
+//! kept per CSR entry (`12 × 6n` values: about 370 MB at 650,000 cells);
+//! the annual operator of the warm start and of the balance step takes the
+//! annual means of the transports, of `c` and of `δ`, and the partial
+//! years the month's. On the mixed layer the overturning acts on the
+//! surface nodes, as the currents and the coastal upwelling do. The
+//! ocean's heat convergence and the northward transport it implies are
+//! [`SeaSurfaceModel::ocean_heat_convergence_w`] and
+//! [`northward_heat_transport_w`]; the coupled loop of [`super::coupling`]
+//! builds its sea surface with the option where the parameters ask for it
+//! ([`SeaSurfaceModel::from_stress`]).
+//!
+//! **Measured** (ticket M4-36, release, the Earth-parameter world of seed 1,
+//! 40,000 cells, the mixed layer, `A` and `D` of ticket M4-37; without the
+//! overturning in brackets). With the winds and currents of the energy
+//! balance alone the ocean carries 0.97, 1.18 and 1.09 PW northwards at
+//! 10°, 15° and 20° N (0.15, 0.24, 0.30) and 1.00, 1.27 and 1.22 PW
+//! southwards at 10–20° S (0.14, 0.27, 0.34); the sea surface is periodic
+//! in 17 years (16). Those winds have no equatorial easterlies and converge
+//! meridionally on the thermal equator (below, "Limitations"), so the Ekman
+//! transport converges along the equator, where the water sinks, and the
+//! water rises at 5–10° N and 2–8° S; the tropics cool by about 3 K. In the
+//! coupled loop of the Climate stage with the overturning (23 years, never
+//! relaxed; 19) the cooling moves the winds' convergence off the equator
+//! (to about 3° S over the large ocean), the equator diverges and its water
+//! rises: the ocean carries 1.74, 1.72 and 1.58 PW northwards at 10–20° N
+//! (0.16, 0.25, 0.31; observed about 1.5–2) and 1.95, 1.96 and 1.84 PW
+//! southwards at 10–20° S, and the equator of the large ocean (55–165° E,
+//! |φ| < 3°) is at 24.1 °C, 4.3 K colder than its 5–10° N and 5.0 K colder
+//! than its 5–10° S (33.1 °C, 0.7 K warmer than both), down to 20.5 °C at
+//! its eastern end, where its annual wind is a weak easterly (−1.5 m/s at
+//! 150° E; +0.6 m/s at 55° E). The calibration moves, the ocean now
+//! carrying part of the heat that `D` stood for: the coupled state is at
+//! 288.85 K with a `P₂` coefficient of −22.73 K and its worst 10° band
+//! 8.23 K from North & Coakley's fit (287.99 K, −28.01 K, 4.16 K); ticket
+//! M4-40 fits `A` and `D` again (the probes of ticket M4-36: about
+//! 203.0 W/m² and 0.40 W m⁻² K⁻¹, the coupled loop then taking about 45
+//! years). On 10,000 cells the deep ocean's heat reaches about 10 W/m² over
+//! the planet in a sub-step, every sub-step's budget closing within
+//! 10⁻⁶ W/m². A year costs what it did, the months' operators being quickly
+//! assembled: from the warm start 6.97 s on 40,000 cells (7.02 s) and
+//! 1.15 s on 10,000 (1.28 s), the periodic state 103.7 s in 17 years
+//! (98.2 s, 16) and 15.7 s in 15 (16.9 s, 16; release, one run at a time).
+//!
 //! # Calibration
 //!
 //! `D` of the energy balance alone stands for the heat carried by the
@@ -600,12 +724,33 @@
 //!   a year);
 //!   the years' changes stop falling at about 10⁻⁶ K, the
 //!   tolerance of the solves at the air nodes (one layer: a few 10⁻⁷ K).
-//! - The currents are the barotropic gyres of ticket M4-04: no overturning,
-//!   no Ekman heat transport, no equatorial upwelling or cold tongue. The
-//!   ocean's northward heat transport on Earth is about 0.4 PW at 45–60° N
-//!   and −0.35 PW at 45–60° S, but only about 0.1 PW at 20–30° N and nearly
-//!   0 within 10° of the equator, where the observed 1.5–2 PW are carried
-//!   mostly by the overturning.
+//! - Without the Ekman overturning (above) the currents are the barotropic
+//!   gyres of ticket M4-04: no overturning, no Ekman heat transport, no
+//!   equatorial upwelling or cold tongue. The ocean's northward heat
+//!   transport on Earth is about 0.4 PW at 45–60° N and −0.35 PW at 45–60°
+//!   S, but only about 0.1–0.3 PW at 10–30° N and nearly 0 within 10° of
+//!   the equator, where the observed 1.5–2 PW are carried mostly by the
+//!   overturning.
+//! - With the Ekman overturning: the circulation of ticket M4-03 has no
+//!   equatorial easterlies (at `f = 0` its wind blows down the pressure
+//!   gradient, so over the large ocean the winds converge meridionally on
+//!   the thermal equator), so with its winds the water sinks along the
+//!   equator and rises at 5–10°, and in the coupled loop the equator cools
+//!   across the whole large ocean, with no warm pool in its west (ticket
+//!   M4-41); `T_sub` follows the local water down, so strong upwelling
+//!   relaxes the sea towards `T_fz` (the narrow ocean between the
+//!   continents of the Earth-parameter world cools to 15–19 °C on the
+//!   equator, Earth's coldest equatorial water about 23–24 °C); the
+//!   currents' own transport is still at the surface temperature over the
+//!   whole layer (next item), and the return of the Ekman transport below
+//!   the mixed layer appears only in the deep ocean's heat, returned by
+//!   area. The flux of an edge takes the mean of its two cells' Ekman
+//!   transports, which on the irregular Voronoi grid leaves noise of the
+//!   cells' scale in the divergence (the review of ticket M4-36, a water
+//!   world under a uniform easterly against the exact divergence: up to
+//!   30 % at single cells at 15–60°, the total upwelling 309 against
+//!   331 Sv on 10,000 cells and 329 against 337 Sv on 40,000), the speckle
+//!   of its maps.
 //! - The whole wind-driven layer carries the surface temperature, which
 //!   over-states the heat of water that cools with depth; the gyres of
 //!   ticket M4-04 are weak (about 13 Sv against 30–50 Sv observed).
@@ -619,6 +764,7 @@
 //! arithmetic; transcendental functions are not needed; there is no
 //! randomness.
 
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use kuniumi_math::units::ZERO_CELSIUS_K;
@@ -637,6 +783,7 @@ use super::ocean::{OceanCurrents, OceanParams, WindStress, monthly_wind_stress};
 use crate::multigrid::{self, Multigrid};
 use crate::operators::Solve;
 use crate::sparse::SparseMatrix;
+use overturning::Overturning;
 use two_layer::TwoLayer;
 
 /// The relative residual at which the solve of a sub-step stops
@@ -676,6 +823,15 @@ pub struct SeaSurfaceParams {
     /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K) = 23.4 in
     /// [`earth`](Self::earth), the Climate stage's, since ticket M4-37.
     pub air_sea_coupling_w_m2_k: f64,
+    /// Whether the surface layer carries the Ekman overturning of ticket
+    /// M4-36 (module documentation, "The Ekman overturning"): its Ekman
+    /// transport through the cells' edges with the currents, upwelling
+    /// where it diverges and subduction where it converges
+    /// ([`SeaSurfaceModel::with_overturning`]); otherwise the coastal
+    /// upwelling of ticket M4-05 ([`SeaSurfaceModel::new`]). False in
+    /// [`earth`](Self::earth) until the Climate stage takes it (ticket
+    /// M4-40).
+    pub ekman_overturning: bool,
 }
 
 impl SeaSurfaceParams {
@@ -728,7 +884,8 @@ impl SeaSurfaceParams {
     /// under the air, `γ` =
     /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K): the sea
     /// surface of the Climate stage (module documentation, "The mixed
-    /// layer"; ticket M4-37, the single layer before it).
+    /// layer"; ticket M4-37, the single layer before it), without the Ekman
+    /// overturning of ticket M4-36 ("The Ekman overturning").
     pub fn earth() -> Self {
         Self {
             upwelling_contrast: Self::UPWELLING_CONTRAST,
@@ -737,6 +894,7 @@ impl SeaSurfaceParams {
             volumetric_heat_capacity_j_m3_k: EnergyBalanceParams::SEAWATER_DENSITY_KG_M3
                 * EnergyBalanceParams::SEAWATER_SPECIFIC_HEAT_J_KG_K,
             air_sea_coupling_w_m2_k: Self::AIR_SEA_COUPLING_W_M2_K,
+            ekman_overturning: false,
         }
     }
 
@@ -930,7 +1088,9 @@ pub struct SeaSurfaceBudget {
     /// Heat that upwelling takes from the coastal cells at the end of the
     /// step, `Σ u (θ(T') − T_fz)`, and returns to the ocean: none from a
     /// cell whose water lies at the freezing point under its ice (module
-    /// documentation, "The model").
+    /// documentation, "The model"). With the Ekman overturning the heat the
+    /// deep ocean gains, `Σ c (θ(T') − T_fz) − Σ δ T_fz`, and returns
+    /// ("The Ekman overturning").
     pub upwelling_w_m2: f64,
     /// Heat that the sea surface gives the air above it at the end of the
     /// step, `Σ a γ (T_o' − T_a')` (module documentation, "The mixed
@@ -965,6 +1125,58 @@ struct IcedSystem {
     multigrid: Multigrid,
 }
 
+/// The water that rises into the surface layer, as the model is built
+/// ([`SeaSurfaceModel::new`], [`SeaSurfaceModel::with_overturning`]).
+enum Vertical {
+    /// The coastal upwelling of each month (m³/s per cell; ticket M4-05).
+    Coastal([Vec<f64>; MONTHS]),
+    /// The Ekman fluxes of each month (m³/s per CSR entry; ticket M4-36).
+    Ekman([Vec<f64>; MONTHS]),
+}
+
+/// The diffusion of `balance` and the upwind advection `advection` (the
+/// units of the rows per kelvin, per CSR entry `(offsets, neighbors)`, out
+/// of the cell): off the diagonal `−D w_ij + min(q_e, 0)`, on it
+/// `Σ_j D w_ij + Σ_e max(q_e, 0)`.
+fn advection_operator(
+    balance: &EnergyBalance,
+    (offsets, neighbors): (&[u32], &[u32]),
+    advection: &[f64],
+) -> SparseMatrix {
+    let n = balance.len();
+    let d = balance.params().diffusion_w_m2_k;
+    let laplacian = balance.laplacian();
+    let mut diagonal = Vec::with_capacity(n);
+    let mut rows: Vec<Vec<(u32, f64)>> = Vec::with_capacity(n);
+    for i in 0..n {
+        let w = laplacian.weights(i as u32);
+        let mut sum = 0.0;
+        let mut row = Vec::with_capacity(w.len());
+        for (s, k) in (offsets[i] as usize..offsets[i + 1] as usize).enumerate() {
+            let q = advection[k];
+            sum += d * w[s];
+            let mut off = -(d * w[s]);
+            if q > 0.0 {
+                sum += q;
+            } else {
+                off += q;
+            }
+            row.push((neighbors[k], off));
+        }
+        row.sort_by_key(|e| e.0);
+        diagonal.push(sum);
+        rows.push(row);
+    }
+    SparseMatrix::from_rows(diagonal, &rows)
+}
+
+/// `operator` with the masses `mass` and the couplings `u` added to its
+/// diagonal.
+fn with_couplings(operator: &SparseMatrix, mass: &[f64], u: &[f64]) -> SparseMatrix {
+    let base = operator.diagonal();
+    operator.with_diagonal((0..base.len()).map(|i| base[i] + mass[i] + u[i]).collect())
+}
+
 /// The energy balance of a planet with the heat carried by its ocean
 /// currents and taken by coastal upwelling (module documentation): the
 /// energy balance, the coefficients of the advection and of the upwelling,
@@ -977,17 +1189,21 @@ pub struct SeaSurfaceModel {
     offsets: Vec<u32>,
     /// The neighbours, as in the grid.
     neighbors: Vec<u32>,
-    /// `ρ_w c_w Q_e` per CSR entry (W/K), out of the cell.
+    /// `ρ_w c_w Q_e` per CSR entry (W/K), out of the cell; with the Ekman
+    /// overturning the annual mean of `ρ_w c_w (Q_e + F_e)`.
     heat_flow_w_k: Vec<f64>,
     /// `q_e = ρ_w c_w Q_e / R²` per CSR entry, out of the cell (the units of
-    /// the rows per kelvin).
+    /// the rows per kelvin); with the Ekman overturning the annual mean of
+    /// the months' (`Overturning::advection`).
     advection: Vec<f64>,
     /// The diffusion and the advection: off the diagonal
     /// `−D w_ij + min(q_e, 0)`, on it `Σ_j D w_ij + Σ_e max(q_e, 0)`.
     operator: SparseMatrix,
-    /// `u_i` of each month (the units of the rows per kelvin).
+    /// `u_i` of each month (the units of the rows per kelvin); with the
+    /// Ekman overturning `c_i = u_i − δ_i` (module documentation, "The Ekman
+    /// overturning").
     upwelling_coupling: [Vec<f64>; MONTHS],
-    /// The annual mean of `u_i`.
+    /// The annual mean of `u_i` (of `c_i` with the Ekman overturning).
     mean_upwelling_coupling: Vec<f64>,
     /// The upwelling of each month (m³/s).
     upwelling_m3_s: [Vec<f64>; MONTHS],
@@ -1007,6 +1223,12 @@ pub struct SeaSurfaceModel {
     /// The mixed layer's air nodes and matrices (module documentation, "The
     /// mixed layer"; ticket M4-12), none with a single layer.
     two_layer: Option<TwoLayer>,
+    /// The planet's radius (m).
+    radius_m: f64,
+    /// The months' transports of the surface layer with the Ekman
+    /// overturning (module documentation, "The Ekman overturning"; ticket
+    /// M4-36), none with the coastal upwelling of ticket M4-05.
+    overturning: Option<Overturning>,
 }
 
 impl SeaSurfaceModel {
@@ -1016,14 +1238,16 @@ impl SeaSurfaceModel {
     /// currents), on a planet of radius `radius_m`, with the
     /// transports `transport_m3_s` of the currents (m³/s per CSR entry of
     /// the grid, out of the cell, as
-    /// [`super::ocean::OceanCurrents::transport_m3_s`]) and the upwelling
-    /// of each month `upwelling_m3_s` (m³/s per cell,
-    /// [`coastal_upwelling_m3_s`]).
+    /// [`super::ocean::OceanCurrents::transport_m3_s`]) and the coastal
+    /// upwelling of each month `upwelling_m3_s` (m³/s per cell,
+    /// [`coastal_upwelling_m3_s`]; ticket M4-05). The Ekman overturning
+    /// takes [`with_overturning`](Self::with_overturning).
     ///
     /// # Panics
     ///
     /// If a parameter is out of range or the radius not finite and
-    /// positive; if the energy balance is not of `grid`, or its freezing
+    /// positive; if `params` asks for the Ekman overturning; if the energy
+    /// balance is not of `grid`, or its freezing
     /// point of sea water (where its sea is under full ice) is not the
     /// water's `T_fz` here, bit for bit (a cell's piece of the enthalpy and
     /// the state of its water would disagree; ticket M4-28); if the transports
@@ -1038,6 +1262,111 @@ impl SeaSurfaceModel {
         radius_m: f64,
         transport_m3_s: &[f64],
         upwelling_m3_s: [Vec<f64>; MONTHS],
+    ) -> Self {
+        assert!(
+            !params.ekman_overturning,
+            "the coastal upwelling needs `ekman_overturning` off: the overturning takes \
+             `SeaSurfaceModel::with_overturning`"
+        );
+        Self::build(
+            balance,
+            params,
+            grid,
+            radius_m,
+            transport_m3_s,
+            Vertical::Coastal(upwelling_m3_s),
+        )
+    }
+
+    /// The sea surface over the energy balance `balance` of the grid `grid`
+    /// with the Ekman overturning of ticket M4-36 (module documentation,
+    /// "The Ekman overturning"), on a planet of radius `radius_m`: the
+    /// transports `transport_m3_s` of the currents, as in
+    /// [`new`](Self::new), and the Ekman fluxes of the surface layer of each
+    /// month `ekman_m3_s` (m³/s per CSR entry, out of the cell,
+    /// [`ekman_flux_m3_s`]), whose sum is the surface layer's transport and
+    /// whose divergence its upwelling and subduction; the months'
+    /// [`upwelling_m3_s`](Self::upwelling_m3_s) are the positive part of
+    /// that divergence.
+    ///
+    /// # Panics
+    ///
+    /// As [`new`](Self::new), but if `params` does not ask for the Ekman
+    /// overturning; and if a month's Ekman fluxes do not hold one finite
+    /// value per CSR entry, are not antisymmetric or are not zero at an edge
+    /// of a land cell.
+    pub fn with_overturning(
+        balance: EnergyBalance,
+        params: &SeaSurfaceParams,
+        grid: &SphereGrid,
+        radius_m: f64,
+        transport_m3_s: &[f64],
+        ekman_m3_s: [Vec<f64>; MONTHS],
+    ) -> Self {
+        assert!(
+            params.ekman_overturning,
+            "the overturning needs `ekman_overturning`: the coastal upwelling takes \
+             `SeaSurfaceModel::new`"
+        );
+        Self::build(
+            balance,
+            params,
+            grid,
+            radius_m,
+            transport_m3_s,
+            Vertical::Ekman(ekman_m3_s),
+        )
+    }
+
+    /// The sea surface of [`new`](Self::new) with the coastal upwelling
+    /// ([`coastal_upwelling_m3_s`]) of the months' stresses `stress`, or,
+    /// where `params` asks for it, of
+    /// [`with_overturning`](Self::with_overturning) with their Ekman fluxes
+    /// ([`ekman_flux_m3_s`]), on the planet of `ocean` (its radius, rotation
+    /// and sea water): the model of the coupled loop
+    /// ([`super::coupling`]) and of [`monthly_sea_surface_temperature`].
+    ///
+    /// # Panics
+    ///
+    /// As [`new`](Self::new), [`with_overturning`](Self::with_overturning),
+    /// [`coastal_upwelling_m3_s`] and [`ekman_flux_m3_s`].
+    pub fn from_stress(
+        balance: EnergyBalance,
+        params: &SeaSurfaceParams,
+        ocean: &OceanParams,
+        grid: &SphereGrid,
+        transport_m3_s: &[f64],
+        stress: &[WindStress; MONTHS],
+    ) -> Self {
+        let mask = balance.ocean().to_vec();
+        if params.ekman_overturning {
+            let ekman: [Vec<f64>; MONTHS] =
+                core::array::from_fn(|k| ekman_flux_m3_s(params, ocean, grid, &mask, &stress[k]));
+            Self::with_overturning(balance, params, grid, ocean.radius_m, transport_m3_s, ekman)
+        } else {
+            let upwelling: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+                coastal_upwelling_m3_s(params, ocean, grid, &mask, &stress[k])
+            });
+            Self::new(
+                balance,
+                params,
+                grid,
+                ocean.radius_m,
+                transport_m3_s,
+                upwelling,
+            )
+        }
+    }
+
+    /// [`new`](Self::new) and [`with_overturning`](Self::with_overturning)
+    /// with the water that rises into the surface layer `vertical`.
+    fn build(
+        balance: EnergyBalance,
+        params: &SeaSurfaceParams,
+        grid: &SphereGrid,
+        radius_m: f64,
+        transport_m3_s: &[f64],
+        vertical: Vertical,
     ) -> Self {
         assert!(
             params.is_valid(),
@@ -1084,6 +1413,23 @@ impl SeaSurfaceModel {
             "the sea surface needs finite transports"
         );
         let ocean = balance.ocean();
+        if let Vertical::Ekman(ekman) = &vertical {
+            for (k, month) in ekman.iter().enumerate() {
+                assert_eq!(
+                    month.len(),
+                    neighbors.len(),
+                    "month {} of the overturning needs one Ekman flux per CSR entry: {} for {}",
+                    k + 1,
+                    month.len(),
+                    neighbors.len()
+                );
+                assert!(
+                    month.iter().all(|f| f.is_finite()),
+                    "month {} of the overturning needs finite Ekman fluxes",
+                    k + 1
+                );
+            }
+        }
         for i in 0..n {
             for k in offsets[i] as usize..offsets[i + 1] as usize {
                 let j = neighbors[k] as usize;
@@ -1099,60 +1445,94 @@ impl SeaSurfaceModel {
                     (ocean[i] && ocean[j]) || transport_m3_s[k] == 0.0,
                     "the sea surface needs no transport at a land cell: cell {i} to {j}"
                 );
+                if let Vertical::Ekman(ekman) = &vertical {
+                    for month in ekman {
+                        assert!(
+                            month[back] + month[k] == 0.0,
+                            "the overturning needs antisymmetric Ekman fluxes: cell {i} to {j}"
+                        );
+                        assert!(
+                            (ocean[i] && ocean[j]) || month[k] == 0.0,
+                            "the overturning needs no Ekman flux at a land cell: cell {i} to {j}"
+                        );
+                    }
+                }
             }
         }
-        for (k, month) in upwelling_m3_s.iter().enumerate() {
-            assert_eq!(
-                month.len(),
-                n,
-                "month {} of the upwelling needs one value per cell",
-                k + 1
-            );
-            assert!(
-                month
-                    .iter()
-                    .zip(ocean)
-                    .all(|(&w, &o)| w >= 0.0 && w.is_finite() && (o || w == 0.0)),
-                "month {} of the upwelling needs finite, non-negative values, zero on land",
-                k + 1
-            );
+        if let Vertical::Coastal(upwelling_m3_s) = &vertical {
+            for (k, month) in upwelling_m3_s.iter().enumerate() {
+                assert_eq!(
+                    month.len(),
+                    n,
+                    "month {} of the upwelling needs one value per cell",
+                    k + 1
+                );
+                assert!(
+                    month
+                        .iter()
+                        .zip(ocean)
+                        .all(|(&w, &o)| w >= 0.0 && w.is_finite() && (o || w == 0.0)),
+                    "month {} of the upwelling needs finite, non-negative values, zero on land",
+                    k + 1
+                );
+            }
         }
 
         let r2 = radius_m * radius_m;
         let capacity = params.volumetric_heat_capacity_j_m3_k;
-        let heat_flow_w_k: Vec<f64> = transport_m3_s.iter().map(|q| capacity * q).collect();
-        let advection: Vec<f64> = heat_flow_w_k.iter().map(|f| f / r2).collect();
-        let d = balance.params().diffusion_w_m2_k;
-        let laplacian = balance.laplacian();
-        let mut diagonal = Vec::with_capacity(n);
-        let mut rows: Vec<Vec<(u32, f64)>> = Vec::with_capacity(n);
-        for i in 0..n {
-            let w = laplacian.weights(i as u32);
-            let mut sum = 0.0;
-            let mut row = Vec::with_capacity(w.len());
-            for (s, k) in (offsets[i] as usize..offsets[i + 1] as usize).enumerate() {
-                let q = advection[k];
-                sum += d * w[s];
-                let mut off = -(d * w[s]);
-                if q > 0.0 {
-                    sum += q;
-                } else {
-                    off += q;
-                }
-                row.push((neighbors[k], off));
-            }
-            row.sort_by_key(|e| e.0);
-            diagonal.push(sum);
-            rows.push(row);
-        }
-        let operator = SparseMatrix::from_rows(diagonal, &rows);
         let kappa = params.upwelling_contrast;
-        let upwelling_coupling: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
-            upwelling_m3_s[k]
-                .iter()
-                .map(|w| kappa * (capacity * w) / r2)
-                .collect()
-        });
+        let t_fz = params.freezing_temperature_k;
+        let (heat_flow_w_k, upwelling_coupling, upwelling_m3_s, overturning) = match vertical {
+            Vertical::Coastal(upwelling_m3_s) => {
+                let heat_flow_w_k: Vec<f64> = transport_m3_s.iter().map(|q| capacity * q).collect();
+                let upwelling_coupling: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+                    upwelling_m3_s[k]
+                        .iter()
+                        .map(|w| kappa * (capacity * w) / r2)
+                        .collect()
+                });
+                (heat_flow_w_k, upwelling_coupling, upwelling_m3_s, None)
+            }
+            Vertical::Ekman(ekman_m3_s) => {
+                // The annual-mean transport of the surface layer.
+                let heat_flow_w_k: Vec<f64> = (0..neighbors.len())
+                    .map(|k| {
+                        let mut sum = 0.0;
+                        for month in &ekman_m3_s {
+                            sum += month[k];
+                        }
+                        capacity * (transport_m3_s[k] + sum / MONTHS as f64)
+                    })
+                    .collect();
+                let overturning = Overturning::new(
+                    &offsets,
+                    transport_m3_s,
+                    ekman_m3_s,
+                    (capacity, radius_m, t_fz),
+                );
+                // `c = u − δ` with `u = κ max(δ, 0)`, and the rising water.
+                let upwelling_coupling: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+                    overturning.divergence[k]
+                        .iter()
+                        .map(|&d| if d > 0.0 { kappa * d - d } else { -d })
+                        .collect()
+                });
+                let upwelling_m3_s: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+                    overturning.divergence[k]
+                        .iter()
+                        .map(|&d| if d > 0.0 { d * r2 / capacity } else { 0.0 })
+                        .collect()
+                });
+                (
+                    heat_flow_w_k,
+                    upwelling_coupling,
+                    upwelling_m3_s,
+                    Some(overturning),
+                )
+            }
+        };
+        let advection: Vec<f64> = heat_flow_w_k.iter().map(|f| f / r2).collect();
+        let operator = advection_operator(&balance, (&offsets, &neighbors), &advection);
         let mut mean_upwelling_coupling = vec![0.0; n];
         for month in &upwelling_coupling {
             for (m, u) in mean_upwelling_coupling.iter_mut().zip(month) {
@@ -1177,14 +1557,7 @@ impl SeaSurfaceModel {
         let step_mass: Vec<f64> = (0..n)
             .map(|i| areas[i] * (capacities[i] / dt + b))
             .collect();
-        let mean_matrix = {
-            let base = operator.diagonal();
-            operator.with_diagonal(
-                (0..n)
-                    .map(|i| base[i] + step_mass[i] + mean_upwelling_coupling[i])
-                    .collect(),
-            )
-        };
+        let mean_matrix = with_couplings(&operator, &step_mass, &mean_upwelling_coupling);
         let step_multigrid = Multigrid::with_prolongators_of(mean_matrix, balance.step_multigrid());
         let mut model = Self {
             balance,
@@ -1202,6 +1575,8 @@ impl SeaSurfaceModel {
             step_multigrid,
             returns: core::array::from_fn(|_| OnceLock::new()),
             two_layer: None,
+            radius_m,
+            overturning,
         };
         if params.has_mixed_layer() {
             model.two_layer = Some(TwoLayer::new(&model, params.air_sea_coupling_w_m2_k));
@@ -1215,8 +1590,54 @@ impl SeaSurfaceModel {
     fn open_return(&self, month: usize) -> &[f64] {
         self.returns[month].get_or_init(|| {
             let u = &self.upwelling_coupling[month];
-            let matrix = self.matrix(&self.step_mass, u);
+            let matrix = with_couplings(&self.month_operator(month), &self.step_mass, u);
             self.return_vector(&matrix, &self.step_multigrid, u)
+        })
+    }
+
+    /// The diffusion and the advection of month `month` (module
+    /// documentation, "Time stepping"): the operator of the currents, or with
+    /// the Ekman overturning that of the month's transports of the surface
+    /// layer, assembled here ("The Ekman overturning").
+    fn month_operator(&self, month: usize) -> Cow<'_, SparseMatrix> {
+        match &self.overturning {
+            None => Cow::Borrowed(&self.operator),
+            Some(o) => Cow::Owned(advection_operator(
+                &self.balance,
+                (&self.offsets, &self.neighbors),
+                &o.advection[month],
+            )),
+        }
+    }
+
+    /// The advection `q_e` of month `month` per CSR entry (the units of the
+    /// rows per kelvin): that of the currents, or with the Ekman
+    /// overturning the month's transports of the surface layer.
+    fn month_advection(&self, month: usize) -> &[f64] {
+        match &self.overturning {
+            None => &self.advection,
+            Some(o) => &o.advection[month],
+        }
+    }
+
+    /// With the Ekman overturning, the constant `Σ_i δ_i T_fz` of the deep
+    /// ocean's heat of month `month`, or of the annual mean where `month` is
+    /// none (module documentation, "The Ekman overturning"); none otherwise.
+    fn deep_heat(&self, month: Option<usize>) -> Option<f64> {
+        self.overturning.as_ref().map(|o| match month {
+            Some(m) => o.deep[m],
+            None => o.mean_deep,
+        })
+    }
+
+    /// With the Ekman overturning, `δ_i T_fz` of cell `i` in month `month`,
+    /// or of the annual mean where `month` is none, for the right-hand side
+    /// of its row; none otherwise.
+    fn divergence_heat(&self, month: Option<usize>, i: usize) -> Option<f64> {
+        let t_fz = self.params.freezing_temperature_k;
+        self.overturning.as_ref().map(|o| match month {
+            Some(m) => o.divergence[m][i] * t_fz,
+            None => o.mean_divergence[i] * t_fz,
         })
     }
 
@@ -1273,7 +1694,10 @@ impl SeaSurfaceModel {
         }
     }
 
-    /// The upwelling of each month (m³/s per cell).
+    /// The upwelling of each month (m³/s per cell): the coastal upwelling
+    /// of [`new`](Self::new), or with the Ekman overturning the positive
+    /// part of the divergence of the surface layer's transport (module
+    /// documentation, "The Ekman overturning").
     pub fn upwelling_m3_s(&self) -> &[Vec<f64>; MONTHS] {
         &self.upwelling_m3_s
     }
@@ -1282,9 +1706,11 @@ impl SeaSurfaceModel {
     /// Voronoi edges for the temperatures `temperature_k` (K), per CSR
     /// entry in the order of [`SphereGrid::neighbors`]:
     /// `ρ_w c_w Q_e T_up(e)`, with the temperature of the cell the water
-    /// comes from. The flux of an edge is the same from both sides with
-    /// the opposite sign, bit for bit, so the fluxes of a closed basin sum
-    /// to zero.
+    /// comes from; with the Ekman overturning the annual-mean transport of
+    /// the surface layer, `ρ_w c_w (Q_e + F̄_e) T_up(e)` (module
+    /// documentation, "The Ekman overturning"). The flux of an edge is the
+    /// same from both sides with the opposite sign, bit for bit, so the
+    /// fluxes of a closed basin sum to zero.
     ///
     /// # Panics
     ///
@@ -1305,6 +1731,66 @@ impl SeaSurfaceModel {
             }
         }
         flux_w
+    }
+
+    /// The ocean's annual-mean heat convergence of each cell (W) at the
+    /// monthly sea-level temperatures `months_k` (K, one per cell: the
+    /// cells' means, the surface nodes' with the mixed layer, as
+    /// [`Temperature::sea_level_k`]): in each month, at the water
+    /// temperatures `θ = max(T, T_fz)`, the heat the currents (and with the
+    /// Ekman overturning the surface layer's transport) bring in less what
+    /// they carry out, `−Σ_e q_e θ_up(e)`; the vertical exchange,
+    /// `−c_i (θ_i − T_fz) + δ_i T_fz` (the upwelling `−u_i (θ_i − T_fz)`
+    /// without the overturning); and the return of the deep ocean's heat,
+    /// `s_i Σ_j [c_j (θ_j − T_fz) − δ_j T_fz]` (module documentation, "The
+    /// Ekman overturning"); times `R²`, averaged over the months. It is 0 on
+    /// land and sums to 0 over the planet up to rounding.
+    /// [`northward_heat_transport_w`] gives the northward transport it
+    /// implies. For a month's transports it is linear in `θ`, so at the
+    /// monthly means it is the mean over the month's sub-steps but for the
+    /// ends of the trapezoidal mean and the kink of `θ` at `T_fz`.
+    ///
+    /// # Panics
+    ///
+    /// If a month does not hold one temperature per cell.
+    pub fn ocean_heat_convergence_w(&self, months_k: &[Vec<f64>; MONTHS]) -> Vec<f64> {
+        let n = self.len();
+        for month in months_k {
+            assert_eq!(month.len(), n, "one temperature per cell");
+        }
+        let t_fz = self.params.freezing_temperature_k;
+        let r2 = self.radius_m * self.radius_m;
+        let mut convergence_w = vec![0.0; n];
+        for (month, temperature_k) in months_k.iter().enumerate() {
+            let water: Vec<f64> = temperature_k.iter().map(|&t| self.water_k(t)).collect();
+            let advection = self.month_advection(month);
+            let c = &self.upwelling_coupling[month];
+            let divergence = self.overturning.as_ref().map(|o| &o.divergence[month]);
+            let delta = |i: usize| divergence.map_or(0.0, |d| d[i]);
+            let mut deep = 0.0;
+            for i in 0..n {
+                deep += c[i] * (water[i] - t_fz) - delta(i) * t_fz;
+            }
+            for (i, total) in convergence_w.iter_mut().enumerate() {
+                let mut x = 0.0;
+                for k in self.offsets[i] as usize..self.offsets[i + 1] as usize {
+                    let q = advection[k];
+                    let upwind = if q > 0.0 {
+                        water[i]
+                    } else {
+                        water[self.neighbors[k] as usize]
+                    };
+                    x -= q * upwind;
+                }
+                x += delta(i) * t_fz - c[i] * (water[i] - t_fz) + self.share[i] * deep;
+                *total += x * r2;
+            }
+        }
+        for x in &mut convergence_w {
+            *x /= MONTHS as f64;
+        }
+        debug_assert!(convergence_w.iter().all(|x| x.is_finite()));
+        convergence_w
     }
 
     /// `θ(T)`, the temperature of the water of a cell whose sea-level
@@ -1332,8 +1818,14 @@ impl SeaSurfaceModel {
     /// advection unchanged. The same arithmetic as [`Self::new`] for every
     /// other entry, so with no cell frozen and no factors it is the
     /// operator, bit for bit.
-    fn operator_with(&self, frozen: &[bool], factors: Option<&[f64]>) -> SparseMatrix {
+    fn operator_with(
+        &self,
+        month: usize,
+        frozen: &[bool],
+        factors: Option<&[f64]>,
+    ) -> SparseMatrix {
         let n = self.len();
+        let advection = self.month_advection(month);
         let d = self.balance.params().diffusion_w_m2_k;
         let laplacian = self.balance.laplacian();
         let mut diagonal = Vec::with_capacity(n);
@@ -1343,7 +1835,7 @@ impl SeaSurfaceModel {
             let mut sum = 0.0;
             let mut row = Vec::with_capacity(w.len());
             for (s, k) in (self.offsets[i] as usize..self.offsets[i + 1] as usize).enumerate() {
-                let q = self.advection[k];
+                let q = advection[k];
                 let j = self.neighbors[k];
                 let conductance = match factors {
                     None => d * w[s],
@@ -1374,13 +1866,13 @@ impl SeaSurfaceModel {
     /// the row of cell `i`, `−Σ_e q_e T_fz` over the edges of `i` out of a
     /// frozen `i` and into `i` from a frozen neighbour (in CSR order), for
     /// the right-hand side.
-    fn frozen_inflow(&self, i: usize, frozen: &[bool]) -> f64 {
+    fn frozen_inflow(&self, month: usize, i: usize, frozen: &[bool]) -> f64 {
         let freezing = self.params.freezing_temperature_k;
+        let entries = self.offsets[i] as usize..self.offsets[i + 1] as usize;
+        let advection = &self.month_advection(month)[entries.clone()];
         let mut sum = 0.0;
-        for k in self.offsets[i] as usize..self.offsets[i + 1] as usize {
-            let q = self.advection[k];
-            let j = self.neighbors[k] as usize;
-            if (q > 0.0 && frozen[i]) || (q < 0.0 && frozen[j]) {
+        for (&q, &j) in advection.iter().zip(&self.neighbors[entries]) {
+            if (q > 0.0 && frozen[i]) || (q < 0.0 && frozen[j as usize]) {
                 sum -= q * freezing;
             }
         }
@@ -1390,9 +1882,7 @@ impl SeaSurfaceModel {
     /// The matrix with the masses `mass` and the upwelling couplings `u` on
     /// its diagonal, besides the diffusion and the advection.
     fn matrix(&self, mass: &[f64], u: &[f64]) -> SparseMatrix {
-        let base = self.operator.diagonal();
-        self.operator
-            .with_diagonal((0..self.len()).map(|i| base[i] + mass[i] + u[i]).collect())
+        with_couplings(&self.operator, mass, u)
     }
 
     /// The multigrid of the matrix with the masses `mass` and the
@@ -1430,14 +1920,16 @@ impl SeaSurfaceModel {
 
     /// Solves the system of `matrix` (masses `mass`, upwelling couplings
     /// `u`), preconditioned by `multigrid`, with the return of the upwelled
-    /// heat for the right-hand side `rhs` (which holds `u_i T_fz`),
-    /// starting from and into `values` (module documentation, "Time
-    /// stepping").
+    /// heat for the right-hand side `rhs` (which holds `u_i T_fz`, and with
+    /// the Ekman overturning `δ_i T_fz`), starting from and into `values`
+    /// (module documentation, "Time stepping"); `deep` is the deep ocean's
+    /// constant `Σ δ_i T_fz` of the Ekman overturning ("The Ekman
+    /// overturning").
     fn solve_with_return(
         &self,
         (matrix, multigrid): (&SparseMatrix, &Multigrid),
         mass: &[f64],
-        u: &[f64],
+        (u, deep): (&[f64], Option<f64>),
         z: &[f64],
         rhs: &mut [f64],
         values: &mut [f64],
@@ -1448,7 +1940,10 @@ impl SeaSurfaceModel {
             for &x in u {
                 total += x;
             }
-            let returned = total * self.params.freezing_temperature_k;
+            let mut returned = total * self.params.freezing_temperature_k;
+            if let Some(deep) = deep {
+                returned += deep;
+            }
             for (r, s) in rhs.iter_mut().zip(&self.share) {
                 *r -= s * returned;
             }
@@ -1480,11 +1975,12 @@ impl SeaSurfaceModel {
     /// inside BiCGSTAB, whose operator is `A − s uᵀ`
     /// ([`multigrid::bicgstab_rank_one`]; module documentation, "Time
     /// stepping"), for the right-hand side `rhs` (which holds `u_i T_fz`),
-    /// starting from and into `values`.
+    /// starting from and into `values`; `deep` as for
+    /// [`solve_with_return`](Self::solve_with_return).
     fn solve_iced(
         &self,
         (matrix, multigrid): (&SparseMatrix, &Multigrid),
-        u: &[f64],
+        (u, deep): (&[f64], Option<f64>),
         rhs: &mut [f64],
         values: &mut [f64],
     ) -> Solve {
@@ -1502,7 +1998,10 @@ impl SeaSurfaceModel {
         for &x in u {
             total += x;
         }
-        let returned = total * self.params.freezing_temperature_k;
+        let mut returned = total * self.params.freezing_temperature_k;
+        if let Some(deep) = deep {
+            returned += deep;
+        }
         for (r, s) in rhs.iter_mut().zip(&self.share) {
             *r -= s * returned;
         }
@@ -1538,12 +2037,20 @@ impl SeaSurfaceModel {
         insolation_w_m2: &[f64],
     ) -> SeaSurfaceBudget {
         assert!(month < MONTHS, "a month is 0 to 11, got {month}");
-        if self.two_layer.is_some() {
-            return self.step_two_layer(month, temperature_k, insolation_w_m2, (&mut None, None));
+        if let Some(two) = &self.two_layer {
+            let operator = two.month_operator(self, month);
+            return self.step_two_layer(
+                month,
+                temperature_k,
+                insolation_w_m2,
+                &operator,
+                (&mut None, None),
+            );
         }
-        let matrix = self.matrix(&self.step_mass, &self.upwelling_coupling[month]);
+        let operator = self.month_operator(month);
+        let matrix = with_couplings(&operator, &self.step_mass, &self.upwelling_coupling[month]);
         self.step(
-            &matrix,
+            (&operator, &matrix),
             month,
             temperature_k,
             insolation_w_m2,
@@ -1551,12 +2058,13 @@ impl SeaSurfaceModel {
         )
     }
 
-    /// [`substep`](Self::substep) with the month's matrix `matrix`, that of
-    /// open water: Newton's method on the pieces of the enthalpy and the
-    /// state of the water (module documentation, "Time stepping").
+    /// [`substep`](Self::substep) with the month's operator `operator`
+    /// ([`month_operator`](Self::month_operator)) and its matrix `matrix`,
+    /// that of open water: Newton's method on the pieces of the enthalpy and
+    /// the state of the water (module documentation, "Time stepping").
     fn step(
         &self,
-        matrix: &SparseMatrix,
+        (operator, matrix): (&SparseMatrix, &SparseMatrix),
         month: usize,
         temperature_k: &mut [f64],
         insolation_w_m2: &[f64],
@@ -1619,7 +2127,10 @@ impl SeaSurfaceModel {
                 rhs[i] = areas[i] * (stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K)
                     + couplings[i] * t_fz;
                 if any_frozen {
-                    rhs[i] += self.frozen_inflow(i, &frozen);
+                    rhs[i] += self.frozen_inflow(month, i, &frozen);
+                }
+                if let Some(heat) = self.divergence_heat(Some(month), i) {
+                    rhs[i] += heat;
                 }
             }
             let solve = if plain {
@@ -1627,7 +2138,7 @@ impl SeaSurfaceModel {
                 self.solve_with_return(
                     (matrix, &self.step_multigrid),
                     &self.step_mass,
-                    u,
+                    (u, self.deep_heat(Some(month))),
                     z,
                     &mut rhs,
                     temperature_k,
@@ -1642,10 +2153,10 @@ impl SeaSurfaceModel {
                     // The iteration's own matrix.
                     let masked;
                     let operator = if any_frozen || factors.is_some() {
-                        masked = self.operator_with(&frozen, factors.as_deref());
+                        masked = self.operator_with(month, &frozen, factors.as_deref());
                         &masked
                     } else {
-                        &self.operator
+                        operator
                     };
                     let base = operator.diagonal();
                     let matrix = operator.with_diagonal(
@@ -1673,7 +2184,12 @@ impl SeaSurfaceModel {
                 }
                 let kept = &system.as_ref().expect("the system was just made").multigrid;
                 let matrix = own.as_ref().unwrap_or(kept.matrix());
-                self.solve_iced((matrix, kept), &couplings, &mut rhs, temperature_k)
+                self.solve_iced(
+                    (matrix, kept),
+                    (&couplings, self.deep_heat(Some(month))),
+                    &mut rhs,
+                    temperature_k,
+                )
             };
             balance.pieces_into(temperature_k, &mut next_pieces);
             frozen_into(temperature_k, &mut next_frozen);
@@ -1695,6 +2211,9 @@ impl SeaSurfaceModel {
             emitted += s * (a + b * (temperature_k[i] - ZERO_CELSIUS_K));
             stored += s * balance.stored_j_m2(i, before[i], temperature_k[i]) / dt;
             upwelled += couplings[i] * (temperature_k[i] - t_fz);
+        }
+        if let Some(deep) = self.deep_heat(Some(month)) {
+            upwelled -= deep;
         }
         debug_assert!(
             temperature_k.iter().all(|t| t.is_finite()),
@@ -1791,6 +2310,7 @@ impl SeaSurfaceModel {
         let u = &self.upwelling_coupling[month];
         let t_fz = self.params.freezing_temperature_k;
         let cells = frozen.cells();
+        let advection = self.month_advection(month);
         let absorbed: Vec<f64> = (0..m)
             .map(|l| {
                 let i = cells[l];
@@ -1831,7 +2351,7 @@ impl SeaSurfaceModel {
                     2.0 * gi * gj / (gi + gj)
                 };
                 let conductance = d * weights[s] * h;
-                let q = self.advection[k];
+                let q = advection[k];
                 if local.is_none() {
                     edge += conductance * around_end[j];
                     if q < 0.0 {
@@ -1855,6 +2375,8 @@ impl SeaSurfaceModel {
             }
         }
         let share: Vec<f64> = cells.iter().map(|&i| self.share[i]).collect();
+        // With the Ekman overturning, the deep ocean's constant `Σ δ T_fz`.
+        let deep = self.deep_heat(Some(month));
         let piece_of = |l: usize, t: f64| {
             if ocean[cells[l]] {
                 p.ocean_piece(t)
@@ -1896,6 +2418,9 @@ impl SeaSurfaceModel {
                 let mut r = areas[i] * (stored / dt + absorbed[l] - a + b * ZERO_CELSIUS_K)
                     + boundary[l]
                     + couplings[l] * t_fz;
+                if let Some(heat) = self.divergence_heat(Some(month), i) {
+                    r += heat;
+                }
                 let mut diag = areas[i] * (c / dt + b) + couplings[l];
                 let mut row = Vec::with_capacity(first_edge[l + 1] - first_edge[l]);
                 for &(local, conductance, q) in &edges[first_edge[l]..first_edge[l + 1]] {
@@ -1923,7 +2448,7 @@ impl SeaSurfaceModel {
                     }
                 }
                 if returns {
-                    r += share[l] * (returned - coupled * t_fz);
+                    r += share[l] * (returned - coupled * t_fz - deep.unwrap_or(0.0));
                 }
                 row.sort_unstable_by_key(|e| e.0);
                 rows.push(row);
@@ -2015,7 +2540,8 @@ impl SeaSurfaceModel {
                 .month_two_layer(month, temperature_k, insolation_w_m2, starts)
                 .0;
         }
-        let matrix = self.matrix(&self.step_mass, &self.upwelling_coupling[month]);
+        let operator = self.month_operator(month);
+        let matrix = with_couplings(&operator, &self.step_mass, &self.upwelling_coupling[month]);
         let steps = energy_balance::SUBSTEPS_PER_MONTH;
         let mut sum: Vec<f64> = temperature_k.iter().map(|t| 0.5 * t).collect();
         // The month's hierarchy under ice or the winter inversion, and the
@@ -2035,7 +2561,7 @@ impl SeaSurfaceModel {
             }
             previous = Some(temperature_k.to_vec());
             self.step(
-                &matrix,
+                (&operator, &matrix),
                 month,
                 temperature_k,
                 insolation_w_m2,
@@ -2130,19 +2656,40 @@ impl SeaSurfaceModel {
         let mut rhs = Vec::with_capacity(n);
         for i in 0..n {
             let absorbed = free_w_m2[i];
-            rhs.push(areas[i] * (absorbed - a + b * ZERO_CELSIUS_K) + u[i] * t_fz);
+            let mut r = areas[i] * (absorbed - a + b * ZERO_CELSIUS_K) + u[i] * t_fz;
+            if let Some(heat) = self.divergence_heat(None, i) {
+                r += heat;
+            }
+            rhs.push(r);
             temperature_k.push(ZERO_CELSIUS_K + (absorbed - a) / b);
         }
-        self.solve_with_return((matrix, warm), &mass, u, &z, &mut rhs, &mut temperature_k);
+        self.solve_with_return(
+            (matrix, warm),
+            &mass,
+            (u, self.deep_heat(None)),
+            &z,
+            &mut rhs,
+            &mut temperature_k,
+        );
         for _ in 0..WARM_START_ITERATIONS {
             let surface = self.balance.surface_temperature_k(&temperature_k);
             for i in 0..n {
                 let absorbed = free_w_m2[i]
                     - p.ice_fraction(self.balance.ocean()[i], surface[i]) * lost_w_m2[i];
                 rhs[i] = areas[i] * (absorbed - a + b * ZERO_CELSIUS_K) + u[i] * t_fz;
+                if let Some(heat) = self.divergence_heat(None, i) {
+                    rhs[i] += heat;
+                }
             }
             let before = temperature_k.clone();
-            self.solve_with_return((matrix, warm), &mass, u, &z, &mut rhs, &mut temperature_k);
+            self.solve_with_return(
+                (matrix, warm),
+                &mass,
+                (u, self.deep_heat(None)),
+                &z,
+                &mut rhs,
+                &mut temperature_k,
+            );
             if largest_difference_k(&before, &temperature_k) <= PERIODIC_TOLERANCE_K {
                 break;
             }
@@ -2325,7 +2872,9 @@ pub struct SeaSurface {
     pub temperature: Temperature,
     /// Whether each cell is ocean.
     pub ocean: Vec<bool>,
-    /// The coastal upwelling of each month (m³/s per cell).
+    /// The upwelling of each month (m³/s per cell): the coastal upwelling,
+    /// or with the Ekman overturning that of the surface layer's
+    /// divergence ([`SeaSurfaceModel::upwelling_m3_s`]).
     pub upwelling_m3_s: [Vec<f64>; MONTHS],
 }
 
@@ -2336,13 +2885,14 @@ pub struct SeaSurface {
 /// `currents` (ticket M4-04), and the coastal upwelling of the monthly
 /// stress ([`monthly_wind_stress`]) of the circulation `circulation`
 /// (ticket M4-03) over the sea-level temperatures of `temperature` (ticket
-/// M4-02, from which the winds and currents were computed); run to its
-/// periodic state ([`SeaSurfaceModel::periodic_state`]).
+/// M4-02, from which the winds and currents were computed), with the sea
+/// surface of [`SeaSurfaceParams::earth`] ([`SeaSurfaceModel::from_stress`]);
+/// run to its periodic state ([`SeaSurfaceModel::periodic_state`]).
 ///
 /// # Panics
 ///
-/// As [`EnergyBalance::new`], [`monthly_wind_stress`],
-/// [`coastal_upwelling_m3_s`] and [`SeaSurfaceModel::new`].
+/// As [`EnergyBalance::new`], [`monthly_wind_stress`] and
+/// [`SeaSurfaceModel::from_stress`].
 pub fn monthly_sea_surface_temperature(
     params: &PlanetParams,
     grid: &SphereGrid,
@@ -2364,17 +2914,15 @@ pub fn monthly_sea_surface_temperature(
     let ocean_params = OceanParams::for_planet(params);
     let sea = SeaSurfaceParams::earth();
     let stress = monthly_wind_stress(&ocean_params, circulation, &temperature.sea_level_k);
-    let upwelling_m3_s: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
-        coastal_upwelling_m3_s(&sea, &ocean_params, grid, &ocean, &stress[k])
-    });
-    let model = SeaSurfaceModel::new(
+    let model = SeaSurfaceModel::from_stress(
         balance,
         &sea,
+        &ocean_params,
         grid,
-        params.radius_m,
         &currents.transport_m3_s,
-        upwelling_m3_s.clone(),
+        &stress,
     );
+    let upwelling_m3_s = model.upwelling_m3_s().clone();
     let temperature = model.periodic_state(&monthly_insolation(params, grid));
     SeaSurface {
         temperature,
@@ -2383,7 +2931,10 @@ pub fn monthly_sea_surface_temperature(
     }
 }
 
+mod overturning;
 mod two_layer;
+
+pub use overturning::{ekman_flux_m3_s, northward_heat_transport_w};
 
 #[cfg(test)]
 mod tests;

@@ -687,6 +687,22 @@ section: every change after which an existing seed produces a different world
 - `SeaSurfaceParams::single_layer`: the sea surface's parameters with the
   single layer of M4-05 to M4-34 (`γ = ∞`), the limit of the mixed layer,
   for tests and comparisons (M4-37).
+- The Ekman overturning of the sea surface, an option
+  (`SeaSurfaceParams::ekman_overturning`, off in `earth()`; `sea_surface`,
+  "The Ekman overturning"; M4-36): the month's Ekman transport of the
+  surface layer through the cells' edges (`ekman_flux_m3_s`) carried with
+  the currents, water rising at M4-05's `κ` where it diverges (the equator,
+  the subpolar gyres and the coasts, M4-05's coastal upwelling being the
+  coastal part) and sinking where it converges, the deep ocean's heat
+  returned by area; `SeaSurfaceModel::with_overturning` and `from_stress`
+  (the model of the coupled loop and of `monthly_sea_surface_temperature`,
+  as before without the option), `ocean_heat_convergence_w` and
+  `northward_heat_transport_w`. On the 40,000-cell Earth-parameter world the
+  ocean's northward heat transport at 10–20° N rises from 0.16–0.31 PW to
+  1.6–1.7 PW in the coupled loop with the option (observed about 1.5–2 PW)
+  and the equator of the large ocean becomes a cold band 4–5 K colder than
+  its 5–10°; the Climate stage takes it with `A` and `D` fitted again in
+  M4-40, and the warm pool needs the equatorial easterlies of M4-41.
 
 ### Changed
 

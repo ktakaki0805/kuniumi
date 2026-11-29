@@ -1,0 +1,1132 @@
+//! Tests of the Ekman overturning of the surface layer (ticket M4-36).
+//!
+//! Reference values are closed forms worked out in the tests (the Ekman
+//! transport across a latitude under a zonal stress, the implicit step of
+//! two cells joined by one Ekman flux, a hand-made heat convergence),
+//! M4-05's coastal upwelling, and conservation identities. The criteria of
+//! the ticket:
+//!
+//! - criterion 1: `earth_s_ocean_carries_heat_through_the_tropics`;
+//! - criterion 2: `earth_s_equator_is_cold_in_the_coupled_loop`;
+//! - criterion 3: `upwelling_and_subduction_by_hand`,
+//!   `the_mixed_layer_conserves_the_overturning_s_heat`,
+//!   `the_overturning_closes_its_budget_in_every_substep`,
+//!   `the_heat_convergence_sums_to_zero`;
+//! - criterion 4: `earth_with_the_overturning_converges`,
+//!   `extreme_planets_stay_finite_with_the_overturning`,
+//!   `without_the_option_the_model_is_m4_05_s`, and every golden value of
+//!   the other tests unchanged;
+//! - `golden_fingerprint_of_earth_overturning_sea_surface`.
+//!
+//! The Earth tests share the runs of
+//! [`crate::stages::climate::test_worlds`] with the overturning: 40,000
+//! cells in release builds, 10,000 (another world) in debug builds, where
+//! the bounds stated in the tests apply.
+#![allow(clippy::disallowed_methods)]
+
+use core::f64::consts::PI;
+use std::sync::OnceLock;
+
+use kuniumi_math::rng::fnv1a64;
+use kuniumi_world::{PlanetParams, Settings};
+
+use super::super::*;
+use crate::stages::climate::coupling::Coupled;
+use crate::stages::climate::energy_balance::{self, monthly_temperature};
+use crate::stages::climate::insolation::monthly_zenith_cosine;
+use crate::stages::climate::test_worlds::{
+    earth_10k, earth_coupled_reference, earth_overturning_coupled_reference,
+    earth_overturning_sea_10k, earth_overturning_sea_reference, earth_reference, earth_sea_10k,
+    earth_sea_reference, overturning, sea_model_with, water,
+};
+use crate::stages::crust::SURFACE_HEIGHT;
+
+/// One degree in radians.
+const DEG: f64 = PI / 180.0;
+
+/// The 10,000-cell grid of seed 1, built once.
+fn grid_10k() -> &'static SphereGrid {
+    static GRID: OnceLock<SphereGrid> = OnceLock::new();
+    GRID.get_or_init(|| SphereGrid::fibonacci(10_000, 1).expect("grid"))
+}
+
+/// Latitude and longitude of cell `i` in degrees.
+fn lat_lon_deg(grid: &SphereGrid, i: usize) -> (f64, f64) {
+    let (lat, lon) = coords::lat_lon(grid.position(i as u32));
+    (lat / DEG, lon / DEG)
+}
+
+/// The CSR offsets of a grid.
+fn offsets(grid: &SphereGrid) -> Vec<usize> {
+    let mut out = vec![0];
+    for i in 0..grid.len() {
+        out.push(out[i] + grid.neighbors(i as u32).len());
+    }
+    out
+}
+
+/// The CSR entry of cell `j` that points back to `i`.
+fn reverse_entry(grid: &SphereGrid, offsets: &[usize], i: usize, j: usize) -> usize {
+    let s = grid
+        .neighbors(j as u32)
+        .iter()
+        .position(|&b| b as usize == i)
+        .expect("symmetric neighbours");
+    offsets[j] + s
+}
+
+/// Heights of a mask: −1,000 m in the ocean, +1,000 m on land (sea level 0).
+fn heights_of(ocean: &[bool]) -> Vec<f64> {
+    ocean
+        .iter()
+        .map(|&o| if o { -1_000.0 } else { 1_000.0 })
+        .collect()
+}
+
+/// A uniform stress (Pa, east and north).
+fn uniform_stress(grid: &SphereGrid, east: f64, north: f64) -> WindStress {
+    WindStress {
+        east_pa: vec![east; grid.len()],
+        north_pa: vec![north; grid.len()],
+    }
+}
+
+/// The ocean west of a continent between 0° and 60° E from 60° S to 60° N
+/// (as the tests of ticket M4-05).
+fn continent(grid: &SphereGrid) -> Vec<bool> {
+    (0..grid.len())
+        .map(|i| {
+            let (lat, lon) = lat_lon_deg(grid, i);
+            !(lon > 0.0 && lon < 60.0 && lat.abs() < 60.0)
+        })
+        .collect()
+}
+
+/// The single layer's parameters with the overturning.
+fn single_overturning() -> SeaSurfaceParams {
+    SeaSurfaceParams {
+        ekman_overturning: true,
+        ..SeaSurfaceParams::single_layer()
+    }
+}
+
+/// The energy balance of Earth's parameters over the mask `ocean` of
+/// `grid`, with the parameters `params`.
+fn balance_of(grid: &SphereGrid, ocean: &[bool], params: &EnergyBalanceParams) -> EnergyBalance {
+    let earth = PlanetParams::earth();
+    EnergyBalance::new(
+        params,
+        grid,
+        &heights_of(ocean),
+        0.0,
+        earth.orbital_period_s,
+        &monthly_zenith_cosine(&earth, grid),
+    )
+}
+
+/// The same Ekman fluxes in every month.
+fn every_month(fluxes: Vec<f64>) -> [Vec<f64>; MONTHS] {
+    core::array::from_fn(|_| fluxes.clone())
+}
+
+/// The annual mean of twelve monthly fields.
+fn annual(months: &[Vec<f64>; MONTHS]) -> Vec<f64> {
+    let n = months[0].len();
+    (0..n)
+        .map(|i| months.iter().map(|m| m[i]).sum::<f64>() / MONTHS as f64)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// The Ekman flux.
+
+#[test]
+fn the_ekman_fluxes_are_antisymmetric_and_stop_at_coasts() {
+    // A varied stress over the ocean west of a continent: the flux of every
+    // edge between two ocean cells is the other side's negated, bit for bit,
+    // and every edge of a land cell carries exactly 0.
+    let g = grid_10k();
+    let ocean = continent(g);
+    let stress = WindStress {
+        east_pa: g.positions().iter().map(|p| 0.1 * (1.0 + p.x)).collect(),
+        north_pa: g.positions().iter().map(|p| 0.05 * p.y).collect(),
+    };
+    let flux = ekman_flux_m3_s(
+        &SeaSurfaceParams::earth(),
+        &OceanParams::earth(),
+        g,
+        &ocean,
+        &stress,
+    );
+    let off = offsets(g);
+    assert_eq!(flux.len(), off[g.len()]);
+    let (mut ocean_edges, mut land_edges) = (0, 0);
+    for i in 0..g.len() {
+        for (s, &j) in g.neighbors(i as u32).iter().enumerate() {
+            let (k, back) = (off[i] + s, reverse_entry(g, &off, i, j as usize));
+            if ocean[i] && ocean[j as usize] {
+                assert_eq!(flux[k].to_bits(), (-flux[back]).to_bits(), "{i} to {j}");
+                ocean_edges += 1;
+            } else {
+                assert_eq!(flux[k].to_bits(), 0.0_f64.to_bits(), "{i} to {j}");
+                land_edges += 1;
+            }
+        }
+    }
+    println!("{ocean_edges} ocean and {land_edges} land entries");
+    assert!(ocean_edges > 0 && land_edges > 0);
+}
+
+#[test]
+fn equatorial_easterlies_upwell_at_the_equator() {
+    // A water world under a uniform easterly stress τ_x = −0.05 Pa: the
+    // Ekman transport is poleward on both sides of the equator,
+    // M_y = −f T_x / (r_E² + f²) with T_x = τ_x/ρ₀ and f = 2Ω sin φ, and
+    // zonally uniform, so the water that rises in the band |φ| < φ₀ is what
+    // crosses its two edges, 2 · 2πR cos φ₀ · M_y(φ₀). Each cell takes its
+    // own area, so the band's edge is the jagged outline of its cells around
+    // φ₀; within 2 % at φ₀ = 10°, 20° and 30° on 10,000 cells (5° is about
+    // two cells wide there and inside the friction's band). The model's
+    // upwelling is the positive part of the divergence of its transports.
+    let g = grid_10k();
+    let ocean = vec![true; g.len()];
+    let params = single_overturning();
+    let ocean_params = OceanParams::earth();
+    let stress = uniform_stress(g, -0.05, 0.0);
+    let flux = ekman_flux_m3_s(&params, &ocean_params, g, &ocean, &stress);
+    let off = offsets(g);
+    let net: Vec<f64> = (0..g.len())
+        .map(|i| flux[off[i]..off[i + 1]].iter().sum::<f64>())
+        .collect();
+    let r = params.ekman_friction_rate_per_s;
+    let t = 0.05 / ocean_params.seawater_density_kg_m3;
+    let across = |phi: f64| {
+        let f = 2.0 * ocean_params.rotation_rate_rad_s * phi.sin();
+        2.0 * 2.0 * PI * ocean_params.radius_m * phi.cos() * f * t / (r * r + f * f)
+    };
+    for lat in [10.0, 20.0, 30.0] {
+        let risen: f64 = (0..g.len())
+            .filter(|&i| lat_lon_deg(g, i).0.abs() < lat)
+            .map(|i| net[i])
+            .sum();
+        let exact = across(lat * DEG);
+        println!(
+            "within {lat}°: {:.3} Sv against {:.3} Sv",
+            risen / 1e6,
+            exact / 1e6
+        );
+        assert!((risen - exact).abs() <= 0.02 * exact);
+    }
+    // The cells near the equator rise; poleward of the friction's band
+    // (`|f| = r_E` at 2.3°) the poleward transport falls with latitude, so
+    // the water sinks there: at 15–60° the cells that rise carry at most
+    // 10⁻³ of what the others sink.
+    let rising: f64 = (0..g.len())
+        .filter(|&i| lat_lon_deg(g, i).0.abs() < 1.5)
+        .map(|i| net[i])
+        .sum();
+    assert!(rising > 0.0);
+    let (mut up, mut down, mut cells) = (0.0, 0.0, 0);
+    for (i, &x) in net.iter().enumerate() {
+        if (15.0..=60.0).contains(&lat_lon_deg(g, i).0.abs()) {
+            if x > 0.0 {
+                up += x;
+                cells += 1;
+            } else {
+                down -= x;
+            }
+        }
+    }
+    println!(
+        "15–60°: {cells} cells rise, {:.4} Sv; the others sink {:.3} Sv",
+        up / 1e6,
+        down / 1e6
+    );
+    assert!(down > 0.0 && up <= 1e-3 * down);
+    let balance = balance_of(g, &ocean, &EnergyBalanceParams::earth());
+    let model = SeaSurfaceModel::with_overturning(
+        balance,
+        &params,
+        g,
+        ocean_params.radius_m,
+        &vec![0.0; flux.len()],
+        every_month(flux),
+    );
+    let largest = net.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    for month in model.upwelling_m3_s() {
+        for (w, x) in month.iter().zip(&net) {
+            let expected = if *x > 0.0 { *x } else { 0.0 };
+            assert!((w - expected).abs() <= 1e-12 * largest);
+        }
+    }
+}
+
+#[test]
+fn a_straight_coast_upwells_as_the_coastal_upwelling() {
+    // M4-05's straight coast: a southward stress of 0.1 Pa along the west
+    // coast of a continent (0° E). Its Ekman transport is westward,
+    // offshore, in the north, and nearly uniform along the coast (its
+    // divergence away from the coast is small), so the overturning's
+    // upwelling of the coastal cells from 15° to 45° N adds up to M4-05's
+    // coastal upwelling there (which `a_straight_coast_upwells_its_offshore_
+    // transport` checks against the closed form), within 5 %; the cells away
+    // from the coast at 20–60° (where the friction's share of the Ekman
+    // transport, which varies with latitude, is small) rise by less than a
+    // tenth of a coastal cell's mean.
+    let g = grid_10k();
+    let ocean = continent(g);
+    let params = single_overturning();
+    let ocean_params = OceanParams::earth();
+    let stress = uniform_stress(g, 0.0, -0.1);
+    let coastal = coastal_upwelling_m3_s(&params, &ocean_params, g, &ocean, &stress);
+    let model = SeaSurfaceModel::from_stress(
+        balance_of(g, &ocean, &EnergyBalanceParams::earth()),
+        &params,
+        &ocean_params,
+        g,
+        &vec![0.0; offsets(g)[g.len()]],
+        &core::array::from_fn(|_| stress.clone()),
+    );
+    let upwelling = &model.upwelling_m3_s()[0];
+    let on_coast = |i: usize| ocean[i] && g.neighbors(i as u32).iter().any(|&j| !ocean[j as usize]);
+    let (mut theirs, mut ours, mut cells, mut inland) = (0.0, 0.0, 0, 0.0_f64);
+    for i in 0..g.len() {
+        let (lat, lon) = lat_lon_deg(g, i);
+        if on_coast(i) && (15.0..=45.0).contains(&lat) && (-10.0..=1.0).contains(&lon) {
+            theirs += coastal[i];
+            ours += upwelling[i];
+            cells += 1;
+        } else if !on_coast(i) && (20.0..=60.0).contains(&lat.abs()) {
+            inland = inland.max(upwelling[i]);
+        }
+    }
+    let mean = theirs / f64::from(cells);
+    println!(
+        "15–45° N: {:.4} Sv against {:.4} Sv ({cells} cells); away from the coast at 20–60° at \
+         most {:.4} Sv",
+        ours / 1e6,
+        theirs / 1e6,
+        inland / 1e6
+    );
+    assert!((ours - theirs).abs() <= 0.05 * theirs);
+    assert!(inland <= 0.1 * mean);
+}
+
+// ---------------------------------------------------------------------------
+// The sub-step by hand and the budget.
+
+/// A planet without sunlight, radiation, diffusion or currents (A = B =
+/// D = 0) on 2,000 cells, land only at cell 0, and one Ekman flux of 1 Sv
+/// in every month from cell `a` to cell `b` (two ocean cells apart from
+/// land), with the parameters `params`; and `a`, `b`.
+fn one_flux(params: &SeaSurfaceParams) -> (SeaSurfaceModel, usize, usize) {
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let n = grid.len();
+    let ocean: Vec<bool> = (0..n).map(|i| i != 0).collect();
+    let silent = EnergyBalanceParams {
+        olr_at_freezing_w_m2: 0.0,
+        olr_slope_w_m2_k: 0.0,
+        diffusion_w_m2_k: 0.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let balance = balance_of(&grid, &ocean, &silent);
+    let a = 1_000;
+    let b = grid.neighbors(a as u32)[0] as usize;
+    assert!(ocean[a] && ocean[b] && a != 0 && b != 0);
+    let off = offsets(&grid);
+    let mut flux = vec![0.0; off[n]];
+    let k = off[a]
+        + grid
+            .neighbors(a as u32)
+            .iter()
+            .position(|&j| j as usize == b)
+            .expect("b");
+    flux[k] = 1e6;
+    flux[reverse_entry(&grid, &off, a, b)] = -1e6;
+    let radius = PlanetParams::earth().radius_m;
+    let model = SeaSurfaceModel::with_overturning(
+        balance,
+        params,
+        &grid,
+        radius,
+        &vec![0.0; off[n]],
+        every_month(flux),
+    );
+    (model, a, b)
+}
+
+#[test]
+fn upwelling_and_subduction_by_hand() {
+    // One sub-step of `one_flux` from a uniform 290 K, the single layer.
+    // With q = ρ_w c_w F / R² (F = 1 Sv), m_i = a_i C_i / Δt, the share
+    // s_i = a_i / Σ_ocean a and κ = 0.3: cell a loses q of water at T'_a
+    // through its edge and gains it from below at T_sub = T'_a − κ (T'_a −
+    // T_fz); cell b gains q at T'_a and sends q at T'_b down; the deep
+    // ocean's heat H = q (T'_b − T_sub) returns by area:
+    //
+    //   m_a (T'_a − T₀) = −κ q (T'_a − T_fz) + s_a H
+    //   m_b (T'_b − T₀) = q (T'_a − T'_b) + s_b H
+    //   m_i (T'_i − T₀) = s_i H              (the other ocean cells)
+    //
+    // solved here by Cramer's rule after substituting H; land keeps 290 K
+    // and the planet's heat does not change.
+    let (model, a, b) = one_flux(&single_overturning());
+    let n = model.len();
+    let earth = PlanetParams::earth();
+    let r2 = earth.radius_m * earth.radius_m;
+    let q = 1025.0 * 3990.0 * 1e6 / r2;
+    let kappa = 0.3;
+    let t_fz = 273.15 - 1.8;
+    let t0 = 290.0;
+    let dt = earth.orbital_period_s / 48.0;
+    let c_ocean = EnergyBalanceParams::earth().ocean_heat_capacity_j_m2_k;
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let areas: Vec<f64> = (0..n).map(|i| grid.area_sr(i as u32)).collect();
+    let ocean_area: f64 = areas[1..].iter().sum();
+    let m = |i: usize| areas[i] * c_ocean / dt;
+    let s = |i: usize| areas[i] / ocean_area;
+    // Rows of T'_a and T'_b with H = q (T'_b − (1 − κ) T'_a − κ T_fz).
+    let (a11, a12) = (m(a) + kappa * q + s(a) * q * (1.0 - kappa), -s(a) * q);
+    let (a21, a22) = (-q + s(b) * q * (1.0 - kappa), m(b) + q - s(b) * q);
+    let b1 = m(a) * t0 + kappa * q * t_fz - s(a) * q * kappa * t_fz;
+    let b2 = m(b) * t0 - s(b) * q * kappa * t_fz;
+    let det = a11 * a22 - a12 * a21;
+    let ta = (b1 * a22 - a12 * b2) / det;
+    let tb = (a11 * b2 - a21 * b1) / det;
+    let h = q * (tb - (1.0 - kappa) * ta - kappa * t_fz);
+    let mut t = vec![t0; n];
+    let budget = model.substep(0, &mut t, &vec![0.0; n]);
+    println!(
+        "a {:.9} against {ta:.9} K, b {:.9} against {tb:.9} K, H {:e}; {budget:?}",
+        t[a], t[b], h
+    );
+    assert!((t[a] - ta).abs() <= 1e-9 && (t[b] - tb).abs() <= 1e-9);
+    assert!(t[a] < t0 - 0.1 && h > 0.0);
+    let mut heat = 0.0;
+    for i in 0..n {
+        heat += areas[i] * model.balance().heat_capacity_j_m2_k()[i] * (t[i] - t0);
+        if i == 0 {
+            assert!((t[i] - t0).abs() <= 1e-9);
+        } else if i != a && i != b {
+            let expected = t0 + s(i) * h / m(i);
+            assert!((t[i] - expected).abs() <= 1e-9, "cell {i}");
+        }
+    }
+    // The deep ocean's heat, the budget's upwelling term, and none created.
+    let moved = h * dt;
+    println!(
+        "the planet's heat changed by {:e} of the heat moved",
+        heat / moved
+    );
+    assert!(heat.abs() <= 1e-9 * moved);
+    let total: f64 = areas.iter().sum();
+    assert!((budget.upwelling_w_m2 - h / total).abs() <= 1e-9 * h / total);
+    assert!(budget.storage_w_m2.abs() <= 1e-9 * h / total);
+}
+
+#[test]
+fn the_mixed_layer_conserves_the_overturning_s_heat() {
+    // The same planet with the mixed layer: the overturning acts on the
+    // surface nodes and the air above them follows by γ. As with the single
+    // layer cell a cools, and cell b, which takes a's upwelled water, cools
+    // less; each change within 10 % of the single layer's (the surface node
+    // holds the cell's capacity less the column of air). The planet's heat
+    // (the surface nodes with that capacity, the air nodes with the column)
+    // changes by at most 10⁻⁵ W/m² over the step, the budget's tolerance of
+    // the two layers, whose solves stop at 10⁻¹⁰ of right-hand sides of
+    // about `C T / Δt` (M4-12), while the deep ocean moves 0.046 W/m²:
+    // without the return or the `δ T_fz` of the rows it would be off by
+    // watts per square metre.
+    let (model, a, b) = one_flux(&SeaSurfaceParams {
+        ekman_overturning: true,
+        ..SeaSurfaceParams::earth()
+    });
+    let n = model.len();
+    let t0 = 290.0;
+    let mut t = vec![t0; model.state_len()];
+    let budget = model.substep(0, &mut t, &vec![0.0; n]);
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let c_air = model.balance().params().land_heat_capacity_j_m2_k;
+    let capacities = model.balance().heat_capacity_j_m2_k();
+    let mut heat = 0.0;
+    for i in 0..n {
+        let area = grid.area_sr(i as u32);
+        match model.air_node(i) {
+            Some(k) => {
+                heat += area * ((capacities[i] - c_air) * (t[i] - t0) + c_air * (t[k] - t0));
+            }
+            None => heat += area * capacities[i] * (t[i] - t0),
+        }
+    }
+    let (single, _, _) = one_flux(&single_overturning());
+    let mut one = vec![t0; n];
+    single.substep(0, &mut one, &vec![0.0; n]);
+    println!(
+        "a {:.6} K (one layer {:.6} K), b {:.6} K ({:.6} K); heat {heat:e} J/sr; {budget:?}",
+        t[a], one[a], t[b], one[b]
+    );
+    assert!(t[a] < t[b] && t[b] < t0 && one[a] < one[b] && one[b] < t0);
+    for i in [a, b] {
+        assert!((t[i] - t0) / (one[i] - t0) > 0.9 && (t[i] - t0) / (one[i] - t0) < 1.1);
+    }
+    let dt = PlanetParams::earth().orbital_period_s / 48.0;
+    let total: f64 = (0..n).map(|i| grid.area_sr(i as u32)).sum();
+    assert!(budget.upwelling_w_m2 > 0.04);
+    assert!(budget.storage_w_m2.abs() <= 1e-5);
+    assert!((heat / (total * dt)).abs() <= 1e-5, "{heat:e}");
+}
+
+/// The largest imbalance `|storage − (absorbed − emitted)|` (W/m²) of a
+/// year of sub-steps of `model` from its warm start, and the largest heat
+/// of the deep ocean (W/m²).
+fn year_budget(model: &SeaSurfaceModel, insolation: &[Vec<f64>; MONTHS]) -> (f64, f64) {
+    let mut t = model.warm_start(insolation);
+    let (mut worst, mut deep): (f64, f64) = (0.0, 0.0);
+    for (month, ins) in insolation.iter().enumerate() {
+        for _ in 0..energy_balance::SUBSTEPS_PER_MONTH {
+            let b = model.substep(month, &mut t, ins);
+            assert!(b.solve.converged() && b.settled, "{b:?}");
+            worst = worst.max((b.storage_w_m2 - (b.absorbed_w_m2 - b.emitted_w_m2)).abs());
+            deep = deep.max(b.upwelling_w_m2);
+        }
+    }
+    (worst, deep)
+}
+
+#[test]
+fn the_overturning_closes_its_budget_in_every_substep() {
+    // Criterion 3: Earth on 10,000 cells with the winds and currents of its
+    // energy balance, both layers, a year from the warm start: the storage
+    // equals the sunlight absorbed less the radiation emitted in every
+    // sub-step within 10⁻⁵ W/m², while the deep ocean takes (and returns)
+    // several W/m².
+    let run = earth_10k();
+    let params = PlanetParams::earth();
+    let grid = &run.world.grid;
+    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+    let insolation = monthly_insolation(&params, grid);
+    for sea in [single_overturning(), overturning()] {
+        let model = sea_model_with(
+            &params,
+            grid,
+            (heights, run.world.sea_level_m),
+            &run.temperature,
+            &sea,
+        );
+        let (worst, deep) = year_budget(&model, &insolation);
+        println!(
+            "{} nodes: largest imbalance {worst:e} W/m², the deep ocean's heat up to {deep:.3} W/m²",
+            model.state_len()
+        );
+        assert!(worst <= 1e-5);
+        assert!(deep > 1.0);
+    }
+}
+
+#[test]
+fn the_heat_convergence_sums_to_zero() {
+    // Criterion 3: the ocean heat convergence of Earth's periodic state with
+    // the overturning (10,000 cells) is 0 on land and sums to 0 over the
+    // planet within 10⁻¹² of the heat it moves; so does that of the model
+    // without the overturning (the gyres and the coastal upwelling).
+    let sea = earth_overturning_sea_10k();
+    let ocean = sea.model.balance().ocean();
+    for (name, model, months) in [
+        ("overturning", &sea.model, &sea.temperature.sea_level_k),
+        (
+            "gyres and coastal upwelling",
+            &earth_sea_10k().model,
+            &earth_sea_10k().temperature.sea_level_k,
+        ),
+    ] {
+        let c = model.ocean_heat_convergence_w(months);
+        let total: f64 = c.iter().sum();
+        let moved: f64 = c.iter().map(|x| x.abs()).sum();
+        println!("{name}: sum {total:e} W of {moved:e} W");
+        assert!(moved > 1e14);
+        assert!(total.abs() <= 1e-12 * moved);
+        for (x, &o) in c.iter().zip(ocean) {
+            assert!(o || *x == 0.0);
+        }
+    }
+}
+
+#[test]
+fn the_northward_transport_of_a_hand_convergence() {
+    // +1 W converging at the cell nearest 30° N and −1 W at the cell nearest
+    // 30° S: 1 W crosses every latitude between them northwards, none
+    // poleward of them.
+    let g = grid_10k();
+    let near = |lat: f64| {
+        (0..g.len())
+            .min_by(|&x, &y| {
+                (lat_lon_deg(g, x).0 - lat)
+                    .abs()
+                    .total_cmp(&(lat_lon_deg(g, y).0 - lat).abs())
+            })
+            .expect("a cell")
+    };
+    let mut c = vec![0.0; g.len()];
+    c[near(30.0)] = 1.0;
+    c[near(-30.0)] = -1.0;
+    let lats: Vec<f64> = [-60.0, -20.0, 0.0, 20.0, 60.0, 90.0, -90.0]
+        .iter()
+        .map(|d| d * DEG)
+        .collect();
+    let f = northward_heat_transport_w(g, &c, &lats);
+    assert_eq!(f, vec![0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn without_the_option_the_model_is_m4_05_s() {
+    // `from_stress` without the overturning builds M4-05's model with the
+    // coastal upwelling of the stresses: the same sub-step, bit for bit; the
+    // option is off in `earth()` and `single_layer()`.
+    assert!(!SeaSurfaceParams::earth().ekman_overturning);
+    assert!(!SeaSurfaceParams::single_layer().ekman_overturning);
+    let g = grid_10k();
+    let ocean = continent(g);
+    let params = SeaSurfaceParams::earth();
+    let ocean_params = OceanParams::earth();
+    let stress: [WindStress; MONTHS] =
+        core::array::from_fn(|k| uniform_stress(g, 0.01 * k as f64, -0.1));
+    let entries = offsets(g)[g.len()];
+    let balance = balance_of(
+        g,
+        &ocean,
+        &SeaSurfaceParams::energy_balance(&PlanetParams::earth()),
+    );
+    let built = SeaSurfaceModel::from_stress(
+        balance.clone(),
+        &params,
+        &ocean_params,
+        g,
+        &vec![0.0; entries],
+        &stress,
+    );
+    let upwelling: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+        coastal_upwelling_m3_s(&params, &ocean_params, g, &ocean, &stress[k])
+    });
+    let direct = SeaSurfaceModel::new(
+        balance,
+        &params,
+        g,
+        ocean_params.radius_m,
+        &vec![0.0; entries],
+        upwelling.clone(),
+    );
+    assert_eq!(built.upwelling_m3_s(), &upwelling);
+    let insolation = monthly_insolation(&PlanetParams::earth(), g);
+    let mut x = built.warm_start(&insolation);
+    let mut y = direct.warm_start(&insolation);
+    built.substep(3, &mut x, &insolation[3]);
+    direct.substep(3, &mut y, &insolation[3]);
+    assert!(x.iter().zip(&y).all(|(p, q)| p.to_bits() == q.to_bits()));
+}
+
+// ---------------------------------------------------------------------------
+// Earth.
+
+/// The large ocean of `grid` along the equator: the longest stretch of 5°
+/// bins of longitude (degrees, from −180°) whose cells within 3° of the
+/// equator are all ocean, as its first and last bin's western edges.
+fn large_ocean(grid: &SphereGrid, ocean: &[bool]) -> (f64, f64) {
+    let mut wet = [true; 72];
+    let mut seen = [false; 72];
+    for (i, &sea) in ocean.iter().enumerate() {
+        let (lat, lon) = lat_lon_deg(grid, i);
+        if lat.abs() < 3.0 {
+            let b = (((lon + 180.0) / 5.0) as usize).min(71);
+            seen[b] = true;
+            wet[b] &= sea;
+        }
+    }
+    let wet: Vec<bool> = wet.iter().zip(&seen).map(|(w, s)| *w && *s).collect();
+    // The longest circular run.
+    let (mut best, mut best_start) = (0, 0);
+    for start in 0..72 {
+        if wet[start] && !wet[(start + 71) % 72] {
+            let mut len = 0;
+            while len < 72 && wet[(start + len) % 72] {
+                len += 1;
+            }
+            if len > best {
+                best = len;
+                best_start = start;
+            }
+        }
+    }
+    assert!(best > 0 && best < 72, "an ocean between coasts");
+    let lo = best_start as f64 * 5.0 - 180.0;
+    (lo, lo + (best - 1) as f64 * 5.0)
+}
+
+/// Whether longitude `lon` (degrees) lies in the bins from `lo` to `hi`
+/// (their western edges), going east, across 180° if need be.
+fn within(lon: f64, (lo, hi): (f64, f64)) -> bool {
+    let east = |x: f64| (x - lo).rem_euclid(360.0);
+    east(lon) < east(hi) + 5.0
+}
+
+/// The area-weighted annual-mean water temperature (K) of the ocean cells
+/// between the latitudes `lat0` and `lat1` (degrees) within the longitudes
+/// `stretch` (as [`within`]).
+fn band_mean(
+    grid: &SphereGrid,
+    ocean: &[bool],
+    water_k: &[f64],
+    (lat0, lat1): (f64, f64),
+    stretch: (f64, f64),
+) -> f64 {
+    let (mut area, mut sum) = (0.0, 0.0);
+    for i in 0..grid.len() {
+        let (lat, lon) = lat_lon_deg(grid, i);
+        if ocean[i] && lat >= lat0 && lat < lat1 && within(lon, stretch) {
+            let a = grid.area_sr(i as u32);
+            area += a;
+            sum += a * water_k[i];
+        }
+    }
+    sum / area
+}
+
+/// The ocean heat convergence (W per cell) of a coupled state: the
+/// sea surface with the parameters `sea` of its last circulation and
+/// currents, the stress of that circulation over the state's air
+/// temperatures, at its monthly sea-level temperatures.
+fn coupled_convergence(coupled: &Coupled, sea: &SeaSurfaceParams) -> Vec<f64> {
+    let run = earth_reference();
+    let params = PlanetParams::earth();
+    let grid = &run.world.grid;
+    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+    let balance = EnergyBalance::new(
+        &SeaSurfaceParams::energy_balance(&params),
+        grid,
+        heights,
+        run.world.sea_level_m,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(&params, grid),
+    );
+    let ocean_params = OceanParams::for_planet(&params);
+    let stress = monthly_wind_stress(
+        &ocean_params,
+        &coupled.circulation,
+        &coupled.air_temperature_k,
+    );
+    let model = SeaSurfaceModel::from_stress(
+        balance,
+        sea,
+        &ocean_params,
+        grid,
+        &coupled.currents.transport_m3_s,
+        &stress,
+    );
+    model.ocean_heat_convergence_w(&coupled.sea_surface.temperature.sea_level_k)
+}
+
+/// The northward transport (PW) at 30° S to 30° N every 5°.
+fn transports_pw(grid: &SphereGrid, convergence: &[f64]) -> Vec<(f64, f64)> {
+    let lats: Vec<f64> = (-6..=6).map(|k| 5.0 * k as f64).collect();
+    let radians: Vec<f64> = lats.iter().map(|d| d * DEG).collect();
+    let f = northward_heat_transport_w(grid, convergence, &radians);
+    lats.into_iter()
+        .zip(f.into_iter().map(|w| w / 1e15))
+        .collect()
+}
+
+/// The transport (PW) at latitude `lat` of `transports`.
+fn at(transports: &[(f64, f64)], lat: f64) -> f64 {
+    transports
+        .iter()
+        .find(|(l, _)| (l - lat).abs() < 1e-9)
+        .expect("a latitude")
+        .1
+}
+
+#[test]
+fn earth_s_ocean_carries_heat_through_the_tropics() {
+    // Criterion 1. The ocean's northward heat transport (the convergence of
+    // the cells poleward of a latitude at the monthly means) at 10°, 15° and
+    // 20° N and S. Release, 40,000 cells: with the winds and currents of the
+    // energy balance alone at least 0.8 PW (0.97, 1.18, 1.09 PW and −1.00,
+    // −1.27, −1.22; without the overturning 0.15, 0.24, 0.30), in the coupled
+    // loop at least 1.3 PW (1.74, 1.72, 1.58 and −1.95, −1.96, −1.84; without
+    // 0.16, 0.25, 0.31; observed about 1.5–2 PW at 10–25° N, Trenberth &
+    // Caron 2001, Ganachaud & Wunsch 2003). Debug builds, 10,000 cells
+    // (another world): at least 0.6 PW (0.84, 1.04, 0.99 and −1.07, −1.29,
+    // −1.27) and 1.0 PW (1.33, 1.37, 1.28 and −1.67, −1.70, −1.65; without
+    // 0.19, 0.27, 0.31).
+    let run = earth_reference();
+    let grid = &run.world.grid;
+    let sea = earth_overturning_sea_reference();
+    let alone = transports_pw(
+        grid,
+        &sea.model
+            .ocean_heat_convergence_w(&sea.temperature.sea_level_k),
+    );
+    let base_sea = earth_sea_reference();
+    let base = transports_pw(
+        grid,
+        &base_sea
+            .model
+            .ocean_heat_convergence_w(&base_sea.temperature.sea_level_k),
+    );
+    let coupled = transports_pw(
+        grid,
+        &coupled_convergence(earth_overturning_coupled_reference(), &overturning()),
+    );
+    let coupled_base = transports_pw(
+        grid,
+        &coupled_convergence(earth_coupled_reference(), &SeaSurfaceParams::earth()),
+    );
+    let line = |t: &[(f64, f64)]| {
+        t.iter()
+            .map(|(l, f)| format!("{l:+.0}: {f:+.2}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    println!("energy balance's winds, overturning (PW): {}", line(&alone));
+    println!("energy balance's winds, without: {}", line(&base));
+    println!("coupled loop, overturning: {}", line(&coupled));
+    println!("coupled loop, without: {}", line(&coupled_base));
+    let (bound_alone, bound_coupled) = if cfg!(debug_assertions) {
+        (0.6, 1.0)
+    } else {
+        (0.8, 1.3)
+    };
+    for lat in [10.0, 15.0, 20.0] {
+        assert!(at(&alone, lat) >= bound_alone, "{lat}");
+        assert!(at(&alone, -lat) <= -bound_alone, "{lat}");
+        assert!(at(&coupled, lat) >= bound_coupled, "{lat}");
+        assert!(at(&coupled, -lat) <= -bound_coupled, "{lat}");
+        // Several times the gyres' and the coastal upwelling's.
+        assert!(at(&coupled, lat) >= 2.0 * at(&coupled_base, lat), "{lat}");
+    }
+}
+
+#[test]
+fn earth_s_equator_is_cold_in_the_coupled_loop() {
+    // Criterion 2. In the coupled loop with the overturning the equator of
+    // the large ocean (|φ| < 3°; the longest stretch of longitudes whose
+    // equatorial cells are all ocean) is at least 2 K colder in the annual
+    // mean than its 5–10° N and its 5–10° S, as observed in the eastern
+    // Pacific. Release, 40,000 cells: the large ocean 55–165° E, the equator
+    // at 24.13 °C, 4.27 K and 5.02 K colder (without the overturning 33.11 °C,
+    // 0.70 K warmer than both); debug, 10,000 cells (another world): 165° E to
+    // 130° W, 19.65 °C, 3.93 K and 6.65 K colder (31.54 °C, 0.97 K and 0.51 K
+    // warmer). Its profile along the equator and
+    // the annual zonal wind there are printed (no equatorial easterlies, so
+    // no warm pool in the west: ticket M4-41).
+    let run = earth_reference();
+    let grid = &run.world.grid;
+    let coupled = earth_overturning_coupled_reference();
+    let ocean = &coupled.sea_surface.ocean;
+    let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
+    let w = water(&coupled.sea_surface.temperature.sea_level_k, t_fz);
+    let stretch = large_ocean(grid, ocean);
+    let equator = band_mean(grid, ocean, &w, (-3.0, 3.0), stretch);
+    let north = band_mean(grid, ocean, &w, (5.0, 10.0), stretch);
+    let south = band_mean(grid, ocean, &w, (-10.0, -5.0), stretch);
+    let base = earth_coupled_reference();
+    let wb = water(&base.sea_surface.temperature.sea_level_k, t_fz);
+    let (e0, n0, s0) = (
+        band_mean(grid, ocean, &wb, (-3.0, 3.0), stretch),
+        band_mean(grid, ocean, &wb, (5.0, 10.0), stretch),
+        band_mean(grid, ocean, &wb, (-10.0, -5.0), stretch),
+    );
+    println!(
+        "the large ocean {stretch:?}: equator {:.2} °C, 5–10° N {:.2} °C, 5–10° S {:.2} °C \
+         (without the overturning {:.2}, {:.2}, {:.2} °C); {} years",
+        equator - 273.15,
+        north - 273.15,
+        south - 273.15,
+        e0 - 273.15,
+        n0 - 273.15,
+        s0 - 273.15,
+        coupled.sea_surface.temperature.years
+    );
+    let wind = annual(&coupled.circulation.wind_east_m_s);
+    let mut profile = Vec::new();
+    let mut lon = stretch.0;
+    while lon <= stretch.1 + 1e-9 {
+        let west = (lon + 180.0).rem_euclid(360.0) - 180.0;
+        let bin = (west, west + 5.0);
+        let (mut area, mut sum, mut u) = (0.0, 0.0, 0.0);
+        for i in 0..grid.len() {
+            let (lat, l) = lat_lon_deg(grid, i);
+            if ocean[i] && lat.abs() < 3.0 && l >= bin.0 && l < bin.1 {
+                let a = grid.area_sr(i as u32);
+                area += a;
+                sum += a * w[i];
+                u += a * wind[i];
+            }
+        }
+        if area > 0.0 {
+            profile.push(format!(
+                "{west:.0}: {:.1} °C {:+.2} m/s",
+                sum / area - 273.15,
+                u / area
+            ));
+        }
+        lon += 5.0;
+    }
+    println!("along the equator: {}", profile.join(", "));
+    assert!(north - equator >= 2.0, "{}", north - equator);
+    assert!(south - equator >= 2.0, "{}", south - equator);
+    assert!(e0 > n0 - 2.0 && e0 > s0 - 2.0);
+}
+
+#[test]
+fn earth_with_the_overturning_converges() {
+    // Criterion 4: with the winds and currents of the energy balance the
+    // sea surface with the overturning is periodic within 40 years
+    // (prototype 17 on 40,000 cells), and the coupled loop settles within
+    // its years (prototype 23, without the overturning 19).
+    let sea = earth_overturning_sea_reference();
+    let coupled = earth_overturning_coupled_reference();
+    let (t, c) = (&sea.temperature, &coupled.sea_surface.temperature);
+    println!(
+        "sea surface: {} years, last change {:e} K; coupled loop: {} years, {:e} K, relaxed \
+         from {:?}",
+        t.years, t.change_k, c.years, c.change_k, coupled.relaxed_from_year
+    );
+    assert!(t.converged && t.years <= 40);
+    assert!(c.converged);
+}
+
+#[test]
+fn extreme_planets_stay_finite_with_the_overturning() {
+    // Criterion 4: the corners of M4-05's test on 2,000 cells with the
+    // overturning and the mixed layer, each with the winds and currents of
+    // its energy balance: 8 h at 0.1 bar, 240 h at 10 bar, a water world
+    // (now with equatorial upwelling), a world without ocean; every
+    // temperature finite and positive, the run periodic or reported
+    // unconverged, and a year's budget within 10⁻⁵ W/m².
+    let earth = PlanetParams::earth();
+    let settings = Settings {
+        cells: 2_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let planets = [
+        (
+            "8 h, 0.1 bar",
+            PlanetParams {
+                rotation_period_s: 28_800.0,
+                surface_pressure_pa: 1e4,
+                ..earth.clone()
+            },
+            None,
+        ),
+        (
+            "240 h, 10 bar",
+            PlanetParams {
+                rotation_period_s: 864_000.0,
+                surface_pressure_pa: 1e6,
+                ..earth.clone()
+            },
+            None,
+        ),
+        ("water world", earth.clone(), Some(true)),
+        ("no ocean", earth.clone(), Some(false)),
+    ];
+    for (name, params, all) in planets {
+        let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
+        let grid = &world.grid;
+        let mut heights = world.field(SURFACE_HEIGHT).expect("heights").values.clone();
+        if let Some(ocean) = all {
+            heights = heights_of(&vec![ocean; grid.len()]);
+        }
+        let sea_level = if all.is_some() {
+            0.0
+        } else {
+            world.sea_level_m
+        };
+        let temperature = monthly_temperature(&params, grid, &heights, sea_level);
+        let model = sea_model_with(
+            &params,
+            grid,
+            (&heights, sea_level),
+            &temperature,
+            &overturning(),
+        );
+        let insolation = monthly_insolation(&params, grid);
+        let t = model.periodic_state(&insolation);
+        let (lo, hi) = t
+            .surface_k
+            .iter()
+            .flatten()
+            .fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
+        let upwelled = model
+            .upwelling_m3_s()
+            .iter()
+            .flatten()
+            .fold(0.0_f64, |a, &w| a.max(w));
+        let (worst, deep) = year_budget(&model, &insolation);
+        println!(
+            "{name}: {} years (converged {}), surface {lo:.1} to {hi:.1} K, largest upwelling \
+             {:.3} Sv; largest imbalance {worst:e} W/m², deep heat up to {deep:.3} W/m²",
+            t.years,
+            t.converged,
+            upwelled / 1e6
+        );
+        for month in t.sea_level_k.iter().chain(&t.surface_k) {
+            assert!(month.iter().all(|v| v.is_finite() && *v > 0.0), "{name}");
+        }
+        for month in model.upwelling_m3_s() {
+            assert!(month.iter().all(|w| w.is_finite() && *w >= 0.0), "{name}");
+        }
+        assert!(t.converged || t.years == MAX_YEARS, "{name}");
+        assert!(worst <= 1e-5, "{name}");
+        if all == Some(false) {
+            assert_eq!(upwelled.to_bits(), 0.0_f64.to_bits());
+        }
+        if all == Some(true) {
+            assert!(upwelled > 0.0, "{name}");
+        }
+    }
+}
+
+#[test]
+fn golden_fingerprint_of_earth_overturning_sea_surface() {
+    // Earth's world of seed 1 on 10,000 cells, the winds and currents of
+    // its energy balance, the sea surface with the overturning and the
+    // mixed layer at its periodic state: FNV-1a over the bits of the twelve
+    // monthly sea-level temperatures, the twelve surface temperatures and
+    // the twelve upwellings (f64, little-endian, cells in index order). A
+    // change means that the same world has a different sea surface.
+    // Recorded after the other tests passed and the maps of out/M4-36 were
+    // viewed (ticket M4-36).
+    let sea = earth_overturning_sea_10k();
+    let t = &sea.temperature;
+    let bytes: Vec<u8> = t
+        .sea_level_k
+        .iter()
+        .chain(&t.surface_k)
+        .chain(sea.model.upwelling_m3_s())
+        .flat_map(|m| m.iter().flat_map(|v| v.to_bits().to_le_bytes()))
+        .collect();
+    let fingerprint = fnv1a64(&bytes);
+    println!("fingerprint {fingerprint:#018X}, {} years", t.years);
+    assert_eq!(fingerprint, GOLDEN);
+}
+
+/// The golden fingerprint (recorded after the criteria's tests passed and
+/// the maps of out/M4-36 were viewed; 15 years).
+const GOLDEN: u64 = 0xAF0E_A094_D4ED_CA5F;
+
+// ---------------------------------------------------------------------------
+// Panics.
+
+#[test]
+#[should_panic(expected = "the overturning needs `ekman_overturning`")]
+fn the_overturning_needs_its_option() {
+    let (model, _, _) = one_flux(&single_overturning());
+    let g = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let entries = offsets(&g)[g.len()];
+    SeaSurfaceModel::with_overturning(
+        model.balance().clone(),
+        &SeaSurfaceParams::single_layer(),
+        &g,
+        6_371_000.0,
+        &vec![0.0; entries],
+        every_month(vec![0.0; entries]),
+    );
+}
+
+#[test]
+#[should_panic(expected = "the coastal upwelling needs `ekman_overturning` off")]
+fn the_coastal_upwelling_needs_the_option_off() {
+    let (model, _, _) = one_flux(&single_overturning());
+    let g = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let entries = offsets(&g)[g.len()];
+    SeaSurfaceModel::new(
+        model.balance().clone(),
+        &single_overturning(),
+        &g,
+        6_371_000.0,
+        &vec![0.0; entries],
+        core::array::from_fn(|_| vec![0.0; g.len()]),
+    );
+}
+
+#[test]
+#[should_panic(expected = "antisymmetric Ekman fluxes")]
+fn the_overturning_needs_antisymmetric_fluxes() {
+    let (model, _, _) = one_flux(&single_overturning());
+    let g = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let entries = offsets(&g)[g.len()];
+    let mut flux = vec![0.0; entries];
+    flux[offsets(&g)[1_000]] = 1.0;
+    SeaSurfaceModel::with_overturning(
+        model.balance().clone(),
+        &single_overturning(),
+        &g,
+        6_371_000.0,
+        &vec![0.0; entries],
+        every_month(flux),
+    );
+}
+
+#[test]
+#[should_panic(expected = "no Ekman flux at a land cell")]
+fn the_overturning_needs_no_flux_at_land() {
+    let (model, _, _) = one_flux(&single_overturning());
+    let g = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let off = offsets(&g);
+    let mut flux = vec![0.0; off[g.len()]];
+    // Cell 0 is land.
+    let j = g.neighbors(0)[0] as usize;
+    flux[off[0]] = 1.0;
+    flux[reverse_entry(&g, &off, 0, j)] = -1.0;
+    SeaSurfaceModel::with_overturning(
+        model.balance().clone(),
+        &single_overturning(),
+        &g,
+        6_371_000.0,
+        &vec![0.0; off[g.len()]],
+        every_month(flux),
+    );
+}
+
+#[test]
+#[should_panic(expected = "one Ekman flux per CSR entry")]
+fn the_overturning_needs_one_flux_per_entry() {
+    let (model, _, _) = one_flux(&single_overturning());
+    let g = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let entries = offsets(&g)[g.len()];
+    SeaSurfaceModel::with_overturning(
+        model.balance().clone(),
+        &single_overturning(),
+        &g,
+        6_371_000.0,
+        &vec![0.0; entries],
+        every_month(vec![0.0; 3]),
+    );
+}
+
+#[test]
+#[should_panic(expected = "one ocean flag per cell")]
+fn the_ekman_flux_needs_one_flag_per_cell() {
+    let g = grid_10k();
+    ekman_flux_m3_s(
+        &SeaSurfaceParams::earth(),
+        &OceanParams::earth(),
+        g,
+        &[true; 3],
+        &uniform_stress(g, 0.1, 0.0),
+    );
+}
+
+#[test]
+#[should_panic(expected = "one convergence per cell")]
+fn the_heat_transport_needs_one_convergence_per_cell() {
+    northward_heat_transport_w(grid_10k(), &[0.0; 3], &[0.0]);
+}
+
+#[test]
+#[should_panic(expected = "a latitude is in")]
+fn the_heat_transport_needs_latitudes() {
+    let g = grid_10k();
+    northward_heat_transport_w(g, &vec![0.0; g.len()], &[f64::NAN]);
+}

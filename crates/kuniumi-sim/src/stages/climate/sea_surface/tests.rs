@@ -612,8 +612,8 @@ fn the_decoupled_operator_scales_the_diffusion_only() {
         .map(|i| 0.05 + 0.95 * (fnv1a64(&(i as u64).to_le_bytes()) % 1000) as f64 / 999.0)
         .collect();
     let none = vec![false; n];
-    let with = model.operator_with(&none, Some(&shares));
-    let without = model.operator_with(&none, None);
+    let with = model.operator_with(0, &none, Some(&shares));
+    let without = model.operator_with(0, &none, None);
     let d = model.balance().params().diffusion_w_m2_k;
     let laplacian = model.balance().laplacian();
     let zeros = vec![0.0; n];
@@ -878,7 +878,7 @@ fn without_ice_it_is_m4_05() {
             model.solve_with_return(
                 (&matrix, &model.step_multigrid),
                 &model.step_mass,
-                u,
+                (u, None),
                 &z,
                 &mut rhs,
                 &mut by_hand,
@@ -961,7 +961,7 @@ fn the_return_under_ice_is_solved_inside_bicgstab() {
     let frozen: Vec<bool> = (0..n).map(|i| ocean[i] && t[i] < t_fz).collect();
     let u = &model.upwelling_coupling[0];
     let couplings: Vec<f64> = (0..n).map(|i| if frozen[i] { 0.0 } else { u[i] }).collect();
-    let operator = model.operator_with(&frozen, Some(&factors));
+    let operator = model.operator_with(0, &frozen, Some(&factors));
     let base = operator.diagonal();
     let matrix = operator.with_diagonal(
         (0..n)
@@ -976,7 +976,7 @@ fn the_return_under_ice_is_solved_inside_bicgstab() {
             let c = balance.capacity_in(i, pieces[i]);
             areas[i] * (c * t[i] / dt + absorbed[i] - a + b * ZERO_CELSIUS_K)
                 + couplings[i] * t_fz
-                + model.frozen_inflow(i, &frozen)
+                + model.frozen_inflow(0, i, &frozen)
         })
         .collect();
     let returned = couplings.iter().sum::<f64>() * t_fz;
@@ -990,7 +990,7 @@ fn the_return_under_ice_is_solved_inside_bicgstab() {
     let mut b_inside = rhs.clone();
     let solve = model.solve_iced(
         (&matrix, &hierarchy),
-        &couplings,
+        (&couplings, None),
         &mut b_inside,
         &mut inside,
     );
@@ -1088,7 +1088,13 @@ fn the_months_take_the_year_before_s_prediction() {
             previous = Some(t.clone());
             let mut fresh = t.clone();
             let alone = model.substep(k, &mut fresh, q);
-            let b = model.step(&matrix, k, &mut t, q, (&mut system, guess.as_deref()));
+            let b = model.step(
+                (&model.operator, &matrix),
+                k,
+                &mut t,
+                q,
+                (&mut system, guess.as_deref()),
+            );
             for budget in [&b, &alone] {
                 assert!(budget.solve.converged() && budget.settled, "{budget:?}");
                 let off = budget.storage_w_m2 - (budget.absorbed_w_m2 - budget.emitted_w_m2);
@@ -1426,6 +1432,11 @@ fn gather(frozen: &FrozenSeas, values: &[f64]) -> Vec<f64> {
 /// model with the winds and currents of its energy balance's periodic
 /// state, and its insolation.
 fn earth_sea_2k() -> (World, SeaSurfaceModel, [Vec<f64>; MONTHS]) {
+    earth_sea_2k_with(&SeaSurfaceParams::single_layer())
+}
+
+/// [`earth_sea_2k`] with the sea surface's parameters `sea`.
+fn earth_sea_2k_with(sea: &SeaSurfaceParams) -> (World, SeaSurfaceModel, [Vec<f64>; MONTHS]) {
     let params = PlanetParams::earth();
     let settings = Settings {
         cells: 2_000,
@@ -1440,7 +1451,7 @@ fn earth_sea_2k() -> (World, SeaSurfaceModel, [Vec<f64>; MONTHS]) {
         &world.grid,
         (heights, world.sea_level_m),
         &temperature,
-        &SeaSurfaceParams::single_layer(),
+        sea,
     );
     let insolation = monthly_insolation(&params, &world.grid);
     (world, model, insolation)
@@ -1641,6 +1652,58 @@ fn a_frozen_sub_step_of_the_sea_surface_is_its_whole_sub_step() {
     let solved = check_frozen_substep(&model, &insolation, month, (&state, &whole), &the_edge);
     assert!(solved.cells > 10 && solved.within > 0 && solved.inflow_from_ice > 0);
     assert!(solved.iced_upwelling_around > 0);
+}
+
+#[test]
+fn a_frozen_sub_step_with_the_overturning_is_its_whole_sub_step() {
+    // Ticket M4-36 (review): the frozen sub-step with the Ekman overturning
+    // (`sea_surface::overturning`), whose month's transports, `δ T_fz` in
+    // the rows and deep constant in the return it takes, is the whole
+    // sub-step's system restricted to the solved cells' rows, as
+    // `a_frozen_sub_step_of_the_sea_surface_is_its_whole_sub_step` checks it
+    // without: Earth's sea surface on 2,000 cells, months 3 and 7 from the
+    // warm start, two sets of cells: every ocean cell below T_m and its ocean
+    // neighbours, and every ocean cell within 10° of the equator, where the
+    // divergence is largest; each within `FROZEN_STEP_BOUND_K`.
+    let sea = SeaSurfaceParams {
+        ekman_overturning: true,
+        ..SeaSurfaceParams::single_layer()
+    };
+    let (world, model, insolation) = earth_sea_2k_with(&sea);
+    let p = *model.balance().params();
+    let n = model.len();
+    let ocean = model.balance().ocean().to_vec();
+    let tropics = (10.0 * DEG).sin();
+    for month in [3, 7] {
+        let mut state = model.warm_start(&insolation);
+        for (k, q) in insolation.iter().enumerate().take(month) {
+            model.month(k, &mut state, q);
+        }
+        let mut whole = state.clone();
+        let budget = model.substep(month, &mut whole, &insolation[month]);
+        assert!(budget.settled && budget.solve.converged());
+        let cold: Vec<bool> = (0..n)
+            .map(|i| ocean[i] && state[i] < p.melting_temperature_k)
+            .collect();
+        let around_the_cold: Vec<bool> = (0..n)
+            .map(|i| {
+                ocean[i]
+                    && (cold[i]
+                        || world
+                            .grid
+                            .neighbors(i as u32)
+                            .iter()
+                            .any(|&j| cold[j as usize]))
+            })
+            .collect();
+        let equatorial: Vec<bool> = (0..n)
+            .map(|i| ocean[i] && world.grid.position(i as u32).z.abs() < tropics)
+            .collect();
+        for mask in [&around_the_cold, &equatorial] {
+            let solved = check_frozen_substep(&model, &insolation, month, (&state, &whole), mask);
+            assert!(solved.cells > 10 && solved.inflow > 0);
+        }
+    }
 }
 
 #[test]
@@ -2104,7 +2167,13 @@ fn the_months_record_the_starts_of_their_sub_steps() {
                         });
                     record[k * steps + step] = t.clone();
                     previous = Some(t.clone());
-                    let b = model.step(&matrix, k, &mut t, q, (&mut system, guess.as_deref()));
+                    let b = model.step(
+                        (&model.operator, &matrix),
+                        k,
+                        &mut t,
+                        q,
+                        (&mut system, guess.as_deref()),
+                    );
                     // The budget of the path the months take, with the
                     // predicted pieces and the kept system (review of ticket
                     // M4-11): as `the_budget_closes_in_every_substep`'s.
@@ -2649,7 +2718,7 @@ fn a_substep_matches_the_jacobi_solver() {
     let factors = balance
         .inversion_factors(&start, &absorbed)
         .expect("July's dark snow and ice take a share of the transport");
-    let operator = model.operator_with(&frozen, Some(&factors));
+    let operator = model.operator_with(6, &frozen, Some(&factors));
     let base = operator.diagonal();
     let matrix = operator.with_diagonal((0..n).map(|i| base[i] + mass[i] + u[i]).collect());
     let mut z = vec![0.0; n];
@@ -2672,7 +2741,7 @@ fn a_substep_matches_the_jacobi_solver() {
         rhs.push(
             areas[i] * (stored / dt + q - a + b * ZERO_CELSIUS_K)
                 + u[i] * t_fz
-                + model.frozen_inflow(i, &frozen)
+                + model.frozen_inflow(6, i, &frozen)
                 - model.share[i] * total * t_fz,
         );
     }

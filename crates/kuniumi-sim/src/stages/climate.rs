@@ -32,7 +32,11 @@
 //! the fronts of the currents and of upwelling stay sharp
 //! ([`sea_surface::SeaSurfaceParams::earth`], ticket M4-12; in the coupled
 //! loop since ticket M4-35 and in the stage since ticket M4-37; the single
-//! layer before them is [`sea_surface::SeaSurfaceParams::single_layer`]);
+//! layer before them is [`sea_surface::SeaSurfaceParams::single_layer`];
+//! the Ekman overturning of its surface layer, with equatorial and
+//! open-ocean upwelling, is an option of the sea surface since ticket M4-36,
+//! [`sea_surface::SeaSurfaceParams::ekman_overturning`], not yet the
+//! stage's);
 //! and the monthly precipitation, evaporation and column water
 //! vapour, the vapour carried by the surface winds, evaporated from the sea
 //! and recycled over land, raining where the column exceeds its share of
