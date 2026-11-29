@@ -1380,3 +1380,121 @@ fn golden_fingerprint_of_the_coupled_mixed_layer() {
 /// frozen seas; world-breaking; was 0xDBCC_74AA_99D7_A3E5) after the other
 /// tests passed and the maps of out/M4-38 were viewed (16 years).
 const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x59F5_9DA0_437B_7264;
+
+// ---------------------------------------------------------------------------
+// The sea surface's solver fallbacks (ticket M4-42).
+
+/// The coupled loop of corner `corner` of the bounds tests with the Ekman
+/// overturning of ticket M4-36 on the 1,000 cells of the bounds tests at
+/// seed `seed`, for at most `max_years`, with the stage's `A` and `D`.
+fn overturning_corner_run(corner: u32, seed: u64, max_years: u32) -> Coupled {
+    let params = bounds_corner(corner);
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, seed).expect("a partial world");
+    let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
+    let sea = SeaSurfaceParams {
+        ekman_overturning: true,
+        ..SeaSurfaceParams::earth()
+    };
+    let control = Control {
+        tolerance_k: PERIODIC_TOLERANCE_K,
+        max_years,
+        relaxation: RELAXATION,
+    };
+    coupled_run(
+        &params,
+        &world.grid,
+        h,
+        world.sea_level_m,
+        &start,
+        control,
+        &sea,
+    )
+}
+
+/// Checks that every monthly value of `coupled` is finite and its monthly
+/// sea-level temperatures within `[lo, hi]` (K), and returns their range.
+fn check_finite(coupled: &Coupled, (lo, hi): (f64, f64)) -> (f64, f64) {
+    let t = &coupled.sea_surface.temperature;
+    assert!(
+        t.sea_level_k
+            .iter()
+            .chain(&t.surface_k)
+            .chain(&coupled.air_temperature_k)
+            .chain(&coupled.circulation.wind_east_m_s)
+            .chain(&coupled.circulation.wind_north_m_s)
+            .chain(&coupled.sea_surface.upwelling_m3_s)
+            .flatten()
+            .all(|v| v.is_finite())
+    );
+    let (mut min, mut max) = (f64::INFINITY, f64::NEG_INFINITY);
+    for &v in t.sea_level_k.iter().flatten() {
+        min = min.min(v);
+        max = max.max(v);
+    }
+    assert!(min >= lo && max <= hi, "{min} to {max} K");
+    (min, max)
+}
+
+#[test]
+fn a_hot_water_world_s_unconverged_solves_are_solved_again() {
+    // Corner 120 (1,500 km, the gravity of the smallest bulk density,
+    // 8-hour days, a 10-year orbit, 2,500 W/m², the most water, 10 bar)
+    // with the Ekman overturning, the stage's `A` and `D`: at seed 2 a
+    // sub-step's solve of year 3 stops on its 20,000 iterations, whose
+    // iterate (−5,204 to 3,207 K) the loop used before ticket M4-42, and the
+    // next year's circulation panicked on it ("the circulation needs finite
+    // positive temperatures"; the prototype of the ticket). Solved again
+    // from its start by the unsmoothed W-cycle (10 iterations there), the
+    // loop runs its 4 years with its monthly sea-level temperatures within
+    // 250–650 K. In release builds also its 100 years at seeds 1 to 3, the
+    // solves solved again in years 40, 3 and 49, and 27 and 28 (the
+    // prototype), unsettled (M4-44) but within the same bounds.
+    let short = overturning_corner_run(120, 2, 4);
+    let range = check_finite(&short, (250.0, 650.0));
+    println!(
+        "seed 2, 4 years: {} years, {range:?} K",
+        short.sea_surface.temperature.years
+    );
+    assert_eq!(short.sea_surface.temperature.years, 4);
+    if !cfg!(debug_assertions) {
+        for seed in 1..=3 {
+            let c = overturning_corner_run(120, seed, MAX_YEARS);
+            let t = &c.sea_surface.temperature;
+            let range = check_finite(&c, (250.0, 650.0));
+            println!(
+                "seed {seed}: {} years, converged {}, change {:.3e} K, {range:?} K",
+                t.years, t.converged, t.change_k
+            );
+        }
+    }
+}
+
+#[test]
+fn a_hot_water_world_s_coarse_levels_fall_back() {
+    // Corner 122 (corner 120 with the gravity of the largest bulk density)
+    // with the Ekman overturning, the stage's `A` and `D`, at seed 1: in
+    // year 48 a coarse level of the multigrid of a sub-step's matrix has a
+    // negative diagonal entry, which panicked before ticket M4-42 ("a coarse
+    // level of the multigrid needs a finite positive diagonal"; the
+    // prototype of the ticket), and so has that of the unsmoothed
+    // aggregation: the sub-step is preconditioned by its single level, and
+    // the loop runs its 100 years (unsettled, M4-44) within 250–650 K.
+    // Release builds only: 48 years of the loop.
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let c = overturning_corner_run(122, 1, MAX_YEARS);
+    let t = &c.sea_surface.temperature;
+    let range = check_finite(&c, (250.0, 650.0));
+    println!(
+        "{} years, converged {}, change {:.3e} K, {range:?} K",
+        t.years, t.converged, t.change_k
+    );
+    assert!(t.years > 48);
+}

@@ -702,9 +702,9 @@ section: every change after which an existing seed produces a different world
   1.6–1.7 PW in the coupled loop with the option (observed about 1.5–2 PW)
   and the equator of the large ocean becomes a cold band 4–5 K colder than
   its 5–10°; the Climate stage takes it with `A` and `D` fitted again in
-  M4-43, after M4-42 makes it settle on the hot, fast water worlds of the
-  bounds tests (M4-40), and the warm pool needs the equatorial easterlies
-  of M4-41.
+  M4-43, after M4-42 (its solves) and M4-44 make it settle on the hot, fast
+  water worlds of the bounds tests (M4-40), and the warm pool needs the
+  equatorial easterlies of M4-41.
 
 ### Changed
 
@@ -1602,6 +1602,26 @@ section: every change after which an existing seed produces a different world
   iterations of the unsmoothed aggregation's W-cycle (6.3 s): the Jacobi
   preconditioner of the fallback stopped at a relative residual of
   4.8 × 10⁻⁶ after its 20,000 iterations (296 s) (M4-27).
+- The sea surface's solves and hierarchies no longer panic or use an
+  unconverged solve on the hot, fast water worlds with the Ekman overturning
+  of M4-36 (corners 120 and 122 of the bounds tests: 1,500 km, 8-hour days,
+  a 10-year orbit, 2,500 W/m², the most water, 10 bar): a coarse level of a
+  sub-step's multigrid without a positive diagonal falls back to the
+  unsmoothed aggregation of the same symmetric matrix, or to the matrix's
+  single level (`Multigrid::with_fallbacks`, `Multigrid::single_level`,
+  `Multigrid::try_with_prolongators_of`, `CoarseFailure`), and a solve that
+  has not converged within its 20,000 iterations is solved again from its
+  start with the W-cycle of the unsmoothed aggregation, then with the
+  single level, and keeps its start where none converges
+  (`multigrid::bicgstab_with_fallbacks`). With the overturning every planet
+  of the bounds tests stays finite at seeds 1 to 3 (corner 122 panicked at
+  seed 1, corner 120 at seeds 2 and 3, and at seed 1 ran on solves stopped
+  at relative residuals up to 4.6 × 10³); 125, 125 and 127 of the 135
+  settle, the rest are M4-44's. Where no fallback is taken every result is
+  the one before, bit for bit; without the overturning no planet of the
+  bounds tests (1,000 cells, seeds 1 to 3) and no golden world takes one,
+  so only a world whose sea surface used an unconverged solve before could
+  change (M4-42).
 
 ### World-breaking
 

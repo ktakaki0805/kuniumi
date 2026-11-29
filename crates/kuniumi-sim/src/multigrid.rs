@@ -80,7 +80,9 @@
 //! surface's matrix has a rank-one term, the return of the heat that
 //! upwelling takes, `A − s uᵀ`: [`bicgstab_rank_one`] solves it with the
 //! cycle of `A`'s hierarchy, its products `A x − s (u · x)`, instead of the
-//! Sherman–Morrison formula's second solve (ticket M4-30). The ocean's Stommel
+//! Sherman–Morrison formula's second solve (ticket M4-30); the sea surface's
+//! hierarchies and solves take the fallbacks below (ticket M4-42). The
+//! ocean's Stommel
 //! model ([`crate::stages::climate::ocean`], ticket M4-25) builds the
 //! hierarchy of each basin's matrix in the same way, from the matrix's
 //! own symmetric part ([`crate::sparse::SparseMatrix::symmetric_part`]):
@@ -143,6 +145,52 @@
 //! hierarchy fails, which is faster on Earth's basins (the world ocean of
 //! 650,000 cells: 37 iterations, 1.6 s, against 106, 4.3 s;
 //! [`crate::stages::climate::ocean`], "Solver").
+//!
+//! # Fallbacks
+//!
+//! (Ticket M4-42.) On the hot, fast water worlds of the v1 range with the
+//! Ekman overturning of [`crate::stages::climate::sea_surface`] (ticket
+//! M4-36) the advection of a sea-surface sub-step dominates its storage, and
+//! the smoothed hierarchy of [`Multigrid::with_prolongators_of`] fails in
+//! two ways (the prototypes of tickets M4-40 and M4-42: corners 120 and 122
+//! of the bounds tests, 1,500 km, 8-hour days, a 10-year orbit, 2,500 W/m²,
+//! the most water and 10 bar):
+//!
+//! - **A coarse level without a positive diagonal.** The Galerkin entry
+//!   `(Pᵀ A P)_II = p_Iᵀ A p_I` sees only the symmetric part of `A`, which
+//!   for a non-symmetric M-matrix need not be positive definite; the
+//!   smoothed prolongator, which reaches beyond its aggregate, may then make
+//!   it negative (corner 122 at seed 1 in its 48th year; the Gauss–Seidel
+//!   sweeps divide by it). [`Multigrid::with_fallbacks`] takes instead the
+//!   prolongators of the unsmoothed aggregation of the same symmetric
+//!   matrix, whose coarse entries are sums of fine ones, `Σ_{i∈I} Σ_{j∈I}
+//!   a_ij ≥ Σ_{i∈I} (Σ_j a_ij)`, positive where every row of `A` sums to more
+//!   than zero (the sea surface's rows sum to their masses plus the
+//!   upwelling couplings; above, "Unsmoothed aggregation and the W-cycle");
+//!   where a row sums to less (a frozen sea's row, which takes the inflow of
+//!   warm water off its own outflow) and that fails too, the matrix's single
+//!   level ([`Multigrid::single_level`]: symmetric Gauss–Seidel sweeps, or
+//!   the exact solve of a small one). [`Multigrid::try_with_prolongators_of`]
+//!   returns the level that cannot be cycled ([`CoarseFailure`]);
+//!   [`Multigrid::with_prolongators_of`] still panics on it, for the energy
+//!   balance and the ocean, whose matrices keep their levels.
+//! - **A solve that does not converge.** With a coarse correction that does
+//!   not fit the advection BiCGSTAB may diverge: solves of corners 120 and
+//!   122 stopped on the 20,000 iterations of the sea surface with relative
+//!   residuals of 1.5 × 10⁻⁴ to 6 × 10¹¹, and the loop used the iterate
+//!   (corner 120 at seed 3: months of −108,756 to 90,634 K, ticket M4-40).
+//!   [`bicgstab_with_fallbacks`] solves such a system again from the same
+//!   start with the W-cycle of the unsmoothed aggregation of its
+//!   symmetrised matrix `(A + Aᵀ)/2` (or its single level where that cannot
+//!   be cycled), then with its single level, and where none converges gives
+//!   the start back, so that no unconverged iterate is used. In the
+//!   prototype the W-cycle solved every such system on the bounds planets,
+//!   in 5 to 16 iterations.
+//!
+//! Where every coarse level can be cycled and every solve converges, the
+//! hierarchy and the solution are those of `with_prolongators_of` and
+//! [`bicgstab`] (or [`bicgstab_rank_one`]), bit for bit; the solve copies
+//! its start once.
 //!
 //! # Determinism
 //!
@@ -558,6 +606,65 @@ pub(crate) fn galerkin(matrix: &SparseMatrix, p: &Rows, r: &Rows) -> SparseMatri
     SparseMatrix::from_rows(diagonal, &rows)
 }
 
+/// The first row of `matrix` whose diagonal entry is not finite and
+/// positive, if any.
+fn bad_diagonal(matrix: &SparseMatrix) -> Option<usize> {
+    // Written so that NaN fails.
+    matrix
+        .diagonal()
+        .iter()
+        .position(|d| !(*d > 0.0 && d.is_finite()))
+}
+
+/// A coarse level of a multigrid that cannot be cycled
+/// ([`Multigrid::try_with_prolongators_of`]; ticket M4-42).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CoarseFailure {
+    /// A diagonal entry not finite and positive, which the Gauss–Seidel
+    /// sweeps divide by: the level (1 the first below the finest), the row
+    /// and the entry.
+    Diagonal {
+        /// The level, 1 the first below the finest.
+        level: usize,
+        /// The row.
+        row: usize,
+        /// The diagonal entry.
+        value: f64,
+    },
+    /// A coarsest level of at most [`COARSEST_CELLS`] rows whose
+    /// elimination meets a pivot that is zero or not finite: the level
+    /// (0 the finest) and the column.
+    Singular {
+        /// The level, 0 the finest.
+        level: usize,
+        /// The column of the pivot.
+        column: usize,
+    },
+}
+
+impl CoarseFailure {
+    /// Panics with the message of the constructors that do not fall back.
+    fn panic(self) -> ! {
+        match self {
+            Self::Diagonal { row, value, .. } => panic!(
+                "a coarse level of the multigrid needs a finite positive diagonal: row {row} has \
+                 {value}"
+            ),
+            Self::Singular { column, .. } => {
+                panic!("the coarsest level of a multigrid is singular (column {column})")
+            }
+        }
+    }
+}
+
+/// The levels of a hierarchy whose coarsest level is singular
+/// (`Multigrid::finish`), given back with the column of the zero pivot.
+struct SingularCoarsest {
+    levels: Vec<Level>,
+    coarsest: SparseMatrix,
+    column: usize,
+}
+
 /// Panics unless every diagonal entry of `matrix` is finite and positive.
 fn check_diagonal(matrix: &SparseMatrix, what: &str) {
     // Written so that NaN fails.
@@ -586,12 +693,9 @@ struct Dense {
 
 impl Dense {
     /// The factorisation of `matrix`, the pivot of each column the largest
-    /// magnitude below the diagonal (the first on a tie).
-    ///
-    /// # Panics
-    ///
-    /// If a pivot is zero (the level is singular).
-    fn new(matrix: &SparseMatrix) -> Self {
+    /// magnitude below the diagonal (the first on a tie), or the column
+    /// whose pivot is zero or not finite (the level is singular).
+    fn try_new(matrix: &SparseMatrix) -> Result<Self, usize> {
         let n = matrix.len();
         let mut a = vec![0.0; n * n];
         for i in 0..n {
@@ -613,10 +717,9 @@ impl Dense {
                 }
             }
             // Written so that NaN fails.
-            assert!(
-                best > 0.0 && best.is_finite(),
-                "the coarsest level of a multigrid is singular (column {k})"
-            );
+            if !(best > 0.0 && best.is_finite()) {
+                return Err(k);
+            }
             if p != k {
                 for c in 0..n {
                     a.swap(k * n + c, p * n + c);
@@ -634,11 +737,11 @@ impl Dense {
                 }
             }
         }
-        Self {
+        Ok(Self {
             n,
             factors: a,
             pivots,
-        }
+        })
     }
 
     /// `x = A⁻¹ b`.
@@ -763,6 +866,13 @@ impl Multigrid {
             is_symmetric(&matrix),
             "{what} needs a symmetric matrix (bit for bit)"
         );
+        Self::coarsen(matrix, shape).unwrap_or_else(|failure| failure.panic())
+    }
+
+    /// The hierarchy of the symmetric `matrix` (finite positive diagonal)
+    /// for [`build`](Self::build), or the first coarse level that cannot be
+    /// cycled.
+    fn coarsen(matrix: SparseMatrix, shape: Shape) -> Result<Self, CoarseFailure> {
         let mut levels = Vec::new();
         let mut current = matrix;
         let mut theta = STRENGTH_THRESHOLD;
@@ -778,7 +888,13 @@ impl Multigrid {
             };
             let restriction = prolongator.transpose();
             let coarse = galerkin(&current, &prolongator, &restriction);
-            check_diagonal(&coarse, "a coarse level of the multigrid");
+            if let Some(row) = bad_diagonal(&coarse) {
+                return Err(CoarseFailure::Diagonal {
+                    level: levels.len() + 1,
+                    row,
+                    value: coarse.diagonal()[row],
+                });
+            }
             levels.push(Level {
                 matrix: current,
                 prolongator,
@@ -787,7 +903,10 @@ impl Multigrid {
             current = coarse;
             theta *= 0.5;
         }
-        Self::finish(levels, current, shape)
+        Self::finish(levels, current, shape).map_err(|singular| CoarseFailure::Singular {
+            level: singular.levels.len(),
+            column: singular.column,
+        })
     }
 
     /// The hierarchy of `matrix` with the aggregates, prolongators and
@@ -803,6 +922,92 @@ impl Multigrid {
     /// diagonal entry of it or of a coarse level is not finite and
     /// positive.
     pub fn with_prolongators_of(matrix: SparseMatrix, symmetric: &Multigrid) -> Self {
+        Self::galerkin_of(matrix, symmetric).unwrap_or_else(|failure| failure.1.panic())
+    }
+
+    /// [`with_prolongators_of`](Self::with_prolongators_of), but a coarse
+    /// level that cannot be cycled, a diagonal entry not finite and
+    /// positive or a coarsest level whose elimination meets a zero pivot,
+    /// is returned instead of panicking (ticket M4-42).
+    ///
+    /// # Panics
+    ///
+    /// If `matrix` has not the size of the symmetric hierarchy, or a
+    /// diagonal entry of `matrix` itself is not finite and positive.
+    pub fn try_with_prolongators_of(
+        matrix: SparseMatrix,
+        symmetric: &Multigrid,
+    ) -> Result<Self, CoarseFailure> {
+        Self::galerkin_of(matrix, symmetric).map_err(|failure| failure.1)
+    }
+
+    /// The hierarchy of `matrix` with the prolongators of `symmetric` (module
+    /// documentation, "Fallbacks"; ticket M4-42): that of
+    /// [`with_prolongators_of`](Self::with_prolongators_of), bit for bit,
+    /// where every coarse level can be cycled; otherwise that with the
+    /// prolongators of the unsmoothed aggregation of `symmetric`'s finest
+    /// matrix ([`unsmoothed`](Self::unsmoothed), a W-cycle), whose coarse
+    /// levels keep a positive diagonal where `matrix` is an M-matrix whose
+    /// rows sum to more than zero; otherwise its single level
+    /// ([`single_level`](Self::single_level)). It does not panic where
+    /// `matrix` has the hierarchy's size and a finite positive diagonal.
+    ///
+    /// # Panics
+    ///
+    /// If `matrix` has not the size of the symmetric hierarchy, or a
+    /// diagonal entry of `matrix` itself is not finite and positive.
+    pub fn with_fallbacks(matrix: SparseMatrix, symmetric: &Multigrid) -> Self {
+        match Self::galerkin_of(matrix, symmetric) {
+            Ok(hierarchy) => hierarchy,
+            Err(failure) => Self::unsmoothed_or_single(failure.0, symmetric.matrix().clone()),
+        }
+    }
+
+    /// The hierarchy of `matrix` with the prolongators of the unsmoothed
+    /// aggregation of the symmetric `aggregated` (of `matrix`'s size, a
+    /// finite positive diagonal), or `matrix`'s single level where that
+    /// aggregation or a coarse level of `matrix` cannot be made or cycled.
+    fn unsmoothed_or_single(matrix: SparseMatrix, aggregated: SparseMatrix) -> Self {
+        match Self::coarsen(aggregated, Shape::W) {
+            Ok(unsmoothed) => match Self::galerkin_of(matrix, &unsmoothed) {
+                Ok(hierarchy) => hierarchy,
+                Err(failure) => Self::single_level(failure.0),
+            },
+            Err(_) => Self::single_level(matrix),
+        }
+    }
+
+    /// The hierarchy of `matrix` alone, one level (module documentation,
+    /// "Fallbacks"; ticket M4-42): its cycle is the exact solve of a matrix
+    /// of at most [`COARSEST_CELLS`] rows whose elimination meets no zero
+    /// pivot, otherwise [`COARSEST_SWEEPS`] pairs of forward and backward
+    /// Gauss–Seidel sweeps (a symmetric Gauss–Seidel preconditioner).
+    ///
+    /// # Panics
+    ///
+    /// If a diagonal entry of `matrix` is not finite and positive.
+    pub fn single_level(matrix: SparseMatrix) -> Self {
+        check_diagonal(&matrix, "Multigrid::single_level");
+        let solver = if matrix.len() <= COARSEST_CELLS {
+            Dense::try_new(&matrix).map_or(Coarsest::Sweeps, Coarsest::Dense)
+        } else {
+            Coarsest::Sweeps
+        };
+        Self {
+            levels: Vec::new(),
+            coarsest: matrix,
+            solver,
+            shape: Shape::V,
+        }
+    }
+
+    /// The coarse operators `Pᵀ A P` of `matrix` with the prolongators of
+    /// `symmetric`, or `matrix` back with the first coarse level that cannot
+    /// be cycled.
+    fn galerkin_of(
+        matrix: SparseMatrix,
+        symmetric: &Multigrid,
+    ) -> Result<Self, Box<(SparseMatrix, CoarseFailure)>> {
         assert!(
             matrix.len() == symmetric.len(),
             "with_prolongators_of needs a matrix of the size of the symmetric hierarchy: {} rows \
@@ -811,11 +1016,19 @@ impl Multigrid {
             symmetric.len()
         );
         check_diagonal(&matrix, "Multigrid::with_prolongators_of");
-        let mut levels = Vec::with_capacity(symmetric.levels.len());
+        let mut levels: Vec<Level> = Vec::with_capacity(symmetric.levels.len());
         let mut current = matrix;
         for level in &symmetric.levels {
             let coarse = galerkin(&current, &level.prolongator, &level.restriction);
-            check_diagonal(&coarse, "a coarse level of the multigrid");
+            if let Some(row) = bad_diagonal(&coarse) {
+                let failure = CoarseFailure::Diagonal {
+                    level: levels.len() + 1,
+                    row,
+                    value: coarse.diagonal()[row],
+                };
+                let finest = levels.into_iter().next().map_or(current, |l| l.matrix);
+                return Err(Box::new((finest, failure)));
+            }
             levels.push(Level {
                 matrix: current,
                 prolongator: level.prolongator.clone(),
@@ -823,23 +1036,46 @@ impl Multigrid {
             });
             current = coarse;
         }
-        Self::finish(levels, current, symmetric.shape)
+        Self::finish(levels, current, symmetric.shape).map_err(|singular| {
+            let failure = CoarseFailure::Singular {
+                level: singular.levels.len(),
+                column: singular.column,
+            };
+            let finest =
+                (singular.levels.into_iter().next()).map_or(singular.coarsest, |l| l.matrix);
+            Box::new((finest, failure))
+        })
     }
 
     /// The hierarchy of the levels `levels` above the coarsest level
-    /// `coarsest`, with its solver, cycled as `shape`.
-    fn finish(levels: Vec<Level>, coarsest: SparseMatrix, shape: Shape) -> Self {
+    /// `coarsest`, with its solver, cycled as `shape`; or the levels back
+    /// with the column of a zero pivot where the coarsest level, of at most
+    /// [`COARSEST_CELLS`] rows, is singular.
+    fn finish(
+        levels: Vec<Level>,
+        coarsest: SparseMatrix,
+        shape: Shape,
+    ) -> Result<Self, Box<SingularCoarsest>> {
         let solver = if coarsest.len() <= COARSEST_CELLS {
-            Coarsest::Dense(Dense::new(&coarsest))
+            match Dense::try_new(&coarsest) {
+                Ok(dense) => Coarsest::Dense(dense),
+                Err(column) => {
+                    return Err(Box::new(SingularCoarsest {
+                        levels,
+                        coarsest,
+                        column,
+                    }));
+                }
+            }
         } else {
             Coarsest::Sweeps
         };
-        Self {
+        Ok(Self {
             levels,
             coarsest,
             solver,
             shape,
-        }
+        })
     }
 
     /// The matrix of the finest level, the one the hierarchy was built
@@ -1268,6 +1504,112 @@ pub fn bicgstab_rank_one(
         values,
         &mut precondition,
     )
+}
+
+/// Solves `A x = b`, or `(A − s uᵀ) x = b` where `rank_one` is `(s, u)`, by
+/// BiCGSTAB preconditioned by `multigrid` ([`bicgstab`],
+/// [`bicgstab_rank_one`]) within `caps[0]` iterations, with fallbacks where
+/// it does not converge (module documentation, "Fallbacks"; ticket M4-42):
+/// from the same start again, preconditioned by the W-cycle of `A`'s coarse
+/// operators with the unsmoothed aggregation of its symmetrised matrix
+/// `(A + Aᵀ)/2` (or by `A`'s single level where they cannot be made or
+/// cycled, [`Multigrid::single_level`]) within `caps[1]` iterations; then
+/// from the start by `A`'s single level within `caps[2]`. Where none
+/// converges, `values` holds its start again, bit for bit, so that no
+/// unconverged iterate is used. The returned [`Solve`] has the iterations
+/// of every solve made, summed, and the relative residual and convergence
+/// of the last. Where the first solve converges it is [`bicgstab`] (or
+/// [`bicgstab_rank_one`]), bit for bit.
+///
+/// # Panics
+///
+/// As [`bicgstab`] and [`bicgstab_rank_one`].
+pub fn bicgstab_with_fallbacks(
+    (matrix, multigrid): (&SparseMatrix, &Multigrid),
+    rank_one: Option<(&[f64], &[f64])>,
+    rhs: &[f64],
+    (tolerance, caps): (f64, [u32; 3]),
+    values: &mut [f64],
+) -> Solve {
+    let start = values.to_vec();
+    let solve = |hierarchy: &Multigrid, cap: u32, values: &mut [f64]| match rank_one {
+        Some(term) => bicgstab_rank_one(matrix, hierarchy, term, rhs, tolerance, cap, values),
+        None => bicgstab(matrix, hierarchy, rhs, tolerance, cap, values),
+    };
+    let first = solve(multigrid, caps[0], values);
+    if first.converged() {
+        return first;
+    }
+    let mut iterations = first.iterations;
+    let fallbacks = [
+        Multigrid::unsmoothed_or_single(matrix.clone(), symmetrised(matrix)),
+        Multigrid::single_level(matrix.clone()),
+    ];
+    let mut last = first;
+    for (hierarchy, &cap) in fallbacks.iter().zip(&caps[1..]) {
+        values.copy_from_slice(&start);
+        last = solve(hierarchy, cap, values);
+        iterations = iterations.saturating_add(last.iterations);
+        if last.converged() {
+            return Solve::new(iterations, last.relative_residual, true);
+        }
+    }
+    values.copy_from_slice(&start);
+    Solve::new(iterations, last.relative_residual, false)
+}
+
+/// `(A + Aᵀ)/2` on the union of the patterns of `A` and `Aᵀ`, symmetric
+/// bit for bit (`0.5 a_ij + 0.5 a_ji` both ways), each row's columns
+/// increasing.
+fn symmetrised(matrix: &SparseMatrix) -> SparseMatrix {
+    let n = matrix.len();
+    let mut rows: Vec<Vec<(u32, f64)>> = vec![Vec::new(); n];
+    for (i, row) in rows.iter_mut().enumerate() {
+        let (columns, values) = matrix.row(i);
+        row.extend(columns.iter().zip(values).map(|(&j, &v)| (j, v)));
+    }
+    let mut transposed: Vec<Vec<(u32, f64)>> = vec![Vec::new(); n];
+    for (i, row) in rows.iter().enumerate() {
+        for &(j, v) in row {
+            // At most `u32::MAX` rows (`SparseMatrix::from_rows`).
+            transposed[j as usize].push((i as u32, v));
+        }
+    }
+    let merged: Vec<Vec<(u32, f64)>> = rows
+        .iter()
+        .zip(&transposed)
+        .map(|(row, column)| {
+            // Both in increasing column order: merge them.
+            let mut out = Vec::with_capacity(row.len() + column.len());
+            let (mut a, mut b) = (0, 0);
+            while a < row.len() || b < column.len() {
+                let next_a = row.get(a).map(|e| e.0);
+                let next_b = column.get(b).map(|e| e.0);
+                match (next_a, next_b) {
+                    (Some(x), Some(y)) if x == y => {
+                        out.push((x, 0.5 * row[a].1 + 0.5 * column[b].1));
+                        a += 1;
+                        b += 1;
+                    }
+                    (Some(x), Some(y)) if x < y => {
+                        out.push((x, 0.5 * row[a].1));
+                        a += 1;
+                    }
+                    (Some(x), None) => {
+                        out.push((x, 0.5 * row[a].1));
+                        a += 1;
+                    }
+                    (_, Some(y)) => {
+                        out.push((y, 0.5 * column[b].1));
+                        b += 1;
+                    }
+                    (None, None) => unreachable!("the loop runs while an entry is left"),
+                }
+            }
+            out
+        })
+        .collect();
+    SparseMatrix::from_rows(matrix.diagonal().to_vec(), &merged)
 }
 
 #[cfg(test)]

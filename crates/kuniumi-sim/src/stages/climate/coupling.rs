@@ -296,7 +296,13 @@
 //! two layers' frozen seas (ticket M4-38) in 19 years on 40,000 cells and
 //! 16 on 10,000, never relaxed, 4.3 × 10⁻⁵ K from the loop run on to
 //! 10⁻⁵ K (25 years) on 40,000 cells, and in 15, 14 and 16 years on the
-//! 1,000 cells of seeds 1 to 3.
+//! 1,000 cells of seeds 1 to 3. With the Ekman overturning of ticket
+//! M4-36, which the stage does not take yet (ticket M4-43), 125, 125 and
+//! 127 of the bounds tests' planets settle at seeds 1 to 3 with the stage's
+//! `A` and `D`, the hot, fast water worlds among the corners not (ticket
+//! M4-44; [`super::sea_surface`], "Limitations"); since the sea surface's
+//! solver fallbacks of ticket M4-42 every one of them stays finite, where
+//! corners 120 and 122 panicked before (a scratch scan of the ticket).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!

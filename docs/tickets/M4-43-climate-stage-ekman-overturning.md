@@ -2,7 +2,7 @@
 
 - Status: draft
 - Milestone: M4
-- Depends on: M4-42
+- Depends on: M4-44
 - Crates: kuniumi-sim (stages/climate), kuniumi-cli (tests: golden values)
 - Design: 気候モデル / 構成要素; 気候モデル / 計算の流れ; 気候モデル / 較正：地球を正解として使う
 - Decisions: D-08, D-22
@@ -10,7 +10,7 @@
 ## Goal
 
 The Climate stage runs the sea surface with the Ekman overturning of M4-36,
-stabilised by M4-42, so that generated worlds have its tropical ocean heat
+stabilised by M4-42 and M4-44, so that generated worlds have its tropical ocean heat
 transport and cold equatorial band, with `A` and `D` fitted again on its
 coupled state.
 
@@ -18,18 +18,19 @@ coupled state.
 
 The scope of M4-40 before the owner split it (2026-11-29): M4-40 records
 the prototype's fit and the bounds planets that did not settle or panicked
-with the overturning; M4-42 makes them settle; this ticket takes the
+with the overturning; M4-42 keeps their solves finite and M4-44 makes
+them settle; this ticket takes the
 overturning into the stage.
 
 In:
 - `SeaSurfaceParams::earth()` with `ekman_overturning` on.
 - `A` and `D` of the model with currents fitted again on the coupled state
   of the Earth-parameter world (40,000 cells, seed 1) to M4-17's targets
-  (M4-40's fit, before M4-42: `A` = 203.0 W/m², `D⊕` = 0.400 W m⁻² K⁻¹,
+  (M4-40's fit, before M4-42 and M4-44: `A` = 203.0 W/m², `D⊕` = 0.400 W m⁻² K⁻¹,
   288.030 K, `P₂` −27.984 K, the worst band 4.70 K, 1.060 m/yr, 24.9 kg/m²,
   the loop 56 years instead of 19); the precipitation and the gust speed
   checked as in M4-37.
-- The bounds tests (every planet settled since M4-42, or listed with its
+- The bounds tests (every planet settled since M4-44, or listed with its
   warning), the golden values of the sea surface, the moisture, the stage
   and the CLI's world (world-breaking), the timing of the stage at 10,000,
   40,000 and 160,000 cells and the memory of the months' transports at
@@ -41,7 +42,7 @@ Out:
 
 ## Implementation notes
 
-To be refined from M4-40's findings and M4-42's Result. The plan sketched
+To be refined from M4-40's findings and the Results of M4-42 and M4-44. The plan sketched
 in M4-40's refinement (before the split), as M4-37's: the stage's model,
 `earth()`, wherever a test checks Earth's climate, the stage or a planet as
 the stage runs it; an explicit model where a test checks another's

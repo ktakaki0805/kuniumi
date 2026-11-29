@@ -236,7 +236,7 @@ impl TwoLayer {
         ));
         let mut mean_u = model.mean_upwelling_coupling.clone();
         mean_u.resize(layout.len(), 0.0);
-        let step_multigrid = Multigrid::with_prolongators_of(
+        let step_multigrid = Multigrid::with_fallbacks(
             with_masses(&operator, &step_mass, Some(&mean_u)),
             &symmetric,
         );
@@ -437,7 +437,7 @@ impl SeaSurfaceModel {
                             pieces: pieces.clone(),
                             frozen: frozen.clone(),
                             decoupled,
-                            multigrid: Multigrid::with_prolongators_of(matrix, &two.symmetric),
+                            multigrid: Multigrid::with_fallbacks(matrix, &two.symmetric),
                         });
                     } else {
                         own = Some(matrix);
@@ -452,6 +452,11 @@ impl SeaSurfaceModel {
                     state_k,
                 )
             };
+            // A solve that none of its fallbacks converged has kept its
+            // start (ticket M4-42): the sub-step stops there, unsettled.
+            if !solve.converged() {
+                break (solve, false);
+            }
             balance.pieces_into(&state_k[..n], &mut next_pieces);
             frozen_into(&state_k[..n], &mut next_frozen);
             if next_pieces == pieces && next_frozen == frozen {
@@ -941,9 +946,9 @@ impl SeaSurfaceModel {
             rows.extend(air_rows.iter().cloned());
             rhs[m..].copy_from_slice(&air_rhs);
             let matrix = SparseMatrix::from_rows(diagonal, &rows);
-            let month_hierarchy = system
-                .get_or_insert_with(|| Multigrid::with_prolongators_of(matrix.clone(), hierarchy));
-            two_layer_solve(
+            let month_hierarchy =
+                system.get_or_insert_with(|| Multigrid::with_fallbacks(matrix.clone(), hierarchy));
+            let solve = two_layer_solve(
                 (&matrix, month_hierarchy),
                 (
                     returns && couplings.iter().any(|&x| x != 0.0),
@@ -953,6 +958,10 @@ impl SeaSurfaceModel {
                 &rhs,
                 values,
             );
+            // Kept at its start where no fallback converged (ticket M4-42).
+            if !solve.converged() {
+                break false;
+            }
             let next: Vec<Piece> = (0..m).map(|l| p.ocean_piece(values[l])).collect();
             let next_iced: Vec<bool> = (0..m).map(|l| values[l] < t_fz).collect();
             if next == pieces && next_iced == iced {
@@ -1006,26 +1015,13 @@ fn two_layer_solve(
     rhs: &[f64],
     values: &mut [f64],
 ) -> Solve {
-    if returns {
-        multigrid::bicgstab_rank_one(
-            matrix,
-            multigrid,
-            (share, couplings),
-            rhs,
-            SOLVER_TOLERANCE,
-            SOLVER_MAX_ITERATIONS,
-            values,
-        )
-    } else {
-        multigrid::bicgstab(
-            matrix,
-            multigrid,
-            rhs,
-            SOLVER_TOLERANCE,
-            SOLVER_MAX_ITERATIONS,
-            values,
-        )
-    }
+    multigrid::bicgstab_with_fallbacks(
+        (matrix, multigrid),
+        returns.then_some((share, couplings)),
+        rhs,
+        (SOLVER_TOLERANCE, [SOLVER_MAX_ITERATIONS; 3]),
+        values,
+    )
 }
 
 #[cfg(test)]

@@ -2706,12 +2706,12 @@ pub(crate) fn balance_step_from_drift(
                 &mut delta,
             );
         } else {
-            multigrid::bicgstab(
-                matrix,
-                annual,
+            // The sea surface's operator (ticket M4-42: its fallbacks).
+            multigrid::bicgstab_with_fallbacks(
+                (matrix, annual),
+                None,
                 &rhs,
-                BALANCE_SOLVER_TOLERANCE,
-                SOLVER_MAX_ITERATIONS,
+                (BALANCE_SOLVER_TOLERANCE, [SOLVER_MAX_ITERATIONS; 3]),
                 &mut delta,
             );
         }

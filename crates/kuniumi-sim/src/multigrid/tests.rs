@@ -1352,3 +1352,464 @@ fn apply_needs_one_value_per_row() {
     let mg = Multigrid::new(random_spd(20, 0.1, 1.0, &mut rng));
     mg.apply(&[1.0; 20], &mut [0.0; 21]);
 }
+
+// ---------------------------------------------------------------------------
+// The fallbacks (ticket M4-42).
+
+/// The symmetric sub-step matrix of the fallbacks' tests on the grid of
+/// 1,000 cells, `a_i m + L` (a mass of 10 times the cell's area in
+/// steradians and the Laplacian's weights), and a non-symmetric M-matrix on
+/// its pattern whose rows sum to the same masses: each entry off the
+/// diagonal `−r`, `r` uniform in `[0, 100)` times 1 or 0.01 at random, so
+/// that one direction of most edges carries a hundred times the other, as
+/// the advection of the hot water worlds dominates their storage (ticket
+/// M4-40), and the diagonal `Σ r + a_i m`. With the prolongators of the
+/// smoothed aggregation of the symmetric matrix the coarse levels of such a
+/// matrix may lose their positive diagonal (`Pᵀ A P` sees only the
+/// symmetric part of `A`, which need not be positive definite), at seed 4
+/// on its first coarse level; with those of the unsmoothed aggregation they
+/// keep it (each coarse entry a sum of fine ones, every row summing to its
+/// mass).
+fn dominated_system(seed: u64) -> (SparseMatrix, SparseMatrix) {
+    let g = grid(1_000);
+    let n = g.len();
+    let mass: Vec<f64> = (0..n as u32).map(|i| 10.0 * g.area_sr(i)).collect();
+    let symmetric = Laplacian::new(g).matrix(&mass, 1.0);
+    let mut rng = Rng::for_stream(seed, "test/multigrid/fallbacks");
+    let mut diagonal = vec![0.0; n];
+    let mut rows = vec![Vec::new(); n];
+    for i in 0..n {
+        let (columns, _) = symmetric.row(i);
+        let mut sum = 0.0;
+        for &j in columns {
+            let scale = if rng.below(2) == 0 { 1.0 } else { 0.01 };
+            let r = scale * 100.0 * rng.next_f64();
+            rows[i].push((j, -r));
+            sum += r;
+        }
+        diagonal[i] = sum + mass[i];
+    }
+    (symmetric, SparseMatrix::from_rows(diagonal, &rows))
+}
+
+/// The matrices of every level of `mg`, from the finest.
+fn level_matrices(mg: &Multigrid) -> Vec<SparseMatrix> {
+    mg.levels
+        .iter()
+        .map(|l| l.matrix.clone())
+        .chain(core::iter::once(mg.coarsest.clone()))
+        .collect()
+}
+
+#[test]
+fn try_with_prolongators_of_returns_the_level_that_cannot_be_cycled() {
+    // Seed 4 of `dominated_system`: the first coarse level of the smoothed
+    // prolongators has a negative diagonal entry, which
+    // `try_with_prolongators_of` returns: the entry `(Pᵀ A P)_rr` computed
+    // here with dense matrices from the hierarchy's prolongator.
+    let (symmetric, a) = dominated_system(4);
+    let mg = Multigrid::new(symmetric);
+    let failure = Multigrid::try_with_prolongators_of(a.clone(), &mg).expect_err("a failure");
+    let CoarseFailure::Diagonal { level, row, value } = failure else {
+        panic!("a diagonal entry, got {failure:?}");
+    };
+    println!("level {level}, row {row}: {value}");
+    assert_eq!(level, 1);
+    assert!(value < 0.0, "{value}");
+    let p = dense_rows(&mg.levels[0].prolongator);
+    let dense = dense_of(&a);
+    let mut entry = 0.0;
+    for (i, a_i) in dense.iter().enumerate() {
+        for (j, &a_ij) in a_i.iter().enumerate() {
+            entry += p[i][row] * a_ij * p[j][row];
+        }
+    }
+    assert!(
+        (entry - value).abs() <= 1e-9 * value.abs(),
+        "{entry} against {value}"
+    );
+    // Every other seed of the ten tried that fails fails the same way.
+    let failing: Vec<u64> = (0..10)
+        .filter(|&s| {
+            let (sym, m) = dominated_system(s);
+            Multigrid::try_with_prolongators_of(m, &Multigrid::new(sym)).is_err()
+        })
+        .collect();
+    println!("seeds 0 to 9 that fail: {failing:?}");
+    assert!(failing.contains(&4) && failing.len() < 10);
+}
+
+#[test]
+#[should_panic(expected = "a coarse level of the multigrid needs a finite positive diagonal")]
+fn with_prolongators_of_still_panics_on_such_a_level() {
+    let (symmetric, a) = dominated_system(4);
+    Multigrid::with_prolongators_of(a, &Multigrid::new(symmetric));
+}
+
+#[test]
+fn with_fallbacks_keeps_a_hierarchy_that_can_be_cycled() {
+    // Where every coarse level can be cycled the hierarchy is that of
+    // `with_prolongators_of`, bit for bit: the sea surface's worlds do not
+    // change (ticket M4-42).
+    let (symmetric, a) = dominated_system(0);
+    let mg = Multigrid::new(symmetric);
+    assert_eq!(
+        Multigrid::with_fallbacks(a.clone(), &mg),
+        Multigrid::with_prolongators_of(a, &mg)
+    );
+    let g = grid(2_500);
+    let m = substep_matrix(g, 990.0 * D_EARTH);
+    let mut rng = Rng::for_stream(9, "test/multigrid/fallbacks/keep");
+    let advected = with_advection(&m, 1e3, &mut rng);
+    let mg = Multigrid::new(m);
+    assert_eq!(
+        Multigrid::with_fallbacks(advected.clone(), &mg),
+        Multigrid::with_prolongators_of(advected, &mg)
+    );
+}
+
+#[test]
+fn with_fallbacks_takes_the_unsmoothed_aggregation() {
+    // Seed 4: the hierarchy with the prolongators of the unsmoothed
+    // aggregation of the symmetric matrix, bit for bit, a W-cycle whose
+    // coarse levels have positive diagonals and rows that sum to at least
+    // zero (to rounding), and which preconditions BiCGSTAB to the dense
+    // solution.
+    let (symmetric, a) = dominated_system(4);
+    let mg = Multigrid::new(symmetric.clone());
+    let fallback = Multigrid::with_fallbacks(a.clone(), &mg);
+    let unsmoothed = Multigrid::with_prolongators_of(a.clone(), &Multigrid::unsmoothed(symmetric));
+    assert_eq!(fallback, unsmoothed);
+    assert_eq!(fallback.shape, Shape::W);
+    assert!(fallback.levels() >= 2, "{}", fallback.levels());
+    for (l, m) in level_matrices(&fallback).iter().enumerate() {
+        for i in 0..m.len() {
+            let d = m.diagonal()[i];
+            assert!(d > 0.0, "level {l}, row {i}: {d}");
+            let sum = d + m.row(i).1.iter().sum::<f64>();
+            assert!(sum >= -1e-12 * d, "level {l}, row {i}: {sum:e}");
+        }
+    }
+    let n = a.len();
+    let b: Vec<f64> = (0..n).map(|i| 1.0 + (i % 7) as f64).collect();
+    let mut x = vec![0.0; n];
+    let solve = bicgstab(&a, &fallback, &b, 1e-12, 1_000, &mut x);
+    println!("{solve:?}");
+    assert!(solve.converged());
+    let exact = dense_solve(dense_of(&a), b);
+    let (worst, largest) = error(&x, &exact);
+    assert!(worst <= 1e-9 * largest, "{worst:e} of {largest:e}");
+}
+
+#[test]
+fn the_unsmoothed_coarse_levels_of_such_matrices_keep_a_positive_diagonal() {
+    // Seeds 0 to 9 of `dominated_system`: with the prolongators of the
+    // unsmoothed aggregation every coarse level has a positive diagonal and
+    // rows that sum to at least zero (to rounding), each coarse entry a sum
+    // of fine ones and every fine row summing to its mass.
+    for seed in 0..10 {
+        let (symmetric, a) = dominated_system(seed);
+        let unsmoothed = Multigrid::try_with_prolongators_of(a, &Multigrid::unsmoothed(symmetric))
+            .expect("the unsmoothed levels can be cycled");
+        assert!(unsmoothed.levels() >= 2);
+        for (l, m) in level_matrices(&unsmoothed).iter().enumerate().skip(1) {
+            for i in 0..m.len() {
+                let d = m.diagonal()[i];
+                assert!(d > 0.0, "seed {seed}, level {l}, row {i}: {d}");
+                let sum = d + m.row(i).1.iter().sum::<f64>();
+                assert!(
+                    sum >= -1e-12 * d,
+                    "seed {seed}, level {l}, row {i}: {sum:e}"
+                );
+            }
+        }
+    }
+}
+
+/// A singular matrix of three rows with a positive diagonal, the Laplacian
+/// of a ring (`L 1 = 0`), whose elimination meets an exact zero pivot, and
+/// a symmetric positive definite matrix of its size for the hierarchy.
+fn singular_ring() -> (SparseMatrix, SparseMatrix) {
+    let ring = SparseMatrix::from_rows(
+        vec![2.0, 2.0, 2.0],
+        &[
+            vec![(1, -1.0), (2, -1.0)],
+            vec![(0, -1.0), (2, -1.0)],
+            vec![(0, -1.0), (1, -1.0)],
+        ],
+    );
+    let spd = ring.with_diagonal(vec![3.0, 3.0, 3.0]);
+    (spd, ring)
+}
+
+#[test]
+fn a_singular_coarsest_level_is_returned_and_swept() {
+    // A coarsest level of at most `COARSEST_CELLS` rows that is singular:
+    // `try_with_prolongators_of` returns it, `with_fallbacks` takes the
+    // single level swept (the unsmoothed hierarchy's coarsest is the same
+    // singular matrix).
+    let (spd, ring) = singular_ring();
+    let mg = Multigrid::new(spd);
+    assert_eq!(mg.levels(), 1);
+    assert_eq!(
+        Multigrid::try_with_prolongators_of(ring.clone(), &mg),
+        Err(CoarseFailure::Singular {
+            level: 0,
+            column: 2
+        })
+    );
+    let fallback = Multigrid::with_fallbacks(ring.clone(), &mg);
+    assert_eq!(fallback, Multigrid::single_level(ring));
+    assert_eq!(fallback.solver, Coarsest::Sweeps);
+}
+
+#[test]
+#[should_panic(expected = "the coarsest level of a multigrid is singular (column 2)")]
+fn with_prolongators_of_still_panics_on_a_singular_coarsest_level() {
+    let (spd, ring) = singular_ring();
+    Multigrid::with_prolongators_of(ring, &Multigrid::new(spd));
+}
+
+#[test]
+fn with_fallbacks_takes_the_single_level_where_the_unsmoothed_fails_too() {
+    // The matrix of seed 4 with each diagonal entry lowered to a tenth of
+    // its entries off the diagonal plus the mass, as a frozen sea's row
+    // takes in more than its mass holds (ticket M4-42): its rows sum to
+    // less than zero, the unsmoothed coarse levels lose their diagonal too,
+    // and the hierarchy is the matrix's single level, solved by sweeps.
+    let (symmetric, a) = dominated_system(4);
+    let g = grid(1_000);
+    let diagonal: Vec<f64> = (0..a.len())
+        .map(|i| -0.1 * a.row(i).1.iter().sum::<f64>() + 10.0 * g.area_sr(i as u32))
+        .collect();
+    let lowered = a.with_diagonal(diagonal);
+    assert!(
+        Multigrid::try_with_prolongators_of(
+            lowered.clone(),
+            &Multigrid::unsmoothed(symmetric.clone())
+        )
+        .is_err()
+    );
+    let fallback = Multigrid::with_fallbacks(lowered.clone(), &Multigrid::new(symmetric));
+    assert_eq!(fallback, Multigrid::single_level(lowered));
+    assert_eq!(fallback.levels(), 1);
+    assert_eq!(fallback.solver, Coarsest::Sweeps);
+}
+
+#[test]
+fn a_single_level_is_solved_exactly_or_swept() {
+    // At most `COARSEST_CELLS` rows the single level's cycle is the exact
+    // solve (Gaussian elimination done here); a singular one, whose
+    // elimination meets a zero pivot, is swept instead of panicking; more
+    // rows are swept: `COARSEST_SWEEPS` pairs of forward and backward
+    // sweeps from zero, composed here.
+    let mut rng = Rng::for_stream(10, "test/multigrid/single");
+    let small = with_advection(&random_spd(300, 0.1, 1.0, &mut rng), 1.0, &mut rng);
+    let mg = Multigrid::single_level(small.clone());
+    assert_eq!(mg.levels(), 1);
+    assert!(matches!(mg.solver, Coarsest::Dense(_)));
+    let b: Vec<f64> = (0..300).map(|i| (i as f64).sin()).collect();
+    let mut z = vec![0.0; 300];
+    mg.apply(&b, &mut z);
+    let exact = dense_solve(dense_of(&small), b);
+    let (worst, largest) = error(&z, &exact);
+    assert!(worst <= 1e-12 * largest, "{worst:e} of {largest:e}");
+    let singular = SparseMatrix::from_rows(vec![1.0, 1.0], &[vec![(1, -1.0)], vec![(0, -1.0)]]);
+    assert_eq!(Multigrid::single_level(singular).solver, Coarsest::Sweeps);
+    let (_, large) = dominated_system(4);
+    let mg = Multigrid::single_level(large.clone());
+    assert_eq!(mg.solver, Coarsest::Sweeps);
+    let n = large.len();
+    let b: Vec<f64> = (0..n).map(|i| 1.0 + (i % 5) as f64).collect();
+    let mut z = vec![0.0; n];
+    mg.apply(&b, &mut z);
+    let mut by_hand = vec![0.0; n];
+    for _ in 0..COARSEST_SWEEPS {
+        forward_sweep(&large, &b, &mut by_hand);
+        backward_sweep(&large, &b, &mut by_hand);
+    }
+    assert_eq!(z, by_hand);
+}
+
+#[test]
+#[should_panic(expected = "Multigrid::single_level needs a finite positive diagonal")]
+fn a_single_level_needs_a_positive_diagonal() {
+    let m = SparseMatrix::from_rows(vec![2.0, 0.0], &[vec![(1, -1.0)], vec![(0, -1.0)]]);
+    Multigrid::single_level(m);
+}
+
+#[test]
+fn the_symmetrised_matrix_is_the_symmetric_part_on_both_patterns() {
+    // `(A + Aᵀ)/2` with dense matrices, exactly, and symmetric bit for bit,
+    // for a matrix whose pattern is not symmetric (an upwind advection with
+    // entries one way only, as the two layers' surface rows).
+    let a = SparseMatrix::from_rows(
+        vec![3.0, 2.0, 5.0, 1.5],
+        &[
+            vec![(1, -1.0), (3, -0.25)],
+            vec![(2, -0.5)],
+            vec![(0, -2.0), (1, -0.75)],
+            vec![(0, -0.125)],
+        ],
+    );
+    let s = symmetrised(&a);
+    assert!(is_symmetric(&s));
+    let dense = dense_of(&a);
+    let expected: Vec<Vec<f64>> = (0..4)
+        .map(|i| {
+            (0..4)
+                .map(|j| {
+                    if i == j {
+                        dense[i][i]
+                    } else {
+                        0.5 * dense[i][j] + 0.5 * dense[j][i]
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(dense_of(&s), expected);
+    let (_, large) = dominated_system(3);
+    assert!(is_symmetric(&symmetrised(&large)));
+}
+
+/// The system of the solves' fallbacks: seed 4 of `dominated_system` with
+/// its smoothed hierarchy where it can be cycled, here the unsmoothed one
+/// (`with_fallbacks`), a right-hand side and a rank-one term like the sea
+/// surface's (shares over every other row summing to 1, couplings on every
+/// tenth, a tenth of a mass).
+fn fallback_system() -> (SparseMatrix, Multigrid, Vec<f64>, Vec<f64>, Vec<f64>) {
+    let (symmetric, a) = dominated_system(4);
+    let mg = Multigrid::with_fallbacks(a.clone(), &Multigrid::new(symmetric));
+    let n = a.len();
+    let b: Vec<f64> = (0..n).map(|i| 1.0 + (i % 7) as f64).collect();
+    let mut share: Vec<f64> = (0..n).map(|i| if i % 2 == 0 { 1.0 } else { 0.0 }).collect();
+    let total: f64 = share.iter().sum();
+    for x in &mut share {
+        *x /= total;
+    }
+    let g = grid(1_000);
+    let u: Vec<f64> = (0..n)
+        .map(|i| {
+            if i % 10 == 0 {
+                g.area_sr(i as u32)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    (a, mg, b, share, u)
+}
+
+#[test]
+fn a_solve_that_converges_is_bicgstab_s_bit_for_bit() {
+    let (a, mg, b, share, u) = fallback_system();
+    let n = a.len();
+    let start: Vec<f64> = (0..n).map(|i| 0.5 * (i % 3) as f64).collect();
+    let (mut x, mut y) = (start.clone(), start.clone());
+    let plain = bicgstab(&a, &mg, &b, 1e-10, 20_000, &mut x);
+    let fallback = bicgstab_with_fallbacks((&a, &mg), None, &b, (1e-10, [20_000; 3]), &mut y);
+    assert!(plain.converged());
+    assert_eq!(plain, fallback);
+    assert_eq!(x, y);
+    let (mut x, mut y) = (start.clone(), start);
+    let plain = bicgstab_rank_one(&a, &mg, (&share, &u), &b, 1e-10, 20_000, &mut x);
+    let fallback = bicgstab_with_fallbacks(
+        (&a, &mg),
+        Some((&share, &u)),
+        &b,
+        (1e-10, [20_000; 3]),
+        &mut y,
+    );
+    assert!(plain.converged());
+    assert_eq!(plain, fallback);
+    assert_eq!(x, y);
+}
+
+#[test]
+fn an_unconverged_solve_is_solved_again_from_its_start() {
+    // The first solve limited to one iteration does not converge; the
+    // second, with the unsmoothed W-cycle of the symmetrised matrix, starts
+    // again from the start (bit for bit the solve composed here), converges
+    // and reaches the dense solution; its iterations are added to the
+    // first's. Without the rank-one term and with it (the dense solution
+    // of `A − s uᵀ`).
+    let (a, mg, b, share, u) = fallback_system();
+    let n = a.len();
+    let start = vec![300.0; n];
+    for rank_one in [None, Some((share.as_slice(), u.as_slice()))] {
+        let mut x = start.clone();
+        let solve = bicgstab_with_fallbacks(
+            (&a, &mg),
+            rank_one,
+            &b,
+            (1e-12, [1, 20_000, 20_000]),
+            &mut x,
+        );
+        println!("{solve:?}");
+        assert!(solve.converged());
+        let second = Multigrid::unsmoothed_or_single(a.clone(), symmetrised(&a));
+        let mut by_hand = start.clone();
+        let again = match rank_one {
+            Some(term) => bicgstab_rank_one(&a, &second, term, &b, 1e-12, 20_000, &mut by_hand),
+            None => bicgstab(&a, &second, &b, 1e-12, 20_000, &mut by_hand),
+        };
+        assert_eq!(x, by_hand);
+        assert_eq!(solve.iterations, 1 + again.iterations);
+        assert_eq!(
+            solve.relative_residual.to_bits(),
+            again.relative_residual.to_bits()
+        );
+        let mut dense = dense_of(&a);
+        if let Some((s, u)) = rank_one {
+            for (i, row) in dense.iter_mut().enumerate() {
+                for (j, v) in row.iter_mut().enumerate() {
+                    *v -= s[i] * u[j];
+                }
+            }
+        }
+        let exact = dense_solve(dense, b.clone());
+        let (worst, largest) = error(&x, &exact);
+        assert!(worst <= 1e-9 * largest, "{worst:e} of {largest:e}");
+    }
+}
+
+#[test]
+fn then_by_the_single_level() {
+    // The first two solves limited to one iteration each: the third, by the
+    // single level from the start, bit for bit the solve composed here.
+    let (a, mg, b, _, _) = fallback_system();
+    let n = a.len();
+    let start = vec![300.0; n];
+    let mut x = start.clone();
+    let solve = bicgstab_with_fallbacks((&a, &mg), None, &b, (1e-10, [1, 1, 20_000]), &mut x);
+    println!("{solve:?}");
+    assert!(solve.converged());
+    let mut by_hand = start;
+    let third = bicgstab(
+        &a,
+        &Multigrid::single_level(a.clone()),
+        &b,
+        1e-10,
+        20_000,
+        &mut by_hand,
+    );
+    assert_eq!(x, by_hand);
+    assert_eq!(solve.iterations, 2 + third.iterations);
+}
+
+#[test]
+fn a_solve_that_never_converges_keeps_its_start() {
+    // Every solve limited to one iteration: none converges, and the values
+    // are the start again, bit for bit, never an unconverged iterate.
+    let (a, mg, b, share, u) = fallback_system();
+    let n = a.len();
+    let start: Vec<f64> = (0..n).map(|i| 280.0 + (i % 11) as f64).collect();
+    for rank_one in [None, Some((share.as_slice(), u.as_slice()))] {
+        let mut x = start.clone();
+        let solve = bicgstab_with_fallbacks((&a, &mg), rank_one, &b, (1e-10, [1, 1, 1]), &mut x);
+        assert!(!solve.converged());
+        assert_eq!(solve.iterations, 3);
+        assert_eq!(x, start);
+    }
+}

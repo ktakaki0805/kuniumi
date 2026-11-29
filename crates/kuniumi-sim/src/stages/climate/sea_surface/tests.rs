@@ -1046,6 +1046,68 @@ fn the_return_under_ice_is_solved_inside_bicgstab() {
 }
 
 #[test]
+fn without_its_return_vector_the_return_is_solved_inside_bicgstab() {
+    // Ticket M4-42: where the return's vector `z = A⁻¹ s` does not converge
+    // with the fallbacks, `return_vector` gives none and `solve_with_return`
+    // solves the return inside BiCGSTAB (`solve_iced`), bit for bit, instead
+    // of dividing by `Σ mass z` = 0. January's open-water system of Earth's
+    // sea surface (10,000 cells) from its warm start, with a right-hand side
+    // of the sub-step's form: within 10⁻⁵ K of the Sherman–Morrison solve
+    // with `z` (both stop at 10⁻¹⁰).
+    let run = earth_10k();
+    let model = &earth_single_sea_10k().model;
+    let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
+    let t = model.warm_start(&insolation);
+    let balance = model.balance();
+    let (b, dt) = (balance.params().olr_slope_w_m2_k, balance.substep_s());
+    let (areas, capacities) = (balance.areas_sr(), balance.heat_capacity_j_m2_k());
+    let t_fz = model.params.freezing_temperature_k;
+    let u = &model.upwelling_coupling[0];
+    assert!(model.returns_heat(u));
+    let matrix = with_couplings(&model.month_operator(0), &model.step_mass, u);
+    let rhs: Vec<f64> = (0..model.len())
+        .map(|i| areas[i] * (capacities[i] * t[i] / dt + b * t[i] - 30.0) + u[i] * t_fz)
+        .collect();
+    let z = model.open_return(0).to_vec();
+    assert!(!z.is_empty());
+    let mut with_z = t.clone();
+    let solve = model.solve_with_return(
+        (&matrix, &model.step_multigrid),
+        &model.step_mass,
+        (u, None),
+        &z,
+        &mut rhs.clone(),
+        &mut with_z,
+    );
+    assert!(solve.converged());
+    let mut without = t.clone();
+    let solve = model.solve_with_return(
+        (&matrix, &model.step_multigrid),
+        &model.step_mass,
+        (u, None),
+        &[],
+        &mut rhs.clone(),
+        &mut without,
+    );
+    assert!(solve.converged());
+    let mut inside = t.clone();
+    model.solve_iced(
+        (&matrix, &model.step_multigrid),
+        (u, None),
+        &mut rhs.clone(),
+        &mut inside,
+    );
+    assert_eq!(without, inside);
+    let worst = with_z
+        .iter()
+        .zip(&without)
+        .map(|(p, q)| (p - q).abs())
+        .fold(0.0_f64, f64::max);
+    println!("within {worst:.2e} K");
+    assert!(worst <= 1e-5, "{worst:e}");
+}
+
+#[test]
 fn the_months_take_the_year_before_s_prediction() {
     // Ticket M4-30, as the energy balance's test of the same name: Earth's
     // sea surface (10,000 cells), a year from the warm start recorded by

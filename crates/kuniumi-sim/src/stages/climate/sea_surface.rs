@@ -177,7 +177,8 @@
 //! whose diffusion's entries change too (`operator_with`, with the shares),
 //! builds its own matrix and solves it with the coarse levels of the
 //! month's first such iteration, made on the aggregates of the energy
-//! balance's ([`Multigrid::with_prolongators_of`]) and kept for the month's
+//! balance's ([`Multigrid::with_prolongators_of`], with its fallbacks since
+//! ticket M4-42, [`Multigrid::with_fallbacks`]) and kept for the month's
 //! later iterations and sub-steps, as the energy balance's
 //! ([`super::energy_balance`], "Time stepping"; ticket M4-30); and each
 //! sub-step starts from the pieces that the year before predicts, or the
@@ -189,6 +190,29 @@
 //! 12 `z` of each year's model, 228 in all, unused); with the month's
 //! hierarchy, the year before's prediction and the return inside BiCGSTAB
 //! 1.79, each solve 4.40, and no `z` (ticket M4-30, release).
+//!
+//! **The solver fallbacks** (ticket M4-42; [`crate::multigrid`],
+//! "Fallbacks"). Every hierarchy of the sea surface (the months' of open
+//! water, the iterations' under ice or the winter inversion, the frozen
+//! sub-steps', the warm start's and the balance step's, with one layer and
+//! with two) is made by [`Multigrid::with_fallbacks`], which takes the
+//! unsmoothed aggregation of the same symmetric matrix, or the matrix's
+//! single level, where a coarse level of the smoothed one loses its positive
+//! diagonal; and every solve (the sub-steps', the frozen sub-steps', the
+//! return's `z`, the balance step's and the partial years' answers) by
+//! [`crate::multigrid::bicgstab_with_fallbacks`], which solves a system that
+//! has not converged within [`SOLVER_MAX_ITERATIONS`] again from its start
+//! with the W-cycle of the unsmoothed aggregation and then with the single
+//! level, each within as many, and where none converges keeps the start of
+//! that solve: the sub-step (or frozen sub-step) stops at the values that
+//! Newton iteration started from (its start, the prediction it took, or an
+//! earlier iteration's solution), unsettled, its budget's `solve`
+//! unconverged (a return's `z` that does not
+//! converge is not used either: the sub-step then solves its return inside
+//! BiCGSTAB, as under ice). Where no fallback is taken, as on
+//! every planet of the bounds tests without the Ekman overturning, each
+//! result is the one before, bit for bit; with it, on the hot, fast water
+//! worlds (below, "Limitations"), a few solves a run are solved again.
 //!
 //! # The periodic state
 //!
@@ -510,9 +534,9 @@
 //! (Ticket M4-36; an option of the sea surface,
 //! [`SeaSurfaceParams::ekman_overturning`], off in
 //! [`SeaSurfaceParams::earth`] until the Climate stage takes it, ticket
-//! M4-43, once ticket M4-42 has made it settle on the hot, fast water
-//! worlds, below, "Limitations".) The currents of ticket M4-04 are
-//! barotropic: across a latitude
+//! M4-43, once ticket M4-44 has made it settle on the hot, fast water
+//! worlds, whose solves ticket M4-42 keeps finite, below, "Limitations".)
+//! The currents of ticket M4-04 are barotropic: across a latitude
 //! their transport sums to zero, and the heat they carry comes only from
 //! the east–west contrasts of the sea surface, 0.1–0.3 PW in the tropics,
 //! where the ocean carries about 1.5–2 PW northwards at 10–25° N (K. E.
@@ -756,23 +780,32 @@
 //!   of its maps.
 //! - With the Ekman overturning the coupled loop of [`super::coupling`]
 //!   does not settle on most of the water worlds of 8-hour days under
-//!   2,500 W/m² among the corners of the bounds tests (`lib.rs`), and on
-//!   one of them it panics (the prototype of ticket M4-40: 1,000 cells, `A`
-//!   and `D` fitted on Earth's coupled state with the option; follow-up
-//!   M4-42). The overturning upwells hundreds to thousands of sverdrups
-//!   there (corner 112, 1,500 km and 10 bar: 306 to 2,034 Sv summed over
-//!   its 1,000 cells, where Earth's coupled state on the same grid has
-//!   about 100 Sv), `T_sub` cools it towards `T_fz` (above) on oceans of
-//!   about 400 K, and the circulation's thermal highs and lows of those
-//!   contrasts move the upwelling: 10, 9 and 7 of those corners at seeds
-//!   1, 2 and 3 are not periodic after [`MAX_YEARS`], most changing by 3 to
-//!   239 K in their last year. Corner 120 (1,500 km, a 10-year orbit, 10 bar) panics at
-//!   each seed, where the advection of its sub-steps dominates their
-//!   storage: at seed 3 BiCGSTAB stops unconverged after its
-//!   [`SOLVER_MAX_ITERATIONS`] and nothing catches it (the months reach
-//!   −10⁵ K and the circulation refuses them), at seeds 1 and 2 a coarse
-//!   level of a sub-step's multigrid loses its positive diagonal. Without
-//!   the option every planet of the bounds tests settles.
+//!   2,500 W/m² among the corners of the bounds tests (`lib.rs`; the
+//!   prototypes of tickets M4-40 and M4-42, 1,000 cells; follow-up M4-44).
+//!   The overturning upwells hundreds to thousands of sverdrups there
+//!   (corner 112, 1,500 km and 10 bar: 306 to 2,034 Sv summed over its
+//!   1,000 cells, where Earth's coupled state on the same grid has about
+//!   100 Sv), `T_sub` cools it towards `T_fz` (above) on oceans of about
+//!   400 K, and the circulation's thermal highs and lows of those contrasts
+//!   move the upwelling; each year's balance step takes the sea surface to
+//!   the periodic state of that year's circulation, which is too sensitive
+//!   to it for the loop's relaxation (ticket M4-42, "The refinement"). With
+//!   the stage's `A` and `D` 10, 10 and 8 of the 135 planets at seeds 1, 2
+//!   and 3 are not periodic after [`MAX_YEARS`]: corners 48, 50, 112–115,
+//!   120 and 122 changing by 5.0 to 165 K in their last year, corners 57
+//!   and 59 at seeds 1 and 2 by 1.5 × 10⁻³ to 1.4 × 10⁻² K. The advection
+//!   of the sub-steps of corners 120 and 122 (1,500 km, a 10-year orbit,
+//!   10 bar) dominates their storage: a few of their solves stop unconverged
+//!   after [`SOLVER_MAX_ITERATIONS`] (2, 5 and 2 at seeds 1 to 3) and at
+//!   seed 1 a coarse level of a sub-step's multigrid loses its positive
+//!   diagonal, of the unsmoothed aggregation too. Until ticket M4-42 the
+//!   loop used the unconverged iterate (months of −10⁵ K, which the
+//!   circulation refused) or panicked on that level (corner 122 at seed 1,
+//!   corner 120 at seeds 2 and 3); the solver fallbacks (above, "Time
+//!   stepping") now solve each of those systems again, every one by the
+//!   W-cycle, and precondition that sub-step by its single level, and every
+//!   value stays finite. Without the option every planet of the bounds
+//!   tests settles, and none takes a fallback.
 //! - The whole wind-driven layer carries the surface temperature, which
 //!   over-states the heat of water that cools with depth; the gyres of
 //!   ticket M4-04 are weak (about 13 Sv against 30–50 Sv observed).
@@ -814,7 +847,9 @@ pub const SOLVER_TOLERANCE: f64 = 1e-10;
 
 /// The iterations after which a solve stops whether or not it has reached
 /// its tolerance: 20,000 (a sub-step of the Earth-parameter world takes
-/// about 100 on 40,000 cells).
+/// about 100 on 40,000 cells); a solve that has not converged is solved
+/// again within as many by each fallback (module documentation, "Time
+/// stepping"; ticket M4-42).
 pub const SOLVER_MAX_ITERATIONS: u32 = 20_000;
 
 /// The relative residual of the solves of the return's vectors
@@ -852,7 +887,7 @@ pub struct SeaSurfaceParams {
     /// ([`SeaSurfaceModel::with_overturning`]); otherwise the coastal
     /// upwelling of ticket M4-05 ([`SeaSurfaceModel::new`]). False in
     /// [`earth`](Self::earth) until the Climate stage takes it (ticket
-    /// M4-43, after ticket M4-42).
+    /// M4-43, after tickets M4-42 and M4-44).
     pub ekman_overturning: bool,
 }
 
@@ -1580,7 +1615,7 @@ impl SeaSurfaceModel {
             .map(|i| areas[i] * (capacities[i] / dt + b))
             .collect();
         let mean_matrix = with_couplings(&operator, &step_mass, &mean_upwelling_coupling);
-        let step_multigrid = Multigrid::with_prolongators_of(mean_matrix, balance.step_multigrid());
+        let step_multigrid = Multigrid::with_fallbacks(mean_matrix, balance.step_multigrid());
         let mut model = Self {
             balance,
             params: *params,
@@ -1912,7 +1947,7 @@ impl SeaSurfaceModel {
     /// balance's `mass + D L`: the warm start's and the correction's.
     fn multigrid(&self, mass: &[f64], u: &[f64]) -> Multigrid {
         let symmetric = self.balance.diffusion_multigrid(mass);
-        Multigrid::with_prolongators_of(self.matrix(mass, u), &symmetric)
+        Multigrid::with_fallbacks(self.matrix(mass, u), &symmetric)
     }
 
     /// Whether the upwelling couplings `u` return heat: some cell upwells
@@ -1923,21 +1958,22 @@ impl SeaSurfaceModel {
 
     /// `z = A⁻¹ s` for the matrix `matrix` with the upwelling couplings `u`
     /// (preconditioned by `multigrid`, from zero), or nothing where there is
-    /// no upwelling or no ocean.
+    /// no upwelling or no ocean, or where its solve does not converge with
+    /// the fallbacks (ticket M4-42; [`solve_with_return`](Self::solve_with_return)
+    /// then returns the heat inside BiCGSTAB).
     fn return_vector(&self, matrix: &SparseMatrix, multigrid: &Multigrid, u: &[f64]) -> Vec<f64> {
         if !self.returns_heat(u) {
             return Vec::new();
         }
         let mut z = vec![0.0; self.len()];
-        multigrid::bicgstab(
-            matrix,
-            multigrid,
+        let solve = multigrid::bicgstab_with_fallbacks(
+            (matrix, multigrid),
+            None,
             &self.share,
-            RETURN_TOLERANCE,
-            SOLVER_MAX_ITERATIONS,
+            (RETURN_TOLERANCE, [SOLVER_MAX_ITERATIONS; 3]),
             &mut z,
         );
-        z
+        if solve.converged() { z } else { Vec::new() }
     }
 
     /// Solves the system of `matrix` (masses `mass`, upwelling couplings
@@ -1946,7 +1982,9 @@ impl SeaSurfaceModel {
     /// the Ekman overturning `δ_i T_fz`), starting from and into `values`
     /// (module documentation, "Time stepping"); `deep` is the deep ocean's
     /// constant `Σ δ_i T_fz` of the Ekman overturning ("The Ekman
-    /// overturning").
+    /// overturning"). Where `z` is empty although the cells return heat (its
+    /// solve did not converge, ticket M4-42), the return is solved inside
+    /// BiCGSTAB instead ([`solve_iced`](Self::solve_iced)).
     fn solve_with_return(
         &self,
         (matrix, multigrid): (&SparseMatrix, &Multigrid),
@@ -1956,6 +1994,9 @@ impl SeaSurfaceModel {
         rhs: &mut [f64],
         values: &mut [f64],
     ) -> Solve {
+        if z.is_empty() && self.returns_heat(u) {
+            return self.solve_iced((matrix, multigrid), (u, deep), rhs, values);
+        }
         let n = self.len();
         if !z.is_empty() {
             let mut total = 0.0;
@@ -1970,15 +2011,16 @@ impl SeaSurfaceModel {
                 *r -= s * returned;
             }
         }
-        let solve = multigrid::bicgstab(
-            matrix,
-            multigrid,
+        let solve = multigrid::bicgstab_with_fallbacks(
+            (matrix, multigrid),
+            None,
             rhs,
-            SOLVER_TOLERANCE,
-            SOLVER_MAX_ITERATIONS,
+            (SOLVER_TOLERANCE, [SOLVER_MAX_ITERATIONS; 3]),
             values,
         );
-        if !z.is_empty() {
+        // An unconverged solve keeps its start (ticket M4-42), which the
+        // return does not move.
+        if !z.is_empty() && solve.converged() {
             let (mut uy, mut denominator) = (0.0, 0.0);
             for i in 0..n {
                 uy += u[i] * values[i];
@@ -2007,12 +2049,11 @@ impl SeaSurfaceModel {
         values: &mut [f64],
     ) -> Solve {
         if !self.returns_heat(u) {
-            return multigrid::bicgstab(
-                matrix,
-                multigrid,
+            return multigrid::bicgstab_with_fallbacks(
+                (matrix, multigrid),
+                None,
                 rhs,
-                SOLVER_TOLERANCE,
-                SOLVER_MAX_ITERATIONS,
+                (SOLVER_TOLERANCE, [SOLVER_MAX_ITERATIONS; 3]),
                 values,
             );
         }
@@ -2027,13 +2068,11 @@ impl SeaSurfaceModel {
         for (r, s) in rhs.iter_mut().zip(&self.share) {
             *r -= s * returned;
         }
-        multigrid::bicgstab_rank_one(
-            matrix,
-            multigrid,
-            (&self.share, u),
+        multigrid::bicgstab_with_fallbacks(
+            (matrix, multigrid),
+            Some((&self.share, u)),
             rhs,
-            SOLVER_TOLERANCE,
-            SOLVER_MAX_ITERATIONS,
+            (SOLVER_TOLERANCE, [SOLVER_MAX_ITERATIONS; 3]),
             values,
         )
     }
@@ -2195,7 +2234,7 @@ impl SeaSurfaceModel {
                             pieces: pieces.clone(),
                             frozen: frozen.clone(),
                             decoupled,
-                            multigrid: Multigrid::with_prolongators_of(
+                            multigrid: Multigrid::with_fallbacks(
                                 matrix,
                                 self.balance.step_multigrid(),
                             ),
@@ -2213,6 +2252,11 @@ impl SeaSurfaceModel {
                     temperature_k,
                 )
             };
+            // A solve that none of its fallbacks converged has kept its
+            // start (ticket M4-42): the sub-step stops there, unsettled.
+            if !solve.converged() {
+                break (solve, false);
+            }
             balance.pieces_into(temperature_k, &mut next_pieces);
             frozen_into(temperature_k, &mut next_frozen);
             if next_pieces == pieces && next_frozen == frozen {
@@ -2478,27 +2522,20 @@ impl SeaSurfaceModel {
                 rhs[l] = r;
             }
             let matrix = SparseMatrix::from_rows(diagonal, &rows);
-            let month_hierarchy = system
-                .get_or_insert_with(|| Multigrid::with_prolongators_of(matrix.clone(), hierarchy));
-            if returns && couplings.iter().any(|&x| x != 0.0) {
-                multigrid::bicgstab_rank_one(
-                    &matrix,
-                    month_hierarchy,
-                    (&share, &couplings),
-                    &rhs,
-                    SOLVER_TOLERANCE,
-                    SOLVER_MAX_ITERATIONS,
-                    values,
-                );
-            } else {
-                multigrid::bicgstab(
-                    &matrix,
-                    month_hierarchy,
-                    &rhs,
-                    SOLVER_TOLERANCE,
-                    SOLVER_MAX_ITERATIONS,
-                    values,
-                );
+            let month_hierarchy =
+                system.get_or_insert_with(|| Multigrid::with_fallbacks(matrix.clone(), hierarchy));
+            let rank_one = (returns && couplings.iter().any(|&x| x != 0.0))
+                .then_some((share.as_slice(), couplings.as_slice()));
+            let solve = multigrid::bicgstab_with_fallbacks(
+                (&matrix, month_hierarchy),
+                rank_one,
+                &rhs,
+                (SOLVER_TOLERANCE, [SOLVER_MAX_ITERATIONS; 3]),
+                values,
+            );
+            // Kept at its start where no fallback converged (ticket M4-42).
+            if !solve.converged() {
+                break false;
             }
             let next: Vec<Piece> = (0..m).map(|l| piece_of(l, values[l])).collect();
             let next_iced: Vec<bool> = (0..m).map(|l| iced_of(l, values[l])).collect();
@@ -2724,8 +2761,9 @@ impl SeaSurfaceModel {
     /// ([`EnergyBalance::periodic_state`]) with the advection and the
     /// annual-mean upwelling in its operator, `B a + D L + q + ū` (the
     /// multigrid `annual`, [`annual_multigrid`](Self::annual_multigrid)),
-    /// solved by [`crate::multigrid::bicgstab`] (module documentation, "The
-    /// periodic state").
+    /// solved by [`crate::multigrid::bicgstab_with_fallbacks`] (module
+    /// documentation, "The periodic state" and "Time stepping", "The solver
+    /// fallbacks").
     fn balance_step(
         &self,
         annual: &Multigrid,
@@ -2857,12 +2895,14 @@ impl FrozenSeasons for SeaSurfaceModel {
         rhs: &[f64],
         response: &mut [f64],
     ) {
-        multigrid::bicgstab(
-            matrix,
-            annual,
+        multigrid::bicgstab_with_fallbacks(
+            (matrix, annual),
+            None,
             rhs,
-            BALANCE_SOLVER_TOLERANCE,
-            crate::operators::SOLVER_MAX_ITERATIONS,
+            (
+                BALANCE_SOLVER_TOLERANCE,
+                [crate::operators::SOLVER_MAX_ITERATIONS; 3],
+            ),
             response,
         );
     }
