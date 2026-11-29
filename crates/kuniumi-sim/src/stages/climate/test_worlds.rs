@@ -164,6 +164,39 @@ pub(crate) fn sea_model_of(
     )
 }
 
+/// [`sea_model_with`] with the deep water at `deep_water_k` (K;
+/// [`SeaSurfaceModel::from_stress_with_deep_water`], ticket M4-44).
+pub(crate) fn sea_model_deep(
+    params: &PlanetParams,
+    grid: &SphereGrid,
+    (heights, sea_level): (&[f64], f64),
+    temperature: &Temperature,
+    sea: &SeaSurfaceParams,
+    deep_water_k: f64,
+) -> SeaSurfaceModel {
+    let circulation = monthly_circulation(params, grid, temperature);
+    let currents = ocean_currents(params, grid, heights, sea_level, &circulation, temperature);
+    let balance = EnergyBalance::new(
+        &SeaSurfaceParams::energy_balance(params),
+        grid,
+        heights,
+        sea_level,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(params, grid),
+    );
+    let ocean_params = OceanParams::for_planet(params);
+    let stress = monthly_wind_stress(&ocean_params, &circulation, &temperature.sea_level_k);
+    SeaSurfaceModel::from_stress_with_deep_water(
+        balance,
+        sea,
+        &ocean_params,
+        grid,
+        &currents.transport_m3_s,
+        &stress,
+        deep_water_k,
+    )
+}
+
 /// The sea surface with the parameters `sea` of the run `run` with Earth's
 /// parameters.
 fn earth_sea(run: &Run, sea: &SeaSurfaceParams) -> EarthSea {
@@ -291,6 +324,7 @@ fn earth_overturning_coupled(run: &Run) -> Coupled {
             tolerance_k: PERIODIC_TOLERANCE_K,
             max_years: MAX_YEARS,
             relaxation: RELAXATION,
+            stabilised: true,
         },
         &overturning(),
     )

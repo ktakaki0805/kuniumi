@@ -61,7 +61,7 @@ use crate::stages::climate::insolation::{MONTHS, monthly_insolation, monthly_zen
 use crate::stages::climate::ocean::{OceanModel, OceanParams, WindStress};
 use crate::stages::climate::test_worlds::{
     earth_10k, earth_reference, earth_sea_10k, earth_sea_reference, earth_single_sea_reference,
-    sea_model_of, sea_model_with,
+    sea_model_deep, sea_model_of, sea_model_with,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -949,6 +949,66 @@ fn a_frozen_sub_step_of_two_layers_with_the_overturning_is_its_whole_sub_step() 
             assert!(seas > 10 && fed > 0);
         }
     }
+}
+
+#[test]
+fn a_frozen_sub_step_of_two_layers_with_a_warm_deep_water_is_its_whole_sub_step() {
+    // Ticket M4-44: `a_frozen_sub_step_of_two_layers_with_the_overturning_
+    // is_its_whole_sub_step` with the deep water at 285 K, above `T_fz`:
+    // the surfaces under full ice take the heat `c_i (T_d − T_fz)` of the
+    // upwelled water in their rows and the return, the other cells' upwelled
+    // heat comes back at `θ − T_d`. Month 3 from the warm start, every ocean
+    // cell below T_m and its ocean neighbours, within `FROZEN_STEP_BOUND_K`.
+    let params = PlanetParams::earth();
+    let world = world_of(&params, 2_000);
+    let sea = SeaSurfaceParams {
+        ekman_overturning: true,
+        ..mixed()
+    };
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let temperature = monthly_temperature(&params, &world.grid, heights, world.sea_level_m);
+    let model = sea_model_deep(
+        &params,
+        &world.grid,
+        (heights, world.sea_level_m),
+        &temperature,
+        &sea,
+        285.0,
+    );
+    let insolation = monthly_insolation(&params, &world.grid);
+    let p = *model.balance().params();
+    let n = model.len();
+    let ocean = model.balance().ocean().to_vec();
+    let month = 3;
+    let mut state = model.warm_start(&insolation);
+    for (k, q) in insolation.iter().enumerate().take(month) {
+        model.month(k, &mut state, q);
+    }
+    let mut whole = state.clone();
+    let budget = model.substep(month, &mut whole, &insolation[month]);
+    assert!(budget.settled && budget.solve.converged());
+    let cold: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && state[i] < p.melting_temperature_k)
+        .collect();
+    let around_the_cold: Vec<bool> = (0..n)
+        .map(|i| {
+            ocean[i]
+                && (cold[i]
+                    || world
+                        .grid
+                        .neighbors(i as u32)
+                        .iter()
+                        .any(|&j| cold[j as usize]))
+        })
+        .collect();
+    let [seas, iced, ..] = check_frozen_substep(
+        &model,
+        &insolation,
+        month,
+        (&state, &whole),
+        &around_the_cold,
+    );
+    assert!(seas > 10 && iced > 10);
 }
 
 #[test]

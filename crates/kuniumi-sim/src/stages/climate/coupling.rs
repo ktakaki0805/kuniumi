@@ -28,7 +28,11 @@
 //!    overturning of ticket M4-36 where the sea surface's parameters ask
 //!    for it its Ekman fluxes ([`super::sea_surface::ekman_flux_m3_s`]);
 //! 3. the sea surface with them ([`SeaSurfaceModel::from_stress`]; the energy
-//!    balance and the ocean's basins are built once): twelve months from
+//!    balance and the ocean's basins are built once; with the Ekman
+//!    overturning [`SeaSurfaceModel::from_stress_with_deep_water`], whose
+//!    deep water is that of the monthly means of year `y − 1`, of `start` for
+//!    `y` = 1, [`super::sea_surface::deep_water_temperature_k`],
+//!    [`super::sea_surface`], "The deep water"; ticket M4-44): twelve months from
 //!    the state at the end of year `y − 1`, or from the sea surface's warm
 //!    start for `y` = 1, so that the first year is the first year of the
 //!    sea surface of ticket M4-07, bit for bit;
@@ -161,6 +165,54 @@
 //! is that of ticket M4-17 bit for bit, and Earth never oscillates
 //! (below, "Convergence"). [`Coupled::relaxed_from_year`] gives the first
 //! relaxed year.
+//!
+//! **Anderson's acceleration** (ticket M4-44). With the Ekman overturning
+//! the loop of the hot, fast water worlds has modes of both kinds: the
+//! upwelling's feedback on the circulation, through the thermal highs and
+//! lows of the contrasts it makes, swings from one year to the next with a
+//! gain far below −1, and the deep water follows the coldest water, which
+//! the upwelling ties to it, a slow mode; no `β` settles both
+//! ([`super::sea_surface`], "Limitations"; the prototype of ticket M4-42:
+//! `β` down to 0.03 and Aitken's dynamic relaxation). So once such a loop
+//! is relaxed the drive, the start of the next year (after the balance
+//! step, its damping, the partial years and the extrapolation) and the next
+//! year's deep water are Anderson's acceleration of the year's map from
+//! them to the year's air temperatures, the start it gives and the deep
+//! water of its means (D. G. Anderson 1965, "Iterative procedures for
+//! nonlinear integral equations", J. ACM 12, 547–560; H. F. Walker & P. Ni
+//! 2011, "Anderson acceleration for fixed-point iterations", SIAM J. Numer.
+//! Anal. 49, 1715–1735; `coupling::anderson`): of depth 5 with the mixing
+//! 0.5, the residual weighted by each month's cell area for the drive,
+//! twelve times each cell's area and twelve times the mean area of a cell
+//! for the state's cells and air nodes and twelve times the sphere's for the
+//! deep water, the history cleared and the relaxation 0.2 taken where the
+//! weighted sum of squares of the residual has more than doubled from the
+//! year before, and the relaxation 0.5 where a step would leave a value not
+//! finite or below half the smallest temperature, or the least squares are
+//! singular; the deep water bounded to `[T_fz, T_c]`. Its fixed points are
+//! the loop's (`T = D`, a periodic start and the deep water of the year's
+//! means). Two things it does not guard (ticket M4-45): a step is bounded
+//! from below only, though the circulation needs a month's temperatures
+//! within a factor of 1,000 (in the scans of the ticket's review the
+//! accepted steps stayed within 2.9 % above and 5.2 % below the range of
+//! the year's drive and air temperatures, 3,482 steps); and the loop's
+//! stopping test checks the change of the means and the residual of the
+//! drive, not the deep water's own residual, at most 1.0 × 10⁻⁴ K in the
+//! loops that settled there. With it and the deep water 130, 134 and 135 of the 135 planets of
+//! the bounds tests settle at seeds 1 to 3 with the stage's `A` and `D`
+//! (125, 125 and 127 before) and 130, 134 and 135 with the `A` and `D` of
+//! ticket M4-40's fit (124, 124 and 127), every one that settled before
+//! still settling ("Convergence"). Its outcome on the planets it leaves is
+//! sensitive to its weights: with each air node weighted by its own cell's
+//! area instead of the mean, 131, 132 and 133 settle at the fit (corners
+//! 113 and 115 at seed 2 and 112 and 113 at seed 3 lost, 113 at seed 1
+//! gained; the ticket's scratch scans). It acts with the overturning only:
+//! without it the relaxation settles every planet of the bounds tests,
+//! and the acceleration would shorten their loops (1,262, 1,190 and 1,229
+//! years summed against 1,479, 1,239 and 1,492) but lose corner 51 at seed
+//! 2 (the prototype of ticket M4-44), so the loops without the overturning
+//! and every world of the Climate stage, which does not take it yet
+//! (ticket M4-43), are those before, bit for bit.
 //!
 //! The relaxation alone did not settle a planet whose thermal equator, then
 //! the warmest latitude, jumped between two latitudes from one year to the
@@ -298,11 +350,16 @@
 //! 10⁻⁵ K (25 years) on 40,000 cells, and in 15, 14 and 16 years on the
 //! 1,000 cells of seeds 1 to 3. With the Ekman overturning of ticket
 //! M4-36, which the stage does not take yet (ticket M4-43), 125, 125 and
-//! 127 of the bounds tests' planets settle at seeds 1 to 3 with the stage's
-//! `A` and `D`, the hot, fast water worlds among the corners not (ticket
-//! M4-44; [`super::sea_surface`], "Limitations"); since the sea surface's
-//! solver fallbacks of ticket M4-42 every one of them stays finite, where
-//! corners 120 and 122 panicked before (a scratch scan of the ticket).
+//! 127 of the bounds tests' planets settled at seeds 1 to 3 with the stage's
+//! `A` and `D`, the hot, fast water worlds among the corners not
+//! ([`super::sea_surface`], "Limitations"); since the sea surface's solver
+//! fallbacks of ticket M4-42 every one of them stays finite, where corners
+//! 120 and 122 panicked before (a scratch scan of the ticket). With the deep
+//! water and the acceleration of ticket M4-44 ("Relaxation") 130, 134 and
+//! 135 settle, in 2,038, 1,760 and 1,731 years summed (2,586, 2,390 and
+//! 2,537), every one that settled before still settling and Earth's loop
+//! the same bit for bit; left are corners 112, 113, 115, 122 and 57 at seed
+//! 1 and 112 at seed 2 (ticket M4-45; a scratch scan of the ticket).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!
@@ -361,6 +418,18 @@
 //! cost about what the fewer years save: the stage takes 0.96, 1.02 and
 //! 1.03 times as long as before them.
 //!
+//! Anderson's acceleration of the relaxed loop with the Ekman overturning
+//! (ticket M4-44; "Relaxation") keeps its last six iterates and residuals,
+//! each of `12n` drive values, the state (`n` cells and, with the mixed
+//! layer, an air node per ocean cell) and the deep water, about `13.7n`
+//! values with Earth's 70 % of ocean: about 0.9 GB at 650,000 cells, and
+//! about 0.4 GB more for a year's iterate, image, residual, step and
+//! weights; each year it forms the normal equations from the history, at
+//! most 30 passes over those values, 0.44 s a year at 650,000 cells
+//! (release, a scratch measurement of the ticket; the loop's year about
+//! 80 s). Without the overturning, or before the loop is relaxed, it holds
+//! nothing.
+//!
 //! Everything runs sequentially over the cells in index order with IEEE
 //! arithmetic; there is no randomness.
 
@@ -377,7 +446,11 @@ use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{
     OceanCurrents, OceanModel, OceanParams, annual_wind_stress, monthly_wind_stress,
 };
-use super::sea_surface::{SeaSurface, SeaSurfaceModel, SeaSurfaceParams};
+use super::sea_surface::{SeaSurface, SeaSurfaceModel, SeaSurfaceParams, deep_water_temperature_k};
+use crate::stages::climate::circulation::MAX_SEA_LEVEL_TEMPERATURE_K;
+use anderson::{Anderson, AndersonStep};
+
+mod anderson;
 
 /// The coupled periodic state of the sea surface, the winds and the
 /// currents ([`coupled_sea_surface`]).
@@ -411,6 +484,10 @@ pub struct Coupled {
     /// land's temperature at sea level, with a single layer the sea
     /// surface's sea-level temperatures themselves.
     pub air_temperature_k: [Vec<f64>; MONTHS],
+    /// `T_d`, the deep water's temperature of the sea surface of the year of
+    /// `sea_surface` (K; [`super::sea_surface`], "The deep water"; ticket
+    /// M4-44): `T_fz` without the Ekman overturning.
+    pub deep_water_k: f64,
 }
 
 /// `β`, the factor of the relaxation of the temperatures that drive the
@@ -452,6 +529,7 @@ pub fn coupled_sea_surface(
             tolerance_k: PERIODIC_TOLERANCE_K,
             max_years: MAX_YEARS,
             relaxation: RELAXATION,
+            stabilised: true,
         },
         &SeaSurfaceParams::earth(),
     )
@@ -466,6 +544,14 @@ pub(crate) struct Control {
     pub(crate) max_years: u32,
     /// `β`, in (0, 1]; 1 never relaxes, the loop of ticket M4-17.
     pub(crate) relaxation: f64,
+    /// With the Ekman overturning, the deep water of the year before's
+    /// coldest annual-mean water ([`super::sea_surface`], "The deep water")
+    /// and Anderson's acceleration of the relaxed loop (module documentation,
+    /// "Relaxation"; ticket M4-44), as in [`coupled_sea_surface`]; false
+    /// keeps the deep water at
+    /// `T_fz` and the relaxation by `β`, the loop of ticket M4-42 bit for
+    /// bit. Without the overturning it changes nothing.
+    pub(crate) stabilised: bool,
 }
 
 /// Whether a year oscillates (module documentation, "Relaxation"): its
@@ -538,6 +624,7 @@ pub(crate) fn coupled_run(
         tolerance_k,
         max_years,
         relaxation,
+        stabilised,
     } = control;
     debug_assert!(
         relaxation > 0.0 && relaxation <= 1.0,
@@ -550,6 +637,19 @@ pub(crate) fn coupled_run(
     let mut partial = PartialYearsHistory::new();
     // The years after an extrapolation whose residuals are not compared.
     let mut digesting = 0;
+    // With the Ekman overturning, the deep water of the year (of the energy
+    // balance's state in the first; `sea_surface`, "The deep water") and the
+    // acceleration of the relaxed loop, with the weights of its values
+    // (module documentation, "Relaxation"; ticket M4-44).
+    let overturning = sea.ekman_overturning && stabilised;
+    let freezing = sea.freezing_temperature_k;
+    let mut deep_water_k = if overturning {
+        deep_water_temperature_k(sea, &ocean, &start.sea_level_k)
+    } else {
+        freezing
+    };
+    let mut anderson = Anderson::coupled_loop();
+    let mut weights: Option<Vec<f64>> = None;
     // The year that settled, kept after its final extrapolation or its
     // refusal, and the refusals.
     let mut settled = None;
@@ -580,13 +680,14 @@ pub(crate) fn coupled_run(
         let currents =
             ocean_model.currents(&annual_wind_stress(&ocean_params, &circulation, drive));
         let stress = monthly_wind_stress(&ocean_params, &circulation, drive);
-        let model = SeaSurfaceModel::from_stress(
+        let model = SeaSurfaceModel::from_stress_with_deep_water(
             balance.clone(),
             sea,
             &ocean_params,
             grid,
             &currents.transport_m3_s,
             &stress,
+            deep_water_k,
         );
         let upwelling_m3_s = model.upwelling_m3_s().clone();
         let annual = model.annual();
@@ -657,6 +758,7 @@ pub(crate) fn coupled_run(
                 },
                 relaxed_from_year,
                 air_temperature_k,
+                deep_water_k,
             }
         };
         if (converged || years >= max_years) && !finish {
@@ -755,7 +857,7 @@ pub(crate) fn coupled_run(
                 }
             }
         }
-        let next = relaxed_from_year.map(|_| {
+        let mut next = relaxed_from_year.map(|_| {
             core::array::from_fn(|k| {
                 drive[k]
                     .iter()
@@ -764,6 +866,44 @@ pub(crate) fn coupled_run(
                     .collect()
             })
         });
+        // The deep water of the next year, of this year's monthly means
+        // (`sea_surface`, "The deep water").
+        let mut next_deep_k = if overturning {
+            deep_water_temperature_k(sea, &ocean, &means)
+        } else {
+            freezing
+        };
+        if overturning && relaxed_from_year.is_some() {
+            // Anderson's acceleration of the drive, the start of the next
+            // year and the deep water together (module documentation,
+            // "Relaxation"; ticket M4-44).
+            let state = state_k
+                .as_mut()
+                .expect("the next year's start was just kept");
+            let weights =
+                weights.get_or_insert_with(|| acceleration_weights(&areas_sr, state.len()));
+            let mut x: Vec<f64> = drive.iter().flatten().copied().collect();
+            x.extend_from_slice(&year_start);
+            x.push(deep_water_k);
+            let mut g: Vec<f64> = air.iter().flatten().copied().collect();
+            g.extend_from_slice(state);
+            g.push(next_deep_k);
+            let (mut proposal, _step): (Vec<f64>, AndersonStep) = anderson.next(&x, &g, weights);
+            let deep = proposal.pop().expect("the deep water is the last value");
+            next_deep_k = if deep > MAX_SEA_LEVEL_TEMPERATURE_K {
+                MAX_SEA_LEVEL_TEMPERATURE_K
+            } else if deep > freezing {
+                deep
+            } else {
+                freezing
+            };
+            let start_of_next = proposal.split_off(MONTHS * n);
+            state.copy_from_slice(&start_of_next);
+            next = Some(core::array::from_fn(|k| {
+                proposal[k * n..(k + 1) * n].to_vec()
+            }));
+        }
+        deep_water_k = next_deep_k;
         relaxed = next;
         previous = Some(means);
         previous_air = year_air;
@@ -771,6 +911,30 @@ pub(crate) fn coupled_run(
             digesting = EXTRAPOLATION_WAIT_YEARS + 1;
         }
     }
+}
+
+/// The weights of the values of the coupled loop's acceleration (module
+/// documentation, "Relaxation"): each month's cell of the drive its area
+/// `areas_sr` (sr), each cell of the state twelve times its area, each air
+/// node of the state of a mixed layer (`state_len` values in all) twelve
+/// times the mean area of a cell, `4π/n`, and the deep water twelve times
+/// the sphere's, `4π`.
+fn acceleration_weights(areas_sr: &[f64], state_len: usize) -> Vec<f64> {
+    let n = areas_sr.len();
+    let months = MONTHS as f64;
+    let sphere = 4.0 * core::f64::consts::PI;
+    let mut weights = Vec::with_capacity(MONTHS * n + state_len + 1);
+    for _ in 0..MONTHS {
+        weights.extend_from_slice(areas_sr);
+    }
+    for &a in areas_sr {
+        weights.push(months * a);
+    }
+    for _ in n..state_len {
+        weights.push(months * sphere / n as f64);
+    }
+    weights.push(months * sphere);
+    weights
 }
 
 #[cfg(test)]

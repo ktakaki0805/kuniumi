@@ -40,6 +40,16 @@
 //! The swing of the partial years (ticket M4-39), criterion 1:
 //! `a_flipping_frozen_sea_settles_without_its_partial_years`.
 //!
+//! The solver fallbacks (ticket M4-42), with the loop as before ticket
+//! M4-44 (`Control::stabilised` off):
+//! `a_hot_water_world_s_unconverged_solves_are_solved_again` and
+//! `a_hot_water_world_s_coarse_levels_fall_back`.
+//!
+//! The deep water and the acceleration (ticket M4-44):
+//! `the_hot_water_worlds_settle_with_their_deep_water` (criterion 1) and
+//! `earth_s_loop_with_the_overturning_keeps_the_freezing_point` (criterion
+//! 2); the acceleration's own tests in `anderson`.
+//!
 //! The Earth tests use the shared runs of
 //! [`crate::stages::climate::test_worlds`]: 40,000 cells in release builds
 //! (the world of the calibrations of tickets M4-02, M4-05 and M4-06),
@@ -220,6 +230,7 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
             tolerance_k: 1e-5,
             max_years: MAX_YEARS,
             relaxation: RELAXATION,
+            stabilised: true,
         },
         &SeaSurfaceParams::earth(),
     );
@@ -386,6 +397,7 @@ fn the_first_year_is_the_sea_surface_s_first_year() {
             tolerance_k: PERIODIC_TOLERANCE_K,
             max_years: 1,
             relaxation: RELAXATION,
+            stabilised: true,
         },
         &SeaSurfaceParams::earth(),
     );
@@ -491,6 +503,7 @@ fn a_loop_that_settled_is_not_undone_by_its_final_extrapolation() {
                 tolerance_k: PERIODIC_TOLERANCE_K,
                 max_years,
                 relaxation: RELAXATION,
+                stabilised: true,
             },
             &SeaSurfaceParams::earth(),
         )
@@ -770,6 +783,7 @@ fn an_oscillating_loop_settles_relaxed() {
         tolerance_k: 1e-5,
         max_years: MAX_YEARS,
         relaxation: RELAXATION,
+        stabilised: true,
     };
     let closer = coupled_run(
         params,
@@ -803,6 +817,7 @@ fn an_oscillating_loop_settles_relaxed() {
             tolerance_k: PERIODIC_TOLERANCE_K,
             max_years: MAX_YEARS,
             relaxation: 1.0,
+            stabilised: true,
         };
         let plain = coupled_run(
             params,
@@ -1088,6 +1103,7 @@ fn bounds_loop(params: &PlanetParams, sea: &SeaSurfaceParams) -> Coupled {
             tolerance_k: PERIODIC_TOLERANCE_K,
             max_years: MAX_YEARS,
             relaxation: RELAXATION,
+            stabilised: true,
         },
         sea,
     )
@@ -1386,9 +1402,19 @@ const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x59F5_9DA0_437B_7264;
 
 /// The coupled loop of corner `corner` of the bounds tests with the Ekman
 /// overturning of ticket M4-36 on the 1,000 cells of the bounds tests at
-/// seed `seed`, for at most `max_years`, with the stage's `A` and `D`.
+/// seed `seed`, for at most `max_years`, with the stage's `A` and `D`, as
+/// before ticket M4-44 (the deep water at `T_fz`, the relaxation by `β`:
+/// `Control::stabilised` off).
 fn overturning_corner_run(corner: u32, seed: u64, max_years: u32) -> Coupled {
-    let params = bounds_corner(corner);
+    overturning_run(&bounds_corner(corner), seed, max_years, false)
+}
+
+/// The coupled loop of the planet `params` with the Ekman overturning on
+/// the 1,000 cells of the bounds tests at seed `seed`, for at most
+/// `max_years`, with the stage's `A` and `D`, and with the deep water and
+/// the acceleration of ticket M4-44 where `stabilised`.
+fn overturning_run(params: &PlanetParams, seed: u64, max_years: u32, stabilised: bool) -> Coupled {
+    let params = params.clone();
     let settings = Settings {
         cells: 1_000,
         allow_partial: true,
@@ -1405,6 +1431,7 @@ fn overturning_corner_run(corner: u32, seed: u64, max_years: u32) -> Coupled {
         tolerance_k: PERIODIC_TOLERANCE_K,
         max_years,
         relaxation: RELAXATION,
+        stabilised,
     };
     coupled_run(
         &params,
@@ -1454,7 +1481,11 @@ fn a_hot_water_world_s_unconverged_solves_are_solved_again() {
     // loop runs its 4 years with its monthly sea-level temperatures within
     // 250–650 K. In release builds also its 100 years at seeds 1 to 3, the
     // solves solved again in years 40, 3 and 49, and 27 and 28 (the
-    // prototype), unsettled (M4-44) but within the same bounds.
+    // prototype), unsettled but within the same bounds. The loop as before
+    // ticket M4-44 (`overturning_corner_run`: the deep water at `T_fz`, the
+    // relaxation by `β`): with the deep water and the acceleration of that
+    // ticket corner 120 settles in 22, 19 and 41 years at seeds 1 to 3 and
+    // takes no fallback (a scratch probe of the ticket).
     let short = overturning_corner_run(120, 2, 4);
     let range = check_finite(&short, (250.0, 650.0));
     println!(
@@ -1484,8 +1515,11 @@ fn a_hot_water_world_s_coarse_levels_fall_back() {
     // level of the multigrid needs a finite positive diagonal"; the
     // prototype of the ticket), and so has that of the unsmoothed
     // aggregation: the sub-step is preconditioned by its single level, and
-    // the loop runs its 100 years (unsettled, M4-44) within 250–650 K.
-    // Release builds only: 48 years of the loop.
+    // the loop runs its 100 years (unsettled) within 250–650 K. The loop as
+    // before ticket M4-44, whose deep water and acceleration take corner 122
+    // through its 100 years at seed 1 without a fallback (still unsettled,
+    // ticket M4-45; a scratch probe of the ticket). Release builds only: 48
+    // years of the loop.
     if cfg!(debug_assertions) {
         return;
     }
@@ -1497,4 +1531,104 @@ fn a_hot_water_world_s_coarse_levels_fall_back() {
         t.years, t.converged, t.change_k
     );
     assert!(t.years > 48);
+}
+
+// ---------------------------------------------------------------------------
+// The deep water and the acceleration (ticket M4-44).
+
+/// FNV-1a over the bits of the twelve monthly sea-level and then surface
+/// temperatures of `coupled` (f64, little-endian, cells in index order): the
+/// state hash of the ticket's scratch probes.
+fn state_hash(coupled: &Coupled) -> u64 {
+    let t = &coupled.sea_surface.temperature;
+    let bytes: Vec<u8> = t
+        .sea_level_k
+        .iter()
+        .chain(&t.surface_k)
+        .flat_map(|m| m.iter().flat_map(|v| v.to_bits().to_le_bytes()))
+        .collect();
+    fnv1a64(&bytes)
+}
+
+#[test]
+fn earth_s_loop_with_the_overturning_keeps_the_freezing_point() {
+    // Criterion 2: Earth's coldest water lies under ice, so its deep water is
+    // `T_fz` in every year and its loop, never relaxed, takes no
+    // acceleration: on the 1,000 cells of the bounds tests at seed 3 with the
+    // overturning and the stage's `A` and `D` it is the loop as before
+    // (`Control::stabilised` off) bit for bit, every field, and its state
+    // hash is that of `main`'s code at fb1a048 (the ticket's scratch probe of
+    // it: 20 years, 0xEB12_E423_6CE8_DC2B), so M4-36's criteria on Earth hold
+    // as measured there.
+    let earth = PlanetParams::earth();
+    let with = overturning_run(&earth, 3, MAX_YEARS, true);
+    let before = overturning_run(&earth, 3, MAX_YEARS, false);
+    let freezing = SeaSurfaceParams::earth().freezing_temperature_k;
+    println!(
+        "{} years, relaxed {:?}, deep water {} K, hash {:#018X}",
+        with.sea_surface.temperature.years,
+        with.relaxed_from_year,
+        with.deep_water_k,
+        state_hash(&with)
+    );
+    assert_eq!(with.deep_water_k.to_bits(), freezing.to_bits());
+    assert_eq!(with.relaxed_from_year, None);
+    assert!(with.sea_surface.temperature.converged);
+    assert_eq!(with, before);
+    assert_eq!(state_hash(&with), 0xEB12_E423_6CE8_DC2B);
+}
+
+#[test]
+fn the_hot_water_worlds_settle_with_their_deep_water() {
+    // Criterion 1, the committed test on the worst planets: the water worlds
+    // of 8-hour days under 2,500 W/m² among the corners of the bounds tests,
+    // at seed 3 with the overturning and the stage's `A` and `D`. Before the
+    // ticket (`Control::stabilised` off; the ticket's scratch probe of
+    // `main`) none settled within its 100 years: corners 48 and 50 (1,500
+    // km, 0.1 bar) changing by 51 and 28 K in their last year, 112–115 (10
+    // bar) by 116, 38, 94 and 21 K, 120 and 122 (10 bar, a 10-year orbit)
+    // by 118 and 165 K. With their deep water above `T_fz` (each ocean's
+    // coldest annual-mean water) and the acceleration they settle, in 50,
+    // 50, 54, 33, 58, 66, 41 and 16 years (the ticket's scratch scan), each
+    // within 70 years here, every value finite and positive. Corner 120's
+    // loop is never relaxed, settled by its deep water alone. And orbit 0
+    // (obliquity 90°, e = 0.99, 2,500 W/m², 8-hour days, 0.1 bar) at seed 2,
+    // whose coldest annual-mean water lies above water's critical
+    // temperature, so that its deep water is held at 647.096 K
+    // (`MAX_SEA_LEVEL_TEMPERATURE_K`, bit for bit): it settles within 70
+    // years (39 in the review's scan of the ticket; 59 before, relaxed; with
+    // the coldest monthly mean instead, M4-40's variant, its deep water kept
+    // falling and it did not settle, the ticket's prototype). Release builds
+    // only (about 20 s in all); in debug builds the deep water of corner
+    // 120's first three years.
+    let freezing = SeaSurfaceParams::earth().freezing_temperature_k;
+    if cfg!(debug_assertions) {
+        let c = overturning_run(&bounds_corner(120), 3, 3, true);
+        check_finite(&c, (250.0, 650.0));
+        println!("corner 120, 3 years: deep water {} K", c.deep_water_k);
+        assert!(c.deep_water_k > freezing + 50.0);
+        return;
+    }
+    for corner in [48, 50, 112, 113, 114, 115, 120, 122] {
+        let c = overturning_run(&bounds_corner(corner), 3, MAX_YEARS, true);
+        let years = assert_settled(&format!("corner {corner}"), &c, 70);
+        println!(
+            "corner {corner}: {years} years, deep water {:.3} K, relaxed {:?}",
+            c.deep_water_k, c.relaxed_from_year
+        );
+        assert!(c.deep_water_k > freezing);
+        if corner == 120 {
+            assert_eq!(c.relaxed_from_year, None);
+        }
+    }
+    let c = overturning_run(&hottest_orbit(), 2, MAX_YEARS, true);
+    let years = assert_settled("orbit 0", &c, 70);
+    println!(
+        "orbit 0 at seed 2: {years} years, deep water {} K, relaxed {:?}",
+        c.deep_water_k, c.relaxed_from_year
+    );
+    assert_eq!(
+        c.deep_water_k.to_bits(),
+        MAX_SEA_LEVEL_TEMPERATURE_K.to_bits()
+    );
 }

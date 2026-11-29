@@ -702,9 +702,9 @@ section: every change after which an existing seed produces a different world
   1.6–1.7 PW in the coupled loop with the option (observed about 1.5–2 PW)
   and the equator of the large ocean becomes a cold band 4–5 K colder than
   its 5–10°; the Climate stage takes it with `A` and `D` fitted again in
-  M4-43, after M4-42 (its solves) and M4-44 make it settle on the hot, fast
-  water worlds of the bounds tests (M4-40), and the warm pool needs the
-  equatorial easterlies of M4-41.
+  M4-43, after M4-42 (its solves), M4-44 and M4-45 make it settle on the
+  hot, fast water worlds of the bounds tests (M4-40), and the warm pool
+  needs the equatorial easterlies of M4-41.
 
 ### Changed
 
@@ -1475,6 +1475,27 @@ section: every change after which an existing seed produces a different world
   at obliquity 0° swing.
   Earth, the bounds planets, the thin, fast planets and the snowball never
   swing and are the same bit for bit.
+- M4-44: with the Ekman overturning (an option, off in the Climate stage
+  until M4-43) the upwelled water rises from a deep water at the coldest
+  annual-mean sea-level temperature of an ocean cell (under ice the ice's
+  surface, so that a sea that freezes gives the freezing point), at least
+  the freezing point and at most water's critical temperature 647.096 K,
+  instead of the freezing point (`deep_water_temperature_k`,
+  `SeaSurfaceModel::with_overturning_and_deep_water`,
+  `from_stress_with_deep_water`, `deep_water_k`; `sea_surface`, "The deep
+  water"): the coupled loop gives each year's model that of the year
+  before's means, and a frozen cell takes the heat of the warmer water that
+  rises into it. Once relaxed, the coupled loop with the overturning is
+  Anderson's acceleration of its drive, its next start and its deep water
+  (depth 5, mixing 0.5, restarted where the residual more than doubles;
+  `coupling`, "Relaxation"; `Coupled::deep_water_k`). Of the 135 planets of
+  the bounds tests (1,000 cells) 130, 134 and 135 settle at seeds 1 to 3
+  with the stage's `A` and `D` (125, 125 and 127 before; the hot, fast
+  water worlds, corners 48, 50, 112–115, 120 and 122 at seed 3 in 16 to 66
+  years) and with M4-40's fit, none that settled before lost; the rest are
+  M4-45's. Earth's polar seas freeze, so its deep water is the freezing
+  point and its loop with the overturning the same bit for bit; without the
+  overturning nothing changes.
 
 ### Removed
 

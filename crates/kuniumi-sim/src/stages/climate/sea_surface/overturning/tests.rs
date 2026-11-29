@@ -18,6 +18,16 @@
 //!   the other tests unchanged;
 //! - `golden_fingerprint_of_earth_overturning_sea_surface`.
 //!
+//! The deep water of ticket M4-44 (its criterion 4):
+//! `the_deep_water_is_the_coldest_annual_mean_bounded`,
+//! `upwelling_and_subduction_by_hand_with_a_deep_water`,
+//! `a_frozen_cell_takes_the_heat_of_a_warm_deep_water`,
+//! `the_mixed_layer_conserves_a_warm_deep_water_s_heat`,
+//! `a_warm_deep_water_closes_every_budget`,
+//! `with_the_freezing_point_as_its_deep_water_the_model_is_bit_for_bit` and
+//! `the_heat_convergence_follows_the_deep_water`; the frozen sub-steps with
+//! it in the sea surface's and the two layers' tests.
+//!
 //! The Earth tests share the runs of
 //! [`crate::stages::climate::test_worlds`] with the overturning: 40,000
 //! cells in release builds, 10,000 (another world) in debug builds, where
@@ -37,7 +47,7 @@ use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::test_worlds::{
     earth_10k, earth_coupled_reference, earth_overturning_coupled_reference,
     earth_overturning_sea_10k, earth_overturning_sea_reference, earth_reference, earth_sea_10k,
-    earth_sea_reference, overturning, sea_model_with, water,
+    earth_sea_reference, overturning, sea_model_deep, sea_model_with, water,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -320,6 +330,11 @@ fn a_straight_coast_upwells_as_the_coastal_upwelling() {
 /// in every month from cell `a` to cell `b` (two ocean cells apart from
 /// land), with the parameters `params`; and `a`, `b`.
 fn one_flux(params: &SeaSurfaceParams) -> (SeaSurfaceModel, usize, usize) {
+    one_flux_from(params, params.freezing_temperature_k)
+}
+
+/// [`one_flux`] with the deep water at `deep_water_k` (K; ticket M4-44).
+fn one_flux_from(params: &SeaSurfaceParams, deep_water_k: f64) -> (SeaSurfaceModel, usize, usize) {
     let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
     let n = grid.len();
     let ocean: Vec<bool> = (0..n).map(|i| i != 0).collect();
@@ -344,13 +359,14 @@ fn one_flux(params: &SeaSurfaceParams) -> (SeaSurfaceModel, usize, usize) {
     flux[k] = 1e6;
     flux[reverse_entry(&grid, &off, a, b)] = -1e6;
     let radius = PlanetParams::earth().radius_m;
-    let model = SeaSurfaceModel::with_overturning(
+    let model = SeaSurfaceModel::with_overturning_and_deep_water(
         balance,
         params,
         &grid,
         radius,
         &vec![0.0; off[n]],
         every_month(flux),
+        deep_water_k,
     );
     (model, a, b)
 }
@@ -1129,4 +1145,381 @@ fn the_heat_transport_needs_one_convergence_per_cell() {
 fn the_heat_transport_needs_latitudes() {
     let g = grid_10k();
     northward_heat_transport_w(g, &vec![0.0; g.len()], &[f64::NAN]);
+}
+
+// ---------------------------------------------------------------------------
+// The deep water (ticket M4-44).
+
+#[test]
+fn the_deep_water_is_the_coldest_annual_mean_bounded() {
+    // Four cells, the third land: the ocean cells' annual means are 300 K,
+    // 290 K (a seasonal cycle of ±40 K about it, whose coldest month is
+    // 250 K: the annual mean counts, not the month) and 295 K, the land's
+    // 100 K; so `T_d` = 290 K. Every ocean cell colder than `T_fz` on
+    // average gives `T_fz`, every one warmer than 647.096 K gives 647.096 K,
+    // and a planet without an ocean cell `T_fz`.
+    let params = SeaSurfaceParams::earth();
+    let t_fz = params.freezing_temperature_k;
+    let ocean = [true, true, false, true];
+    let months = |means: [f64; 4]| -> [Vec<f64>; MONTHS] {
+        core::array::from_fn(|k| {
+            let swing = if k < MONTHS / 2 { 40.0 } else { -40.0 };
+            vec![means[0], means[1] + swing, means[2], means[3]]
+        })
+    };
+    let deep = |ocean: &[bool], means: [f64; 4]| {
+        deep_water_temperature_k(&params, ocean, &months(means)).to_bits()
+    };
+    assert_eq!(
+        deep(&ocean, [300.0, 290.0, 100.0, 295.0]),
+        290.0_f64.to_bits()
+    );
+    assert_eq!(deep(&ocean, [300.0, 250.0, 100.0, 295.0]), t_fz.to_bits());
+    assert_eq!(
+        deep(&ocean, [900.0, 700.0, 100.0, 800.0]),
+        647.096_f64.to_bits()
+    );
+    assert_eq!(
+        deep(&[false; 4], [300.0, 290.0, 100.0, 295.0]),
+        t_fz.to_bits()
+    );
+}
+
+#[test]
+fn upwelling_and_subduction_by_hand_with_a_deep_water() {
+    // `upwelling_and_subduction_by_hand` with the deep water at T_d = 280 K
+    // instead of T_fz: the upwelled water rises at T_sub = T'_a − κ (T'_a −
+    // T_d), so with H = q (T'_b − (1 − κ) T'_a − κ T_d)
+    //
+    //   m_a (T'_a − T₀) = −κ q (T'_a − T_d) + s_a H
+    //   m_b (T'_b − T₀) = q (T'_a − T'_b) + s_b H
+    //   m_i (T'_i − T₀) = s_i H              (the other ocean cells)
+    //
+    // by Cramer's rule; the planet's heat does not change, and cell a cools
+    // less than with T_fz.
+    let t_d = 280.0;
+    let (model, a, b) = one_flux_from(&single_overturning(), t_d);
+    assert_eq!(model.deep_water_k().to_bits(), t_d.to_bits());
+    let n = model.len();
+    let earth = PlanetParams::earth();
+    let r2 = earth.radius_m * earth.radius_m;
+    let q = 1025.0 * 3990.0 * 1e6 / r2;
+    let kappa = 0.3;
+    let t0 = 290.0;
+    let dt = earth.orbital_period_s / 48.0;
+    let c_ocean = EnergyBalanceParams::earth().ocean_heat_capacity_j_m2_k;
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let areas: Vec<f64> = (0..n).map(|i| grid.area_sr(i as u32)).collect();
+    let ocean_area: f64 = areas[1..].iter().sum();
+    let m = |i: usize| areas[i] * c_ocean / dt;
+    let s = |i: usize| areas[i] / ocean_area;
+    let (a11, a12) = (m(a) + kappa * q + s(a) * q * (1.0 - kappa), -s(a) * q);
+    let (a21, a22) = (-q + s(b) * q * (1.0 - kappa), m(b) + q - s(b) * q);
+    let b1 = m(a) * t0 + kappa * q * t_d - s(a) * q * kappa * t_d;
+    let b2 = m(b) * t0 - s(b) * q * kappa * t_d;
+    let det = a11 * a22 - a12 * a21;
+    let ta = (b1 * a22 - a12 * b2) / det;
+    let tb = (a11 * b2 - a21 * b1) / det;
+    let h = q * (tb - (1.0 - kappa) * ta - kappa * t_d);
+    let mut t = vec![t0; n];
+    let budget = model.substep(0, &mut t, &vec![0.0; n]);
+    println!(
+        "a {:.9} against {ta:.9} K, b {:.9} against {tb:.9} K",
+        t[a], t[b]
+    );
+    assert!((t[a] - ta).abs() <= 1e-9 && (t[b] - tb).abs() <= 1e-9);
+    let mut heat = 0.0;
+    for i in 0..n {
+        heat += areas[i] * model.balance().heat_capacity_j_m2_k()[i] * (t[i] - t0);
+        if i != 0 && i != a && i != b {
+            assert!((t[i] - (t0 + s(i) * h / m(i))).abs() <= 1e-9, "cell {i}");
+        }
+    }
+    assert!(heat.abs() <= 1e-9 * h * dt);
+    let total: f64 = areas.iter().sum();
+    assert!((budget.upwelling_w_m2 - h / total).abs() <= 1e-9 * h / total);
+    let (cold, _, _) = one_flux(&single_overturning());
+    let mut with_t_fz = vec![t0; n];
+    cold.substep(0, &mut with_t_fz, &vec![0.0; n]);
+    assert!(t[a] > with_t_fz[a] && t[a] < t0);
+}
+
+#[test]
+fn a_frozen_cell_takes_the_heat_of_a_warm_deep_water() {
+    // `one_flux` with cell a under full ice (260 K, its water at T_fz) and
+    // the deep water at T_d = 280 K, the single layer: a's water leaves for
+    // b at T_fz and is replaced from below at T_sub = T_fz + κ (T_d − T_fz),
+    // so a gains κ q (T_d − T_fz) (the row's `c_a (T_d − T_fz)` with the
+    // divergence's `δ_a (T_d − T_fz)`), b gains q of water at T_fz and sends
+    // q at T'_b down, and the deep ocean's heat H = q (T'_b − T_sub) returns
+    // by area. In the rows' units (the heat stored over Δt, times the
+    // cell's area): a stores κ q (T_d − T_fz) + s_a H, b q (T_fz − T'_b) +
+    // s_b H and every other ocean cell s_i H, H with b's computed T'_b; a
+    // stays under ice, the planet's heat does not change, and the budget's
+    // upwelling is H. Without the frozen cell's own term (the prototype of
+    // the ticket) a would store q (T_d − T_fz), as if κ were 1.
+    let t_d = 280.0;
+    let (model, a, b) = one_flux_from(&single_overturning(), t_d);
+    let n = model.len();
+    let earth = PlanetParams::earth();
+    let r2 = earth.radius_m * earth.radius_m;
+    let q = 1025.0 * 3990.0 * 1e6 / r2;
+    let kappa = 0.3;
+    let t_fz = 273.15 - 1.8;
+    let t0 = 290.0;
+    let dt = earth.orbital_period_s / 48.0;
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let areas: Vec<f64> = (0..n).map(|i| grid.area_sr(i as u32)).collect();
+    let ocean_area: f64 = areas[1..].iter().sum();
+    let s = |i: usize| areas[i] / ocean_area;
+    let mut before = vec![t0; n];
+    before[a] = 260.0;
+    let mut t = before.clone();
+    let budget = model.substep(0, &mut t, &vec![0.0; n]);
+    assert!(budget.settled && budget.solve.converged());
+    assert!(t[a] < t_fz, "{}", t[a]);
+    let stored = |i: usize| areas[i] * model.balance().stored_j_m2(i, before[i], t[i]) / dt;
+    let h = q * (t[b] - t_fz - kappa * (t_d - t_fz));
+    let scale = q * (t_d - t_fz);
+    println!(
+        "a stores {:e} against {:e}, b {:e} against {:e}; H {h:e}",
+        stored(a),
+        kappa * scale + s(a) * h,
+        stored(b),
+        q * (t_fz - t[b]) + s(b) * h
+    );
+    assert!((stored(a) - (kappa * scale + s(a) * h)).abs() <= 1e-8 * scale);
+    assert!((stored(b) - (q * (t_fz - t[b]) + s(b) * h)).abs() <= 1e-8 * scale);
+    let mut heat = 0.0;
+    for i in 0..n {
+        heat += stored(i);
+        if i != 0 && i != a && i != b {
+            assert!((stored(i) - s(i) * h).abs() <= 1e-8 * scale, "cell {i}");
+        }
+    }
+    assert!(heat.abs() <= 1e-8 * scale);
+    let total: f64 = areas.iter().sum();
+    assert!((budget.upwelling_w_m2 - h / total).abs() <= 1e-8 * scale / total);
+}
+
+#[test]
+fn the_mixed_layer_conserves_a_warm_deep_water_s_heat() {
+    // `a_frozen_cell_takes_the_heat_of_a_warm_deep_water` with the mixed
+    // layer: cell a's surface and air at 260 K, the rest at 290 K, the deep
+    // water at 280 K. The surface of a stays under ice; the planet's heat
+    // (the sub-step's storage) changes by at most 10⁻⁵ W/m², the two
+    // layers' tolerance, and the budget's upwelling is the deep ocean's heat
+    // q (T'_b − T_fz − κ (T_d − T_fz)) of b's surface by hand.
+    let t_d = 280.0;
+    let (model, a, b) = one_flux_from(
+        &SeaSurfaceParams {
+            ekman_overturning: true,
+            ..SeaSurfaceParams::earth()
+        },
+        t_d,
+    );
+    let n = model.len();
+    let earth = PlanetParams::earth();
+    let r2 = earth.radius_m * earth.radius_m;
+    let q = 1025.0 * 3990.0 * 1e6 / r2;
+    let t_fz = 273.15 - 1.8;
+    let mut t = vec![290.0; model.state_len()];
+    t[a] = 260.0;
+    t[model.air_node(a).expect("an ocean cell")] = 260.0;
+    let budget = model.substep(0, &mut t, &vec![0.0; n]);
+    assert!(budget.settled && budget.solve.converged());
+    assert!(t[a] < t_fz, "{}", t[a]);
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let total: f64 = (0..n).map(|i| grid.area_sr(i as u32)).sum();
+    let h = q * (t[b] - t_fz - 0.3 * (t_d - t_fz)) / total;
+    println!("{budget:?}; H {h:e} W/m²");
+    assert!(budget.storage_w_m2.abs() <= 1e-5);
+    assert!((budget.upwelling_w_m2 - h).abs() <= 1e-5);
+}
+
+/// The sea surface of the 2,000 cells of `one_flux` with a continent
+/// (`continent`), Earth's sea surface with currents and the stresses of
+/// `uniform_stress` varying through the year, the overturning on (both
+/// layers with `sea`), with the deep water at `deep_water_k`.
+fn continent_model(sea: &SeaSurfaceParams, deep_water_k: f64) -> SeaSurfaceModel {
+    let g = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let ocean = continent(&g);
+    let stress: [WindStress; MONTHS] =
+        core::array::from_fn(|k| uniform_stress(&g, 0.02 * k as f64 - 0.1, -0.05));
+    let balance = balance_of(
+        &g,
+        &ocean,
+        &SeaSurfaceParams::energy_balance(&PlanetParams::earth()),
+    );
+    SeaSurfaceModel::from_stress_with_deep_water(
+        balance,
+        sea,
+        &OceanParams::earth(),
+        &g,
+        &vec![0.0; offsets(&g)[g.len()]],
+        &stress,
+        deep_water_k,
+    )
+}
+
+#[test]
+fn with_the_freezing_point_as_its_deep_water_the_model_is_bit_for_bit() {
+    // The model with `T_d = T_fz` is `from_stress`'s, bit for bit: a year
+    // from the warm start 15 K colder (whose winters freeze polar seas), the heat
+    // convergence of its months, both layers; and without the overturning
+    // `from_stress_with_deep_water` ignores the deep water (the coastal
+    // upwelling keeps T_fz, ticket M4-05), bit for bit whatever its value.
+    let g = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let insolation = monthly_insolation(&PlanetParams::earth(), &g);
+    let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<u64>>();
+    for sea in [
+        single_overturning(),
+        SeaSurfaceParams {
+            ekman_overturning: true,
+            ..SeaSurfaceParams::earth()
+        },
+    ] {
+        let t_fz = sea.freezing_temperature_k;
+        let deep = continent_model(&sea, t_fz);
+        let ocean = continent(&g);
+        let stress: [WindStress; MONTHS] =
+            core::array::from_fn(|k| uniform_stress(&g, 0.02 * k as f64 - 0.1, -0.05));
+        let plain = SeaSurfaceModel::from_stress(
+            balance_of(
+                &g,
+                &ocean,
+                &SeaSurfaceParams::energy_balance(&PlanetParams::earth()),
+            ),
+            &sea,
+            &OceanParams::earth(),
+            &g,
+            &vec![0.0; offsets(&g)[g.len()]],
+            &stress,
+        );
+        let (mut x, mut y) = (deep.warm_start(&insolation), plain.warm_start(&insolation));
+        assert_eq!(bits(&x), bits(&y));
+        // 15 K colder, so that the polar seas freeze in their winter.
+        for v in x.iter_mut().chain(y.iter_mut()) {
+            *v -= 15.0;
+        }
+        let mut frozen = 0;
+        let (mut mx, mut my): (Vec<Vec<f64>>, Vec<Vec<f64>>) = (Vec::new(), Vec::new());
+        for (k, ins) in insolation.iter().enumerate() {
+            mx.push(deep.month(k, &mut x, ins));
+            my.push(plain.month(k, &mut y, ins));
+            assert_eq!(bits(&x), bits(&y), "month {k}");
+            frozen += (0..g.len()).filter(|&i| ocean[i] && x[i] < t_fz).count();
+        }
+        assert!(frozen > 0);
+        let mx: [Vec<f64>; MONTHS] = core::array::from_fn(|k| mx[k].clone());
+        let my: [Vec<f64>; MONTHS] = core::array::from_fn(|k| my[k].clone());
+        assert_eq!(
+            bits(&deep.ocean_heat_convergence_w(&mx)),
+            bits(&plain.ocean_heat_convergence_w(&my))
+        );
+    }
+    let coastal = SeaSurfaceParams::earth();
+    let warm = continent_model(&coastal, 300.0);
+    let plain = continent_model(&coastal, coastal.freezing_temperature_k);
+    assert_eq!(
+        warm.deep_water_k().to_bits(),
+        coastal.freezing_temperature_k.to_bits()
+    );
+    let (mut x, mut y) = (warm.warm_start(&insolation), plain.warm_start(&insolation));
+    warm.month(0, &mut x, &insolation[0]);
+    plain.month(0, &mut y, &insolation[0]);
+    assert_eq!(bits(&x), bits(&y));
+}
+
+#[test]
+fn the_heat_convergence_follows_the_deep_water() {
+    // The ocean's heat convergence is linear in `T_d`: each cell's upwelled
+    // water carries `u_i T_d` and the return takes `s_i Σ_k u_k T_d`, with
+    // `R² u_i = κ ρ_w c_w W_i` and `W` the month's upwelling (m³/s), whatever
+    // the water's temperature (under ice its `T_fz`). So between `T_d` =
+    // `T_fz` and `T_fz + 20 K`, at the same months (a year of the first
+    // model from its warm start), each cell's convergence changes by
+    // 20 K κ ρ_w c_w (W̄_i − s_i Σ_k W̄_k), within 10⁻⁹ of the largest change.
+    let g = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let sea = single_overturning();
+    let t_fz = sea.freezing_temperature_k;
+    let cold = continent_model(&sea, t_fz);
+    let warm = continent_model(&sea, t_fz + 20.0);
+    let insolation = monthly_insolation(&PlanetParams::earth(), &g);
+    let mut t = cold.warm_start(&insolation);
+    let months: [Vec<f64>; MONTHS] =
+        core::array::from_fn(|k| cold.month(k, &mut t, &insolation[k]));
+    let change: Vec<f64> = warm
+        .ocean_heat_convergence_w(&months)
+        .iter()
+        .zip(&cold.ocean_heat_convergence_w(&months))
+        .map(|(w, c)| w - c)
+        .collect();
+    let ocean = continent(&g);
+    let areas: Vec<f64> = (0..g.len()).map(|i| g.area_sr(i as u32)).collect();
+    let ocean_area: f64 = (0..g.len()).filter(|&i| ocean[i]).map(|i| areas[i]).sum();
+    let upwelling = annual(cold.upwelling_m3_s());
+    let total: f64 = upwelling.iter().sum();
+    let factor = 20.0 * 0.3 * 1025.0 * 3990.0;
+    let largest = change.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    println!("the largest change {largest:e} W");
+    assert!(largest > 1e9);
+    for i in 0..g.len() {
+        let share = if ocean[i] { areas[i] / ocean_area } else { 0.0 };
+        let expected = factor * (upwelling[i] - share * total);
+        assert!((change[i] - expected).abs() <= 1e-9 * largest, "cell {i}");
+    }
+}
+
+#[test]
+fn a_warm_deep_water_closes_every_budget() {
+    // `the_overturning_closes_its_budget_in_every_substep` with the deep
+    // water at 285 K, above `T_fz`, on Earth's world of 2,000 cells (seed 1)
+    // with the winds and currents of its energy balance, both layers, a
+    // year from the warm start: every sub-step settles and its storage is
+    // the sunlight absorbed less the radiation emitted within 10⁻⁵ W/m²,
+    // while cells under full ice take the heat of the warmer upwelled water
+    // in some of its sub-steps (review of ticket M4-44: up to about
+    // 10⁻⁶ W/m² on 2,000 and 10,000 cells at 285 and 300 K).
+    let params = PlanetParams::earth();
+    let settings = Settings {
+        cells: 2_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
+    let grid = &world.grid;
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let temperature = monthly_temperature(&params, grid, heights, world.sea_level_m);
+    let insolation = monthly_insolation(&params, grid);
+    for sea in [single_overturning(), overturning()] {
+        let model = sea_model_deep(
+            &params,
+            grid,
+            (heights, world.sea_level_m),
+            &temperature,
+            &sea,
+            285.0,
+        );
+        let t_fz = sea.freezing_temperature_k;
+        let ocean = model.balance().ocean().to_vec();
+        let mut t = model.warm_start(&insolation);
+        let (mut worst, mut frozen): (f64, usize) = (0.0, 0);
+        for (month, ins) in insolation.iter().enumerate() {
+            for _ in 0..energy_balance::SUBSTEPS_PER_MONTH {
+                let b = model.substep(month, &mut t, ins);
+                assert!(b.solve.converged() && b.settled, "{b:?}");
+                worst = worst.max((b.storage_w_m2 - (b.absorbed_w_m2 - b.emitted_w_m2)).abs());
+                frozen += (0..model.len())
+                    .filter(|&i| ocean[i] && t[i] < t_fz)
+                    .count();
+            }
+        }
+        println!(
+            "{} nodes: largest imbalance {worst:e} W/m², {frozen} frozen cell sub-steps",
+            model.state_len()
+        );
+        assert!(worst <= 1e-5);
+        assert!(frozen > 100);
+    }
 }

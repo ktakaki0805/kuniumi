@@ -88,7 +88,8 @@ use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::ocean::{OceanModel, ocean_currents};
 use crate::stages::climate::test_worlds::{
     earth_10k, earth_coupled_reference, earth_reference, earth_sea_10k, earth_sea_reference,
-    earth_single_sea_10k, earth_single_sea_reference, sea_model, sea_model_with, water,
+    earth_single_sea_10k, earth_single_sea_reference, sea_model, sea_model_deep, sea_model_with,
+    water,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -1519,6 +1520,33 @@ fn earth_sea_2k_with(sea: &SeaSurfaceParams) -> (World, SeaSurfaceModel, [Vec<f6
     (world, model, insolation)
 }
 
+/// [`earth_sea_2k_with`] with the deep water at `deep_water_k` (K; ticket
+/// M4-44).
+fn earth_sea_2k_deep(
+    sea: &SeaSurfaceParams,
+    deep_water_k: f64,
+) -> (World, SeaSurfaceModel, [Vec<f64>; MONTHS]) {
+    let params = PlanetParams::earth();
+    let settings = Settings {
+        cells: 2_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let temperature = monthly_temperature(&params, &world.grid, heights, world.sea_level_m);
+    let model = sea_model_deep(
+        &params,
+        &world.grid,
+        (heights, world.sea_level_m),
+        &temperature,
+        sea,
+        deep_water_k,
+    );
+    let insolation = monthly_insolation(&params, &world.grid);
+    (world, model, insolation)
+}
+
 /// What the cells solved by a frozen sub-step hold
 /// (`a_frozen_sub_step_of_the_sea_surface_is_its_whole_sub_step`).
 #[derive(Debug, Default)]
@@ -1766,6 +1794,57 @@ fn a_frozen_sub_step_with_the_overturning_is_its_whole_sub_step() {
             assert!(solved.cells > 10 && solved.inflow > 0);
         }
     }
+}
+
+#[test]
+fn a_frozen_sub_step_with_a_warm_deep_water_is_its_whole_sub_step() {
+    // Ticket M4-44: `a_frozen_sub_step_with_the_overturning_is_its_whole_
+    // sub_step` with the deep water at 285 K, above `T_fz`, so that the
+    // seas under full ice take the heat `c_i (T_d − T_fz)` of the upwelled
+    // water in their rows and the return (`sea_surface`, "The deep water"),
+    // and the other cells' upwelled heat comes back at `θ − T_d`: Earth's
+    // sea surface on 2,000 cells, the single layer, month 3 from the warm
+    // start, every ocean cell below T_m and its ocean neighbours, within
+    // `FROZEN_STEP_BOUND_K` of the whole sub-step.
+    let sea = SeaSurfaceParams {
+        ekman_overturning: true,
+        ..SeaSurfaceParams::single_layer()
+    };
+    let (world, model, insolation) = earth_sea_2k_deep(&sea, 285.0);
+    assert_eq!(model.deep_water_k().to_bits(), 285.0_f64.to_bits());
+    let p = *model.balance().params();
+    let n = model.len();
+    let ocean = model.balance().ocean().to_vec();
+    let month = 3;
+    let mut state = model.warm_start(&insolation);
+    for (k, q) in insolation.iter().enumerate().take(month) {
+        model.month(k, &mut state, q);
+    }
+    let mut whole = state.clone();
+    let budget = model.substep(month, &mut whole, &insolation[month]);
+    assert!(budget.settled && budget.solve.converged());
+    let cold: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && state[i] < p.melting_temperature_k)
+        .collect();
+    let around_the_cold: Vec<bool> = (0..n)
+        .map(|i| {
+            ocean[i]
+                && (cold[i]
+                    || world
+                        .grid
+                        .neighbors(i as u32)
+                        .iter()
+                        .any(|&j| cold[j as usize]))
+        })
+        .collect();
+    let solved = check_frozen_substep(
+        &model,
+        &insolation,
+        month,
+        (&state, &whole),
+        &around_the_cold,
+    );
+    assert!(solved.iced > 10 && solved.inflow > 0);
 }
 
 #[test]

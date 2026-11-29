@@ -334,6 +334,8 @@ impl SeaSurfaceModel {
         let ocean = balance.ocean();
         let u = &self.upwelling_coupling[month];
         let t_fz = self.params.freezing_temperature_k;
+        let t_d = self.deep_water_k;
+        let warm = self.warm_deep_water_k();
         let albedos = balance.albedos(month, &state_k[..n]);
         let mut absorbed = Vec::with_capacity(n);
         for i in 0..n {
@@ -366,12 +368,16 @@ impl SeaSurfaceModel {
         let mut couplings = vec![0.0; total];
         let mut masses = vec![0.0; total];
         let mut iterations = 0;
+        // The heat a deep water warmer than `T_fz` brings to the frozen
+        // cells (the parent module's "The deep water").
+        let mut brought;
         let (solve, settled) = loop {
             iterations += 1;
             let any_frozen = frozen.iter().any(|&f| f);
             let plain =
                 factors.is_none() && !any_frozen && pieces.iter().all(|&q| q == Piece::Open);
             let mut coupled = 0.0;
+            brought = 0.0;
             for i in 0..n {
                 couplings[i] = if frozen[i] { 0.0 } else { u[i] };
                 coupled += couplings[i];
@@ -386,12 +392,16 @@ impl SeaSurfaceModel {
                     rhs[i] = areas[i]
                         * ((stored - c_air * before[i]) / dt + absorbed[i] - a
                             + b * ZERO_CELSIUS_K)
-                        + couplings[i] * t_fz;
+                        + couplings[i] * t_d;
                     if any_frozen {
                         rhs[i] += self.frozen_inflow(month, i, &frozen);
                     }
                     if let Some(heat) = self.divergence_heat(Some(month), i) {
                         rhs[i] += heat;
+                    }
+                    if let (Some(excess), true) = (warm, frozen[i]) {
+                        rhs[i] += u[i] * excess;
+                        brought += u[i] * excess;
                     }
                     let k = two.layout.air[i] as usize;
                     masses[k] = two.step_mass[k];
@@ -402,9 +412,12 @@ impl SeaSurfaceModel {
                 }
             }
             if returns {
-                let mut returned = coupled * t_fz;
+                let mut returned = coupled * t_d;
                 if let Some(deep) = self.deep_heat(Some(month)) {
                     returned += deep;
+                }
+                if warm.is_some() {
+                    returned += brought;
                 }
                 for (r, s) in rhs.iter_mut().zip(&two.share) {
                     *r -= s * returned;
@@ -483,10 +496,13 @@ impl SeaSurfaceModel {
                     s * (c_air * (state_k[k] - before[k]) - c_air * (state_k[i] - before[i])) / dt;
                 exchanged += s * two.layout.coupling_w_m2_k * (state_k[i] - state_k[k]);
             }
-            upwelled += couplings[i] * (state_k[i] - t_fz);
+            upwelled += couplings[i] * (state_k[i] - t_d);
         }
         if let Some(deep) = self.deep_heat(Some(month)) {
             upwelled -= deep;
+        }
+        if warm.is_some() {
+            upwelled -= brought;
         }
         debug_assert!(
             state_k.iter().all(|t| t.is_finite()),
@@ -797,6 +813,8 @@ impl SeaSurfaceModel {
         let advection = self.month_advection(month);
         let u = &self.upwelling_coupling[month];
         let t_fz = self.params.freezing_temperature_k;
+        let t_d = self.deep_water_k;
+        let warm = self.warm_deep_water_k();
         let absorbed: Vec<f64> = (0..m)
             .map(|l| {
                 let i = seas[l];
@@ -864,7 +882,7 @@ impl SeaSurfaceModel {
         if returns {
             for k in 0..n {
                 if frozen.local(k).is_none() {
-                    returned += u[k] * (self.water_k(around_end[k]) - t_fz);
+                    returned += u[k] * (self.water_k(around_end[k]) - t_d);
                 }
             }
         }
@@ -872,7 +890,7 @@ impl SeaSurfaceModel {
             .iter()
             .map(|&k| if k < n { self.share[k] } else { 0.0 })
             .collect();
-        // With the Ekman overturning, the deep ocean's constant `Σ δ T_fz`.
+        // With the Ekman overturning, the deep ocean's constant `Σ δ T_d`.
         let deep = self.deep_heat(Some(month));
         let before = values.to_vec();
         let start: Vec<Piece> = (0..m).map(|l| p.ocean_piece(before[l])).collect();
@@ -894,9 +912,14 @@ impl SeaSurfaceModel {
         let settled = loop {
             iterations += 1;
             let mut coupled = 0.0;
+            // The heat a warm deep water brings to the seas under ice.
+            let mut brought = 0.0;
             for l in 0..m {
                 couplings[l] = if iced[l] { 0.0 } else { u[seas[l]] };
                 coupled += couplings[l];
+                if let (Some(excess), true) = (warm, iced[l]) {
+                    brought += u[seas[l]] * excess;
+                }
             }
             let mut diagonal = Vec::with_capacity(total);
             let mut rows = Vec::with_capacity(total);
@@ -909,10 +932,13 @@ impl SeaSurfaceModel {
                 let exchange = areas[i] * gamma;
                 let mut r = areas[i]
                     * ((stored - c_air * before[l]) / dt + absorbed[l] - a + b * ZERO_CELSIUS_K)
-                    + couplings[l] * t_fz
+                    + couplings[l] * t_d
                     + inflow[l];
                 if let Some(heat) = self.divergence_heat(Some(month), i) {
                     r += heat;
+                }
+                if let (Some(excess), true) = (warm, iced[l]) {
+                    r += u[i] * excess;
                 }
                 let mut diag = exchange;
                 let mut row = Vec::with_capacity(first_edge[l + 1] - first_edge[l] + 1);
@@ -934,7 +960,11 @@ impl SeaSurfaceModel {
                     }
                 }
                 if returns {
-                    r += share[l] * (returned - coupled * t_fz - deep.unwrap_or(0.0));
+                    let mut back = returned - coupled * t_d - deep.unwrap_or(0.0);
+                    if warm.is_some() {
+                        back -= brought;
+                    }
+                    r += share[l] * back;
                 }
                 row.push((air_of[l] as u32, -exchange));
                 row.sort_unstable_by_key(|e| e.0);
