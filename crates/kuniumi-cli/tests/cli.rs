@@ -1038,7 +1038,9 @@ fn generate_prints_the_warnings_of_the_stages() {
     // the ticket (corners 16, 17, 19, 48, 49, 51, 64 and 96 of the bounds tests
     // and the first planet of their orbits, at obliquities of 0, 45, 60 and 90°
     // and eccentricities of 0.0167, 0.3 and 0.6, seeds 1 to 8, 1,000 cells) 68
-    // have a coupled loop that does not settle within 100 years (59 before it).
+    // have a coupled loop that does not settle within 100 years (59 before it;
+    // 51 since the loop drops the partial years once they swing, ticket M4-39,
+    // which settles corner 48 at obliquity 0° again).
     // This test takes corner 48 (1,500 km, the gravity of the smallest bulk
     // density, 8-hour days, a 90-day orbit, 2,500 W/m², the most water, 0.1 bar;
     // `lib.rs`, `bound_planets`) at obliquity 90° at seed 7, which has no sea

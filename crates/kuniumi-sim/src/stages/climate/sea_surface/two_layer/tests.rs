@@ -54,8 +54,8 @@ use kuniumi_world::{PlanetParams, Settings, World};
 use super::super::{SeaSurfaceModel, SeaSurfaceParams, coastal_upwelling_m3_s};
 use super::land_shares;
 use crate::stages::climate::energy_balance::{
-    self, EnergyBalance, EnergyBalanceParams, FrozenSeas, FrozenSeasons, FrozenStep, Seasons,
-    Temperature, largest_difference_k, monthly_temperature,
+    self, EnergyBalance, EnergyBalanceParams, FrozenSeas, FrozenSeasons, FrozenStep,
+    PartialYearsHistory, Seasons, Temperature, largest_difference_k, monthly_temperature,
 };
 use crate::stages::climate::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use crate::stages::climate::ocean::{OceanModel, OceanParams, WindStress};
@@ -980,6 +980,7 @@ fn the_two_layers_run_partial_years() {
         (&substeps, &end),
         &mut t,
         &insolation,
+        &mut PartialYearsHistory::new(),
     );
     let (mut moved_seas, mut moved_air, mut answered, mut largest) = (0, 0, 0, 0.0_f64);
     for i in 0..n {
@@ -1058,6 +1059,7 @@ fn partial_years_keep_the_two_layers_periodic_state() {
         (&substeps, &end),
         &mut t,
         &insolation,
+        &mut PartialYearsHistory::new(),
     );
     let moved = largest_difference_k(&end, &t);
     println!(

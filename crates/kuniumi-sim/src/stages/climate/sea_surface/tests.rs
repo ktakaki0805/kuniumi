@@ -1752,8 +1752,14 @@ fn partial_years_keep_the_sea_surface_s_periodic_state() {
         .iter()
         .filter(|&&f| f)
         .count();
-    let years =
-        energy_balance::run_partial_years(&model, &annual, (&substeps, &end), &mut t, &insolation);
+    let years = energy_balance::run_partial_years(
+        &model,
+        &annual,
+        (&substeps, &end),
+        &mut t,
+        &insolation,
+        &mut energy_balance::PartialYearsHistory::new(),
+    );
     let moved = largest_difference_k(&end, &t);
     println!(
         "{} years to 10⁻⁶ K; {frozen} frozen seas, {years} partial years, the next start within \
@@ -2145,6 +2151,7 @@ fn the_months_record_the_starts_of_their_sub_steps() {
         (&starts, &end),
         &mut stepped,
         &insolation,
+        &mut energy_balance::PartialYearsHistory::new(),
     );
     assert!(
         partial > 0,

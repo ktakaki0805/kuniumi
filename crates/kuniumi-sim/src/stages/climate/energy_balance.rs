@@ -604,6 +604,65 @@
 //! the same years as before (45°, 60° and 90°: 60, 55 and 45 years summed
 //! over seeds 1 to 3).
 //!
+//! **The swing** (ticket M4-39). Where the frozen seas flip between ice and
+//! open water under their held boundary, the partial years swing them from
+//! one counted year to the next instead of settling them: corner 48 of the
+//! bounds tests (1,500 km, 8-hour days, a 90-day year, 2,500 W/m², the most
+//! water, 0.1 bar) at obliquity 0°, off the bounds tests' box, ran all
+//! [`PARTIAL_YEARS`] in every counted year, their changes falling from
+//! 10–30 K to 2–8 K without reaching the tolerance nor the slow mode, its
+//! frozen seas 86, 54, 41, 66, 45, 55, … from one counted year to the next,
+//! and the displacement of each counted year's partial years (the cells'
+//! next start after them less before them) turned against that of the
+//! counted year before (cosines of −0.6 to −0.92) without shrinking (25 to
+//! 46 K), so that its coupled loop, which settled without the partial years
+//! (relaxed, in 35 to 69 years), changed by 35–58 K a year and did not
+//! settle within [`MAX_YEARS`] at 17 of 24 seeds and eccentricities (1 to 8,
+//! e = 0.0167, 0.3 and 0.6; with the single layer at 18; the scratch scans
+//! of tickets M4-38 and M4-39, 1,000 cells, seed 7 at e = 0.3 traced). So a
+//! run remembers its partial years (`PartialYearsHistory`, one for each
+//! run of `periodic_run` and of the coupled loop): where those of two
+//! counted years in a row did not settle (all [`PARTIAL_YEARS`] ran without
+//! a change within the tolerance or the slow mode) and the second's
+//! displacement of the cells turns against the first's,
+//! `⟨d_y, d_{y−1}⟩ < 0`, and is at least as large,
+//! `‖d_y‖ ≥ ‖d_{y−1}‖` (`swings`: a swing that does not die down, as
+//! the step's damping recognises one cell by cell, above), the second's
+//! partial years are undone, the next start left as the step and its
+//! damping gave it, and the run takes none after them; its counted years
+//! then go on as without partial years. Where the partial years help, their
+//! displacements keep their direction or die down: the thin, fast planets'
+//! first counted years run all ten unsettled as the ice edge retreats, at
+//! cosines of +0.1 to +0.47 with the one before (8 h at 0.1 bar and 60°,
+//! 10,000 cells, seed 1); on Earth's 1,000 cells, ten corners and two
+//! orbits of the bounds tests successive displacements alternate (cosines
+//! of −0.5 to −1.0) but fall by a factor of 2 to 10 a counted year, an
+//! overshoot that dies down; Earth's coupled loop on 40,000 cells has a
+//! single unsettled counted year, its first. Neither undoing every counted
+//! year's partial years that do not settle nor stopping them after the
+//! first such year will do (the thin, fast planets' and Earth's partial
+//! years would stop in their first counted year: Earth's coupled loop on
+//! 40,000 cells 23 years instead of 19, the 60° planet's energy balance 51
+//! instead of 17 and its sea surface 61 instead of 19), nor refusing a
+//! partial year whose change exceeds the one before's (14 of corner 48's 24
+//! runs settle), nor stopping at any turn of the displacement, whatever its
+//! size (the 60° planet's sea surfaces at seeds 1 to 3 23, 26 and 26 years
+//! instead of 19, 20 and 19). Measured (release; the prototype of the
+//! ticket, `out/M4-39/probe/`, and the implementation): corner 48 at
+//! obliquity 0° settles in 23 of its 24 runs, as before the mixed layer's
+//! partial years of ticket M4-38 (seed 7 at e = 0.6 in neither), relaxed,
+//! in 35 to 69 years (1,267 summed, 1,197 before), its partial years
+//! stopped after the second to the ninth counted year; with the single
+//! layer in 23 (24 without its partial years; seed 6 at e = 0.0167 stops
+//! them in its eleventh counted year and is not periodic 100 years later,
+//! its last change 4.3 × 10⁻⁴ K but its residual from the drive 1.5 × 10⁻³
+//! K, its relaxed loop falling by 0.93 a year); of the
+//! 864 planets of the scan of ticket M4-38 only corner 48's 24 runs at
+//! obliquity 0° swing, every planet that settled before or after ticket
+//! M4-38 settles (813), and no run of the bounds planets at seeds 1 to 3,
+//! of the thin, fast planets, of the snowball or of Earth swings: they are
+//! the same bit for bit.
+//!
 //! **The extrapolation** (ticket M4-29). The years with the step approach
 //! the periodic state linearly, and where the step holds many cells
 //! ("Cells held by the ice", above) their slowest mode is slow: Earth's
@@ -2938,19 +2997,29 @@ pub(crate) fn frozen_answer<M: FrozenSeasons + ?Sized>(
 /// taken at once along it: the frozen nodes' cycle moved on by `F` times its
 /// change in the partial year and the others' shift by `F` times their
 /// answer. `next` becomes the frozen nodes' end of their last partial year
-/// (moved on along the slow mode) and the others' shifted end. Returns the
-/// partial years run: 0 where no sea is frozen, `next` unchanged.
+/// (moved on along the slow mode) and the others' shifted end, unless the
+/// partial years swing against those of the counted year before
+/// (`history`, [`PartialYearsHistory::after`]; ticket M4-39), which undoes
+/// them: `next` is then left as it came, bit for bit, and the run takes no
+/// more. Returns the partial years run, undone or not: 0 where no sea is
+/// frozen (the history forgets the year before) or the history has
+/// stopped them, `next` unchanged.
 pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
     model: &M,
     annual: &Multigrid,
     (substeps, end): (&[Vec<f64>], &[f64]),
     next: &mut [f64],
     insolation_w_m2: &[Vec<f64>; MONTHS],
+    history: &mut PartialYearsHistory,
 ) -> u32 {
+    if history.stopped() {
+        return 0;
+    }
     let mask = model.energy_balance().frozen_seas(end, substeps);
     // The frozen nodes: the frozen seas, and with the mixed layer their air.
     let frozen = FrozenSeas::new(&model.frozen_nodes(&mask));
     if frozen.is_empty() {
+        history.forget();
         return 0;
     }
     let n = mask.len();
@@ -2959,6 +3028,9 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
         next.len() == nodes && nodes >= n,
         "one temperature per node at the end and the next start"
     );
+    // The next start as the balance step and its damping gave it, which a
+    // swing restores (ticket M4-39).
+    let stepped_next = next.to_vec();
     let m = frozen.len();
     let hierarchy = model.frozen_hierarchy(&frozen);
     let others = without_held(annual.matrix(), &mask);
@@ -2980,6 +3052,9 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
         .collect();
     let (mut around_start, mut around_end) = (vec![0.0; nodes], vec![0.0; nodes]);
     let mut years = 0;
+    // Whether the partial years settled: a change within the tolerance, or
+    // the slow mode, before PARTIAL_YEARS ran out (ticket M4-39).
+    let mut settled = false;
     // The frozen nodes' change of annual mean in the partial year before, in
     // their order, for the slow mode.
     let mut last: Option<Vec<f64>> = None;
@@ -3060,6 +3135,7 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
             *s += scale * a;
         }
         if largest <= PERIODIC_TOLERANCE_K || step.is_some() {
+            settled = true;
             break;
         }
         last = Some(ours);
@@ -3070,8 +3146,95 @@ pub(crate) fn run_partial_years<M: FrozenSeasons + ?Sized>(
             None => end[i] + shift[i],
         };
     }
+    // The swing (ticket M4-39): the displacement of the cells by these
+    // partial years against that of the counted year before.
+    let moved: Vec<f64> = (0..n).map(|i| next[i] - stepped_next[i]).collect();
+    if history.after(settled, moved) {
+        next.copy_from_slice(&stepped_next);
+    }
     debug_assert!(next.iter().all(|t| t.is_finite()));
     years
+}
+
+/// What a run of years remembers of the partial years of its frozen seas
+/// from one counted year to the next (module documentation, "The swing";
+/// ticket M4-39): the displacement of the cells by the last counted year's
+/// partial years where they did not settle, and whether the run takes no
+/// more. One for each run of [`periodic_run`] and of the coupled loop
+/// (`coupling::coupled_run`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PartialYearsHistory {
+    /// The displacement of each cell's temperature (K, one per cell in
+    /// index order: the sea-level temperatures, with the mixed layer the
+    /// surfaces) by the partial years of the counted year before (the next
+    /// start after them less before them), where they ran all
+    /// [`PARTIAL_YEARS`] without settling; none where they settled or did
+    /// not run.
+    unsettled: Option<Vec<f64>>,
+    /// Whether the partial years swung, after which the run takes none.
+    stopped: bool,
+}
+
+impl PartialYearsHistory {
+    /// The history of a run before its first counted year.
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the run takes no more partial years.
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    /// A counted year that ran no partial years (no sea under full ice): the
+    /// counted year before is forgotten, its displacement no longer the one
+    /// before.
+    pub(crate) fn forget(&mut self) {
+        self.unsettled = None;
+    }
+
+    /// After a counted year's partial years, which `settled` (a change of
+    /// the frozen seas within the tolerance, or the slow mode, before
+    /// [`PARTIAL_YEARS`] ran out) or not, and which moved the cells by
+    /// `moved` (K, one per cell): whether they swing ([`swings`]) against
+    /// the displacement of the counted year before, both unsettled, so that
+    /// the caller undoes them, and the history then stops; otherwise it
+    /// keeps `moved` where they did not settle and forgets where they did.
+    pub(crate) fn after(&mut self, settled: bool, moved: Vec<f64>) -> bool {
+        if settled {
+            self.unsettled = None;
+            return false;
+        }
+        if self
+            .unsettled
+            .as_deref()
+            .is_some_and(|before| swings(&moved, before))
+        {
+            self.unsettled = None;
+            self.stopped = true;
+            return true;
+        }
+        self.unsettled = Some(moved);
+        false
+    }
+}
+
+/// Whether the displacement `moved` of the cells by a counted year's partial
+/// years swings against `before`, that of the counted year before (K, one
+/// per cell; module documentation, "The swing"; ticket M4-39): it turns
+/// against it, `⟨moved, before⟩ < 0`, and is at least as large,
+/// `⟨moved, moved⟩ ≥ ⟨before, before⟩` (the plain inner products over the
+/// cells in index order), a swing that does not die down; never against a
+/// displacement of 0.
+pub(crate) fn swings(moved: &[f64], before: &[f64]) -> bool {
+    debug_assert_eq!(moved.len(), before.len(), "one displacement per cell");
+    let (mut mm, mut bb, mut mb) = (0.0, 0.0, 0.0);
+    for (m, b) in moved.iter().zip(before) {
+        mm += m * m;
+        bb += b * b;
+        mb += m * b;
+    }
+    bb > 0.0 && mb < 0.0 && mm >= bb
 }
 
 /// The step along the slow mode of the partial years (module
@@ -3154,7 +3317,8 @@ pub(crate) trait Seasons {
     /// The partial years of the model's frozen seas ([`run_partial_years`])
     /// after a year whose sub-steps started at `record.0` and which ended at
     /// `record.1`, on the next start `next` that its balance step and
-    /// damping gave, in place; the partial years run. None by default, for
+    /// damping gave, in place, with the run's `history` of them (ticket
+    /// M4-39); the partial years run. None by default, for
     /// a model without a frozen sub-step (the tests' own models; the energy
     /// balance and the sea surface run theirs, tickets M4-32 and M4-33).
     fn partial_years(
@@ -3163,6 +3327,7 @@ pub(crate) trait Seasons {
         _record: (&[Vec<f64>], &[f64]),
         _next: &mut [f64],
         _insolation_w_m2: &[Vec<f64>; MONTHS],
+        _history: &mut PartialYearsHistory,
     ) -> u32 {
         0
     }
@@ -3208,8 +3373,9 @@ impl Seasons for EnergyBalance {
         record: (&[Vec<f64>], &[f64]),
         next: &mut [f64],
         insolation_w_m2: &[Vec<f64>; MONTHS],
+        history: &mut PartialYearsHistory,
     ) -> u32 {
-        run_partial_years(self, annual, record, next, insolation_w_m2)
+        run_partial_years(self, annual, record, next, insolation_w_m2, history)
     }
 }
 
@@ -3240,6 +3406,9 @@ pub(crate) fn periodic_run<S: Seasons>(
     let mut previous: Option<[Vec<f64>; MONTHS]> = None;
     let mut damping = StepDamping::new(temperature_k.len());
     let mut extrapolation = Extrapolation::new();
+    // The run's partial years from one counted year to the next (ticket
+    // M4-39).
+    let mut partial = PartialYearsHistory::new();
     // The year that settled, kept after its final extrapolation or its
     // refusal, and the refusals.
     let mut settled = None;
@@ -3302,6 +3471,7 @@ pub(crate) fn periodic_run<S: Seasons>(
                 (&substeps, &end),
                 &mut temperature_k,
                 insolation_w_m2,
+                &mut partial,
             );
             if !finish {
                 extrapolation.apply(&start, &mut temperature_k);

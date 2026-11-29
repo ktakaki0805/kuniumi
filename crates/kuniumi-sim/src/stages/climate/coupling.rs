@@ -105,8 +105,14 @@
 //! 77 at seed 1, orbit 0 in 58 at seed 2 and corner 19 in 71 at seed 3; at
 //! seed 2 corners 49 and 51 and orbit 2 (Earth with obliquity 180°) now
 //! relax and take 33, 43 and 27 years (17, 25 and 13) (a scratch scan of the
-//! ticket). Off the bounds tests' planets corner 48 at obliquity 0° no
-//! longer settles at most seeds (`super::sea_surface`, "Limitations").
+//! ticket). Off the bounds tests' planets corner 48 at obliquity 0°, whose
+//! partial years swing its frozen seas between ice and open water, no
+//! longer settled at most seeds; since the loop drops the partial years
+//! once they swing (ticket M4-39; [`super::energy_balance`], "The swing")
+//! it settles at each of the 23 of its 24 seeds and eccentricities that
+//! settled before ticket M4-38, in 35 to 69 years, and the bounds planets'
+//! loops at seeds 1 to 3 are the same bit for bit (a scratch scan of the
+//! ticket).
 //!
 //! # Relaxation
 //!
@@ -356,8 +362,8 @@ use kuniumi_world::PlanetParams;
 use super::circulation::{Circulation, CirculationModel, CirculationParams};
 use super::energy_balance::{
     EXTRAPOLATION_WAIT_YEARS, EnergyBalance, Extrapolation, FINAL_EXTRAPOLATION_TRIES, MAX_YEARS,
-    PERIODIC_TOLERANCE_K, Seasons, StepDamping, Temperature, largest_change_k, month_substeps,
-    worth_another_try, year_substeps,
+    PERIODIC_TOLERANCE_K, PartialYearsHistory, Seasons, StepDamping, Temperature, largest_change_k,
+    month_substeps, worth_another_try, year_substeps,
 };
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{
@@ -533,6 +539,8 @@ pub(crate) fn coupled_run(
     // Sized by the model's state, a value per node (ticket M4-35).
     let mut damping: Option<StepDamping> = None;
     let mut extrapolation = Extrapolation::new();
+    // The loop's partial years from one year to the next (ticket M4-39).
+    let mut partial = PartialYearsHistory::new();
     // The years after an extrapolation whose residuals are not compared.
     let mut digesting = 0;
     // The year that settled, kept after its final extrapolation or its
@@ -667,7 +675,13 @@ pub(crate) fn coupled_run(
         damping
             .get_or_insert_with(|| StepDamping::new(model.state_len()))
             .apply(&year_start, &end, &mut temperature_k);
-        model.partial_years(&annual, (&substeps, &end), &mut temperature_k, &insolation);
+        model.partial_years(
+            &annual,
+            (&substeps, &end),
+            &mut temperature_k,
+            &insolation,
+            &mut partial,
+        );
         let extrapolated = if !finish {
             extrapolation.apply(&year_start, &mut temperature_k)
         } else if extrapolation.finish(&year_start, &mut temperature_k) {

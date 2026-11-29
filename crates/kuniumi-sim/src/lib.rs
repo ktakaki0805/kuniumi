@@ -640,8 +640,19 @@ mod tests {
     /// 1,479, 1,239 and 1,492 years summed, 11, 10 and 16 of them relaxed;
     /// corner 96 in 8, 10 and 8 years, the slowest corner 16 in 77 at seed
     /// 1, orbit 0 in 58 at seed 2 and corner 19 in 71 at seed 3. Off the
-    /// box, corner 48 at obliquity 0° no longer settles at most seeds (the
+    /// box, corner 48 at obliquity 0° no longer settled at most seeds (the
     /// sea surface's limitation, accepted with the owner; follow-up M4-39).
+    ///
+    /// The swing of the partial years of ticket M4-39 (a run drops them once
+    /// those of two counted years in a row do not settle and swing the cells
+    /// back by as much; `energy_balance`, "The swing") keeps every list
+    /// empty and every planet of the bounds tests as before: the bounds
+    /// tests at seed 3 in release and debug builds, and a scratch scan of
+    /// the coupled loops of the 135 planets at seeds 1 to 3, every loop the
+    /// same as in ticket M4-38 (years, partial years and last changes; no
+    /// run swings). Off the box, corner 48 at obliquity 0° settles again at
+    /// each of the 23 of its 24 seeds and eccentricities that settled before
+    /// ticket M4-38.
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

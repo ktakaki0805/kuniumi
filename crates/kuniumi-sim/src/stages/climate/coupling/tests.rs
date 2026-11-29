@@ -37,6 +37,9 @@
 //! instead of corner 97); `the_single_layer_s_air_is_its_sea_surface` runs
 //! the single layer of `SeaSurfaceParams::single_layer`.
 //!
+//! The swing of the partial years (ticket M4-39), criterion 1:
+//! `a_flipping_frozen_sea_settles_without_its_partial_years`.
+//!
 //! The Earth tests use the shared runs of
 //! [`crate::stages::climate::test_worlds`]: 40,000 cells in release builds
 //! (the world of the calibrations of tickets M4-02, M4-05 and M4-06),
@@ -1126,6 +1129,37 @@ fn a_frozen_thick_planet_settles_with_the_partial_years() {
     let coupled = bounds_loop(&bounds_corner(96), &SeaSurfaceParams::earth());
     assert_settled("corner 96", &coupled, 20);
     assert_eq!(coupled.relaxed_from_year, None);
+}
+
+#[test]
+fn a_flipping_frozen_sea_settles_without_its_partial_years() {
+    // Ticket M4-39, criterion 1: corner 48 of the bounds tests (1,500 km,
+    // the gravity of the smallest bulk density, 8-hour days, a 90-day year,
+    // 2,500 W/m², the most water, 0.1 bar) at obliquity 0° and e = 0.3, off
+    // the bounds tests' box (seed 3, their 1,000 cells). Its frozen polar
+    // seas flip between ice and open water under their held boundary: each
+    // counted year's partial years run all PARTIAL_YEARS without settling
+    // and move the cells against those of the counted year before, by as
+    // much (cosines of -0.6 to -0.9; the prototype of the ticket, seed 7).
+    // With the partial years of ticket M4-38 the loop did not settle within
+    // MAX_YEARS (its last change 34 K); before them it settled in 56 years,
+    // relaxed. The swing stops them, and the loop settles: with the two
+    // layers and with the single layer (51 years without its partial years,
+    // unsettled with them; a scratch scan of the ticket), within 70 years
+    // (the prototype: 54 and 48), every value finite.
+    let params = PlanetParams {
+        obliquity_rad: 0.0,
+        orbital_eccentricity: 0.3,
+        ..bounds_corner(48)
+    };
+    assert_eq!(params.validate(), Ok(()));
+    for (name, sea) in [
+        ("two layers", SeaSurfaceParams::earth()),
+        ("single layer", SeaSurfaceParams::single_layer()),
+    ] {
+        let coupled = bounds_loop(&params, &sea);
+        assert_settled(&format!("corner 48 at 0°, e = 0.3, {name}"), &coupled, 70);
+    }
 }
 
 #[test]

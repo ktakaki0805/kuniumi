@@ -72,6 +72,14 @@
 //! Earth tests and the other slow-planet tests with their bounds of ticket
 //! M4-29.
 //!
+//! Ticket M4-39 (the swing of the partial years):
+//! `a_swing_of_the_partial_years_stops_them` (the rule, hand values) and
+//! `partial_years_that_swing_back_are_undone` (the driver),
+//! `partial_years_that_reach_their_slow_mode_never_swing` and
+//! `partial_years_keep_a_periodic_state` (settled partial years; review
+//! R1-2); criterion 1 is
+//! the coupling's `a_flipping_frozen_sea_settles_without_its_partial_years`.
+//!
 //! The Earth tests share one run of the Earth-parameter world of seed 1:
 //! on 40,000 cells, the world of the calibration, in release builds (about
 //! 12 s), and on 10,000 cells in debug builds, where the world differs
@@ -1832,7 +1840,14 @@ fn partial_years_run_the_frozen_seas_and_the_others_answer() {
     model.balance(&annual, &start, &mut t, &substeps, &insolation);
     let stepped = t;
     let mut next = stepped.clone();
-    let years = run_partial_years(&model, &annual, (&substeps, &end), &mut next, &insolation);
+    let years = run_partial_years(
+        &model,
+        &annual,
+        (&substeps, &end),
+        &mut next,
+        &insolation,
+        &mut PartialYearsHistory::new(),
+    );
     // By hand.
     let mask = model.frozen_seas(&end, &substeps);
     let frozen = FrozenSeas::new(&mask);
@@ -1990,7 +2005,12 @@ fn partial_years_keep_a_periodic_state() {
     // after one and leave the next start where the year ends: Earth's world
     // of 2,000 cells run to 10⁻⁶ K, its last year again from its start, its
     // balance step, then the partial years: one, every cell within 10⁻⁵ K
-    // of the year's end.
+    // of the year's end. Since ticket M4-39 (review R1-2): partial years that
+    // stop at the tolerance never swing, so the history forgets them, and
+    // from a history holding -d/2 (against their displacement `d` of the
+    // cells and smaller, which a `d` that did not settle would swing
+    // against) the next start is the same bit for bit, the history neither
+    // stopped nor keeping anything.
     let (_, model, insolation) = earth_2k();
     let (state, start) = periodic_run(&model, &insolation, None, true, 1e-6, 1_000);
     assert!(state.converged);
@@ -2012,7 +2032,16 @@ fn partial_years_keep_a_periodic_state() {
         .iter()
         .filter(|&&h| h)
         .count();
-    let years = run_partial_years(&model, &annual, (&substeps, &end), &mut t, &insolation);
+    let stepped = t.clone();
+    let mut history = PartialYearsHistory::new();
+    let years = run_partial_years(
+        &model,
+        &annual,
+        (&substeps, &end),
+        &mut t,
+        &insolation,
+        &mut history,
+    );
     let moved = largest_difference_k(&end, &t);
     println!(
         "{} years to 10⁻⁶ K; {frozen} frozen seas, {years} partial years, the next start within \
@@ -2022,6 +2051,85 @@ fn partial_years_keep_a_periodic_state() {
     assert!(frozen > 20);
     assert_eq!(years, 1);
     assert!(moved <= 1e-5, "{moved:e}");
+    assert_eq!(history, PartialYearsHistory::new());
+    let d: Vec<f64> = t.iter().zip(&stepped).map(|(a, b)| a - b).collect();
+    assert!(d.iter().any(|v| *v != 0.0));
+    let mut against = PartialYearsHistory {
+        unsettled: Some(d.iter().map(|v| -0.5 * v).collect()),
+        stopped: false,
+    };
+    let mut next = stepped;
+    run_partial_years(
+        &model,
+        &annual,
+        (&substeps, &end),
+        &mut next,
+        &insolation,
+        &mut against,
+    );
+    for (a, b) in next.iter().zip(&t) {
+        assert_same(*a, *b, "against a settled year");
+    }
+    assert_eq!(against, PartialYearsHistory::new());
+}
+
+#[test]
+fn partial_years_that_reach_their_slow_mode_never_swing() {
+    // Ticket M4-39 (review R1-2): partial years that stop at their slow mode
+    // settled, so they never swing and the history forgets them. Earth's
+    // world of 2,000 cells, its first year from the warm start and its
+    // balance step, whose partial years stop at their slow mode before
+    // PARTIAL_YEARS (the fifth, cosine 0.9990, ratio 0.977;
+    // `partial_years_run_the_frozen_seas_and_the_others_answer`, which
+    // follows them by hand): from a new history they move the cells by `d`
+    // and leave the history empty; from a history holding -d/2 (against `d`
+    // and smaller, which a `d` that did not settle would swing against) the
+    // next start is the same bit for bit, the history neither stopped nor
+    // keeping anything.
+    let (_, model, insolation) = earth_2k();
+    let annual = model.annual_multigrid();
+    let start = model.warm_start(&insolation);
+    let mut t = start.clone();
+    let mut substeps = vec![Vec::new(); YEAR_SUBSTEPS];
+    for (k, month) in insolation.iter().enumerate() {
+        model.month_recording(
+            k,
+            &mut t,
+            month,
+            &mut substeps[k * SUBSTEPS_PER_MONTH..(k + 1) * SUBSTEPS_PER_MONTH],
+        );
+    }
+    let end = t.clone();
+    model.balance(&annual, &start, &mut t, &substeps, &insolation);
+    let stepped = t;
+    let run = |history: &mut PartialYearsHistory| {
+        let mut next = stepped.clone();
+        let years = run_partial_years(
+            &model,
+            &annual,
+            (&substeps, &end),
+            &mut next,
+            &insolation,
+            history,
+        );
+        (years, next)
+    };
+    let mut new = PartialYearsHistory::new();
+    let (years, kept) = run(&mut new);
+    println!("{years} partial years");
+    assert!(years > 1 && years < PARTIAL_YEARS, "{years}");
+    assert_eq!(new, PartialYearsHistory::new());
+    let d: Vec<f64> = kept.iter().zip(&stepped).map(|(a, b)| a - b).collect();
+    assert!(d.iter().any(|v| v.abs() > 1e-3));
+    let mut against = PartialYearsHistory {
+        unsettled: Some(d.iter().map(|v| -0.5 * v).collect()),
+        stopped: false,
+    };
+    let (_, next) = run(&mut against);
+    for (a, b) in next.iter().zip(&kept) {
+        assert_same(*a, *b, "against a slow mode");
+    }
+    assert_eq!(against, PartialYearsHistory::new());
 }
 
 #[test]
@@ -2625,6 +2733,157 @@ fn the_slow_mode_takes_the_partial_years_left() {
     // A change of 0.
     assert_eq!(slow_mode(&[0.0; 4], &last, 6), None);
     assert_eq!(slow_mode(&last, &[0.0; 4], 6), None);
+}
+
+#[test]
+fn a_swing_of_the_partial_years_stops_them() {
+    // Ticket M4-39: the partial years of a counted year swing where those of
+    // the counted year before did not settle either and their displacement
+    // of the cells turns against that one's (a negative inner product) and
+    // is at least as large (the plain 2-norm), a swing that does not die
+    // down. Values exact in binary, so that the boundaries hold exactly: -1
+    // and -1.5 times the one before swing (-1: as large, the boundary);
+    // -0.9 times (smaller), +1.5 times (the same way), one orthogonal to it
+    // and larger (an inner product of exactly 0) and 0 do not, nor anything
+    // against a displacement of 0.
+    let before = vec![0.5, -0.25, 0.125, 0.0625];
+    let scaled = |r: f64| -> Vec<f64> { before.iter().map(|v| r * v).collect() };
+    assert!(swings(&scaled(-1.0), &before));
+    assert!(swings(&scaled(-1.5), &before));
+    assert!(!swings(&scaled(-0.9), &before));
+    assert!(!swings(&scaled(1.5), &before));
+    assert!(!swings(&[0.5, 1.0, 0.0, 0.0], &before));
+    assert!(!swings(&[0.0; 4], &before));
+    assert!(!swings(&scaled(-1.5), &[0.0; 4]));
+    // The history of a run: an unsettled year kept, the next unsettled one
+    // that swings against it undone, and the partial years stopped.
+    let mut history = PartialYearsHistory::new();
+    assert!(!history.stopped());
+    assert!(!history.after(false, before.clone()));
+    assert!(!history.stopped());
+    assert!(history.after(false, scaled(-1.5)));
+    assert!(history.stopped());
+    // A settled year never swings and forgets the one before; then nothing
+    // is there to swing against; the same way, or smaller, is no swing.
+    let mut history = PartialYearsHistory::new();
+    assert!(!history.after(false, before.clone()));
+    assert!(!history.after(true, scaled(-1.5)));
+    assert!(!history.after(false, scaled(-1.5)));
+    assert!(!history.after(false, scaled(-2.0)));
+    assert!(!history.after(false, scaled(1.0)));
+    assert!(!history.stopped());
+    // A counted year without partial years (no sea under full ice) breaks
+    // the row.
+    let mut history = PartialYearsHistory::new();
+    assert!(!history.after(false, before.clone()));
+    history.forget();
+    assert!(!history.after(false, scaled(-1.5)));
+    assert!(!history.stopped());
+}
+
+#[test]
+fn partial_years_that_swing_back_are_undone() {
+    // Ticket M4-39: the energy balance of 8 h at 0.1 bar and obliquity 60°
+    // (2,000 cells, seed 1), its first year from the warm start, its
+    // balance step and damping. From a new history its partial years run
+    // all PARTIAL_YEARS without settling (the ice edge retreating from the
+    // warm start; the prototype of the ticket) and move the cells by `d`
+    // (the next start less the stepped one), which the history keeps. With
+    // a history holding -d/2 (against `d` and smaller) the same partial
+    // years swing: they run, the next start is the stepped one bit for bit,
+    // the history stops, and the stopped history runs none and leaves the
+    // next start alone. With -2d (larger) they are kept: the next start is
+    // that of the new history, bit for bit, and the history keeps `d`.
+    let params = PlanetParams {
+        rotation_period_s: 28_800.0,
+        surface_pressure_pa: 1e4,
+        obliquity_rad: deg_to_rad(60.0),
+        ..PlanetParams::earth()
+    };
+    let settings = Settings {
+        cells: 2_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let model = EnergyBalance::new(
+        &EnergyBalanceParams::for_planet(&params),
+        &world.grid,
+        heights,
+        world.sea_level_m,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(&params, &world.grid),
+    );
+    let insolation = monthly_insolation(&params, &world.grid);
+    let annual = model.annual_multigrid();
+    let start = model.warm_start(&insolation);
+    let mut t = start.clone();
+    let mut substeps = vec![Vec::new(); YEAR_SUBSTEPS];
+    for (k, month) in insolation.iter().enumerate() {
+        model.month_recording(
+            k,
+            &mut t,
+            month,
+            &mut substeps[k * SUBSTEPS_PER_MONTH..(k + 1) * SUBSTEPS_PER_MONTH],
+        );
+    }
+    let end = t.clone();
+    model.balance(&annual, &start, &mut t, &substeps, &insolation);
+    StepDamping::new(t.len()).apply(&start, &end, &mut t);
+    let stepped = t;
+    let run = |history: &mut PartialYearsHistory| {
+        let mut next = stepped.clone();
+        let years = run_partial_years(
+            &model,
+            &annual,
+            (&substeps, &end),
+            &mut next,
+            &insolation,
+            history,
+        );
+        (years, next)
+    };
+    let same = |a: &[f64], b: &[f64], what: &str| {
+        assert_eq!(a.len(), b.len(), "{what}");
+        for (x, y) in a.iter().zip(b) {
+            assert_same(*x, *y, what);
+        }
+    };
+    let mut new = PartialYearsHistory::new();
+    let (years, kept) = run(&mut new);
+    let d: Vec<f64> = kept.iter().zip(&stepped).map(|(a, b)| a - b).collect();
+    let largest = d.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    println!("{years} partial years, the cells moved by up to {largest:.3} K");
+    assert_eq!(years, PARTIAL_YEARS);
+    assert!(!new.stopped());
+    same(new.unsettled.as_deref().expect("unsettled"), &d, "kept");
+    assert!(largest > 1.0, "{largest}");
+    // Against and smaller: undone, stopped.
+    let mut against = PartialYearsHistory {
+        unsettled: Some(d.iter().map(|v| -0.5 * v).collect()),
+        stopped: false,
+    };
+    let (years, undone) = run(&mut against);
+    assert_eq!(years, PARTIAL_YEARS);
+    same(&undone, &stepped, "undone");
+    assert!(against.stopped());
+    let (years, alone) = run(&mut against);
+    assert_eq!(years, 0);
+    same(&alone, &stepped, "stopped");
+    // Against and larger: kept.
+    let mut larger = PartialYearsHistory {
+        unsettled: Some(d.iter().map(|v| -2.0 * v).collect()),
+        stopped: false,
+    };
+    let (_, next) = run(&mut larger);
+    same(&next, &kept, "larger");
+    assert!(!larger.stopped());
+    same(
+        larger.unsettled.as_deref().expect("unsettled"),
+        &d,
+        "larger",
+    );
 }
 
 /// The years of `model` by hand until its first extrapolation, which a turn
@@ -3627,7 +3886,8 @@ fn an_unfinished_run_reports_its_last_year() {
     // The third year by hand: the same steps from the warm start, each
     // balance step on the temperatures at the start of the year's 48
     // sub-steps (ticket M4-24), with its damping and the partial years of
-    // the frozen seas (ticket M4-32); the months recording
+    // the frozen seas (ticket M4-32), one history of them for the run
+    // (ticket M4-39); the months recording
     // those starts (`month_recording`, whose sub-steps follow the pieces
     // their predecessors predict, ticket M4-11, or since ticket M4-30 the
     // year before's starts, which the record holds until it is
@@ -3635,6 +3895,7 @@ fn an_unfinished_run_reports_its_last_year() {
     let annual = model.annual_multigrid();
     let mut t = model.warm_start(&insolation);
     let mut damping = StepDamping::new(t.len());
+    let mut history = PartialYearsHistory::new();
     let mut third = Vec::new();
     let mut substeps = vec![Vec::new(); YEAR_SUBSTEPS];
     for year in 0..3 {
@@ -3651,7 +3912,14 @@ fn an_unfinished_run_reports_its_last_year() {
             let end = t.clone();
             model.balance(&annual, &start, &mut t, &substeps, &insolation);
             damping.apply(&start, &end, &mut t);
-            run_partial_years(&model, &annual, (&substeps, &end), &mut t, &insolation);
+            run_partial_years(
+                &model,
+                &annual,
+                (&substeps, &end),
+                &mut t,
+                &insolation,
+                &mut history,
+            );
         } else {
             third = means.to_vec();
         }

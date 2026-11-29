@@ -1441,6 +1441,22 @@ section: every change after which an existing seed produces a different world
   stage on Earth's world takes 28.6, 163.9 and 957.1 s on 10,000, 40,000 and
   160,000 cells (29.8, 160.4 and 927.6 s): the partial years cost about the
   years they save.
+- M4-39: a run drops the partial years of its frozen seas once they swing:
+  where those of two counted years in a row do not settle (all ten run
+  without reaching the tolerance or the slow mode) and the second moves the
+  cells against the first (a negative inner product) by at least as much
+  (the 2-norm), the second is undone and the run takes no more
+  (`PartialYearsHistory`, `swings`; the energy balance, the single layer and
+  the mixed layer, in `periodic_run` and the coupled loop). Corner 48 at
+  obliquity 0° (off the bounds tests), whose partial years swung its frozen
+  seas between ice and open water, settles again in each of the 23 of its
+  24 seeds and eccentricities that settled before M4-38 (35 to 69 years),
+  with the single layer in 23 (seed 6 at e = 0.0167 ends with a residual
+  from the drive of 1.5 × 10⁻³ K, its relaxed loop falling by 0.93 a year);
+  of M4-38's 864-planet scan only corner 48's 24 runs
+  at obliquity 0° swing.
+  Earth, the bounds planets, the thin, fast planets and the snowball never
+  swing and are the same bit for bit.
 
 ### Removed
 
@@ -1571,6 +1587,11 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-39: the worlds whose partial years swing (corner 48 at obliquity 0°,
+  off the bounds tests) end their climate elsewhere: their coupled loop
+  drops the partial years and settles. No golden value changes: Earth's
+  worlds, the bounds planets at seeds 1 to 3, the thin, fast planets and
+  the snowball never swing.
 - M4-38: every world with a sea under full ice in a year of its sea
   surface (the partial years of the mixed layer's frozen seas, in the
   coupled loop of the Climate stage) ends its climate elsewhere within the

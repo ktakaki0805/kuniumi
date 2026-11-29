@@ -584,17 +584,21 @@
 //!   +1 °C (+0.1 °C with one layer; observed within a degree of freezing);
 //!   a coastal cell of monsoonal upwelling swings through the year by up to
 //!   17 K (observed 8–10 K off Somalia); the partial years (above) do not
-//!   settle where the frozen seas flip between ice and open water from one
-//!   partial year to the next, as the single layer's do not: corner 48 of
+//!   settle where the frozen seas flip between ice and open water under
+//!   their held boundary, as the single layer's do not, and a run drops them
+//!   once they swing from one counted year to the next
+//!   ([`super::energy_balance`], "The swing"; ticket M4-39): corner 48 of
 //!   the bounds tests (1,500 km, 8-hour days, a 90-day year, 2,500 W/m², the
-//!   most water, 0.1 bar) at obliquity 0°, whose coupled loop settled
-//!   without them (relaxed, in 37 to 69 years), does not within
-//!   [`MAX_YEARS`] at 17 of 24 seeds and eccentricities (seeds 1 to 8, e =
-//!   0.0167, 0.3 and 0.6; the single layer with its partial years at 18 of
-//!   them), each counted year running all ten partial years with changes of
-//!   several kelvins, its frozen seas between 39 and 86 cells from one
-//!   counted year to the next (accepted with the owner in ticket M4-38;
-//!   follow-up M4-39); the years' changes stop falling at about 10⁻⁶ K, the
+//!   most water, 0.1 bar) at obliquity 0°, whose coupled loop did not settle
+//!   within [`MAX_YEARS`] at 17 of 24 seeds and eccentricities with them
+//!   (ticket M4-38), settles in each of the 23 that settled without them,
+//!   in 35 to 69 years, but its single layer at e = 0.0167 and seed 6, which
+//!   settles without its partial years in 44, is not periodic after
+//!   [`MAX_YEARS`] (its partial years dropped in the eleventh counted year;
+//!   its last year's change 4.3 × 10⁻⁴ K, but its residual from the drive,
+//!   the change it reports, 1.5 × 10⁻³ K, its relaxed loop falling by 0.93
+//!   a year);
+//!   the years' changes stop falling at about 10⁻⁶ K, the
 //!   tolerance of the solves at the air nodes (one layer: a few 10⁻⁷ K).
 //! - The currents are the barotropic gyres of ticket M4-04: no overturning,
 //!   no Ekman heat transport, no equatorial upwelling or cold tongue. The
@@ -624,8 +628,9 @@ use kuniumi_world::PlanetParams;
 use super::circulation::Circulation;
 use super::energy_balance::{
     self, BALANCE_SOLVER_TOLERANCE, ENTHALPY_ITERATIONS, EnergyBalance, EnergyBalanceParams,
-    FrozenSeas, FrozenSeasons, FrozenStep, MAX_YEARS, PERIODIC_TOLERANCE_K, Piece, Seasons,
-    Temperature, WARM_START_ITERATIONS, balance_step, largest_difference_k, run_partial_years,
+    FrozenSeas, FrozenSeasons, FrozenStep, MAX_YEARS, PERIODIC_TOLERANCE_K, PartialYearsHistory,
+    Piece, Seasons, Temperature, WARM_START_ITERATIONS, balance_step, largest_difference_k,
+    run_partial_years,
 };
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{OceanCurrents, OceanParams, WindStress, monthly_wind_stress};
@@ -2243,8 +2248,9 @@ impl Seasons for SeaSurfaceModel {
         record: (&[Vec<f64>], &[f64]),
         next: &mut [f64],
         insolation_w_m2: &[Vec<f64>; MONTHS],
+        history: &mut PartialYearsHistory,
     ) -> u32 {
-        run_partial_years(self, annual, record, next, insolation_w_m2)
+        run_partial_years(self, annual, record, next, insolation_w_m2, history)
     }
 }
 
