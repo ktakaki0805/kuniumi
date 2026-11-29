@@ -2,7 +2,7 @@
 
 - Status: draft
 - Milestone: M4
-- Depends on: M4-40
+- Depends on: M4-43
 - Crates: kuniumi-sim (stages/climate: circulation, sea_surface)
 - Design: 気候モデル / 構成要素
 - Decisions: none

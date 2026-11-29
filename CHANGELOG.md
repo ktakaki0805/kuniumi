@@ -702,7 +702,9 @@ section: every change after which an existing seed produces a different world
   1.6–1.7 PW in the coupled loop with the option (observed about 1.5–2 PW)
   and the equator of the large ocean becomes a cold band 4–5 K colder than
   its 5–10°; the Climate stage takes it with `A` and `D` fitted again in
-  M4-40, and the warm pool needs the equatorial easterlies of M4-41.
+  M4-43, after M4-42 makes it settle on the hot, fast water worlds of the
+  bounds tests (M4-40), and the warm pool needs the equatorial easterlies
+  of M4-41.
 
 ### Changed
 

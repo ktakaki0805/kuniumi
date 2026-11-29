@@ -160,8 +160,10 @@ parallel with later milestones.
 | [M4-38](M4-38-mixed-layer-frozen-seas.md) | The frozen seas of the mixed layer on thin, fast and cold planets | M4-37 |
 | [M4-39](M4-39-partial-years-safeguard.md) | Partial years that do not settle | M4-38 |
 | [M4-36](M4-36-cold-tongue.md) | The cold tongue: Ekman overturning and equatorial upwelling | M4-37 |
-| [M4-40](M4-40-climate-stage-overturning.md) | The Climate stage with the Ekman overturning | M4-36 |
-| [M4-41](M4-41-warm-pool.md) | The warm pool: equatorial easterlies and a tilted thermocline | M4-40 |
+| [M4-40](M4-40-climate-stage-overturning.md) | The Ekman overturning in the Climate stage: the fit and the bounds planets | M4-36 |
+| [M4-42](M4-42-overturning-water-worlds.md) | The Ekman overturning on the hot, fast water worlds | M4-36 |
+| [M4-43](M4-43-climate-stage-ekman-overturning.md) | The Climate stage with the Ekman overturning | M4-42 |
+| [M4-41](M4-41-warm-pool.md) | The warm pool: equatorial easterlies and a tilted thermocline | M4-43 |
 | [M4-13](M4-13-latent-heat.md) | Latent heat: evaporation paid by the energy balance | M4-06 |
 | [M4-18](M4-18-climate-maps.md) | Climate maps on shared scales | M4-07 |
 | [M4-08](M4-08-earth-calibration.md) | Earth calibration harness | M4-07 |

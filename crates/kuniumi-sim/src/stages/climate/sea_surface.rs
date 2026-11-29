@@ -510,7 +510,9 @@
 //! (Ticket M4-36; an option of the sea surface,
 //! [`SeaSurfaceParams::ekman_overturning`], off in
 //! [`SeaSurfaceParams::earth`] until the Climate stage takes it, ticket
-//! M4-40.) The currents of ticket M4-04 are barotropic: across a latitude
+//! M4-43, once ticket M4-42 has made it settle on the hot, fast water
+//! worlds, below, "Limitations".) The currents of ticket M4-04 are
+//! barotropic: across a latitude
 //! their transport sums to zero, and the heat they carry comes only from
 //! the east–west contrasts of the sea surface, 0.1–0.3 PW in the tropics,
 //! where the ocean carries about 1.5–2 PW northwards at 10–25° N (K. E.
@@ -616,10 +618,11 @@
 //! carrying part of the heat that `D` stood for: the coupled state is at
 //! 288.85 K with a `P₂` coefficient of −22.73 K and its worst 10° band
 //! 8.23 K from North & Coakley's fit (287.99 K, −28.01 K, 4.16 K); ticket
-//! M4-40 fits `A` and `D` again (the probes of ticket M4-36: about
-//! 203.0 W/m² and 0.40 W m⁻² K⁻¹, the coupled loop then taking about 45
-//! years). On 10,000 cells the deep ocean's heat reaches about 10 W/m² over
-//! the planet in a sub-step, every sub-step's budget closing within
+//! M4-43 fits `A` and `D` again (the prototype of ticket M4-40: `A` =
+//! 203.0 W/m² and `D⊕` = 0.400 W m⁻² K⁻¹ give 288.03 K, −27.98 K and
+//! every band within 4.70 K, the coupled loop then taking 56 years). On
+//! 10,000 cells the deep ocean's heat reaches about 10 W/m² over the
+//! planet in a sub-step, every sub-step's budget closing within
 //! 10⁻⁶ W/m². A year costs what it did, the months' operators being quickly
 //! assembled: from the warm start 6.97 s on 40,000 cells (7.02 s) and
 //! 1.15 s on 10,000 (1.28 s), the periodic state 103.7 s in 17 years
@@ -751,6 +754,25 @@
 //!   30 % at single cells at 15–60°, the total upwelling 309 against
 //!   331 Sv on 10,000 cells and 329 against 337 Sv on 40,000), the speckle
 //!   of its maps.
+//! - With the Ekman overturning the coupled loop of [`super::coupling`]
+//!   does not settle on most of the water worlds of 8-hour days under
+//!   2,500 W/m² among the corners of the bounds tests (`lib.rs`), and on
+//!   one of them it panics (the prototype of ticket M4-40: 1,000 cells, `A`
+//!   and `D` fitted on Earth's coupled state with the option; follow-up
+//!   M4-42). The overturning upwells hundreds to thousands of sverdrups
+//!   there (corner 112, 1,500 km and 10 bar: 306 to 2,034 Sv summed over
+//!   its 1,000 cells, where Earth's coupled state on the same grid has
+//!   about 100 Sv), `T_sub` cools it towards `T_fz` (above) on oceans of
+//!   about 400 K, and the circulation's thermal highs and lows of those
+//!   contrasts move the upwelling: 10, 9 and 7 of those corners at seeds
+//!   1, 2 and 3 are not periodic after [`MAX_YEARS`], most changing by 3 to
+//!   239 K in their last year. Corner 120 (1,500 km, a 10-year orbit, 10 bar) panics at
+//!   each seed, where the advection of its sub-steps dominates their
+//!   storage: at seed 3 BiCGSTAB stops unconverged after its
+//!   [`SOLVER_MAX_ITERATIONS`] and nothing catches it (the months reach
+//!   −10⁵ K and the circulation refuses them), at seeds 1 and 2 a coarse
+//!   level of a sub-step's multigrid loses its positive diagonal. Without
+//!   the option every planet of the bounds tests settles.
 //! - The whole wind-driven layer carries the surface temperature, which
 //!   over-states the heat of water that cools with depth; the gyres of
 //!   ticket M4-04 are weak (about 13 Sv against 30–50 Sv observed).
@@ -830,7 +852,7 @@ pub struct SeaSurfaceParams {
     /// ([`SeaSurfaceModel::with_overturning`]); otherwise the coastal
     /// upwelling of ticket M4-05 ([`SeaSurfaceModel::new`]). False in
     /// [`earth`](Self::earth) until the Climate stage takes it (ticket
-    /// M4-40).
+    /// M4-43, after ticket M4-42).
     pub ekman_overturning: bool,
 }
 
