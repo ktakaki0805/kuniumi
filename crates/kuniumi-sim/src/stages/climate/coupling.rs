@@ -71,8 +71,9 @@
 //! returned are those of the last year, made from the temperatures that
 //! drove it (the year before's, or their relaxation), which differ from
 //! the last year's by at most the tolerance. Until the loop oscillates
-//! the coupling is not damped: the temperatures that drive the
-//! circulation are the year before's own.
+//! (or, with the Ekman overturning, stalls; "Relaxation") the coupling is
+//! not damped: the temperatures that drive the circulation are the year
+//! before's own.
 //!
 //! # The drive
 //!
@@ -220,6 +221,60 @@
 //! 2 (the prototype of ticket M4-44), so the loops without the overturning
 //! and every world of the Climate stage, which does not take it yet
 //! (ticket M4-49), are those before, bit for bit.
+//!
+//! **The stall** (ticket M4-48). With the Ekman overturning the loop of
+//! many Earth-parameter worlds neither settles nor oscillates: its
+//! equatorial ocean and the circulation's thermal anomaly drive each other
+//! (a warm anomaly makes a low whose winds, down the pressure gradient near
+//! the equator, weaken the easterly stress and the equatorial Ekman
+//! divergence that cool it: the Bjerknes feedback, J. Bjerknes 1969,
+//! "Atmospheric teleconnections from the equatorial Pacific", Mon. Wea.
+//! Rev. 97, 163–172), so that from one year to the next anomalies of up to
+//! about 9 K over thousands of kilometres trade places along the equator,
+//! the residual's area-weighted inner product with the year before's stays
+//! positive (no reversal) and its largest value stays at 7–12 K (the
+//! world of seed 1 made on 160,000 cells; on the 10,000-cell worlds of
+//! other seeds the last year's change is 4.6–17.7 K): the
+//! sea-surface temperature mode of an ocean whose currents and winds follow
+//! its temperatures at once (J. D. Neelin 1991, "The slow sea surface
+//! temperature mode and the fast-wave limit", J. Atmos. Sci. 48, 584–606),
+//! which with the annual cycle becomes chaotic in intermediate coupled
+//! models (F.-F. Jin, J. D. Neelin & M. Ghil 1994, "El Niño on the devil's
+//! staircase: annual subharmonic steps to chaos", Science 264, 70–72; E.
+//! Tziperman, L. Stone, M. A. Cane & H. Jarosh 1994, "El Niño chaos:
+//! overlapping of resonances between the seasonal cycle and the Pacific
+//! ocean–atmosphere oscillator", Science 264, 72–74). Others fall by about
+//! 0.9 a year, a slow mode. So with the overturning the loop is relaxed,
+//! and accelerated, also from the year after it *stalls*: a year `y` whose
+//! largest residual exceeds `STALL_FRACTION` (1/2) times that of
+//! `STALL_YEARS` (3) years before, `R_y > ½ R_{y−3}` (`stalls`, the
+//! residuals of every year from the second), a loop that falls by less than
+//! `2^{−1/3}` ≈ 0.79 a year or not at all. Its fixed points are the loop's,
+//! so it settles where the loop's own years would (on Earth's 10,000- and
+//! 40,000-cell worlds of seed 1 the same state to every digit printed, in
+//! 22 and 28 years instead of 46 and 56). Where the loop's own years are
+//! chaotic it reaches the periodic state, unstable as it is, that the
+//! design asks for (計算の流れ: "年ごとの差が十分小さくなるまで"), the
+//! climatology of a year that repeats, as the moisture's Newton–Krylov
+//! step does (ticket M4-23): on the world of seed 1 made on 160,000 cells,
+//! resampled to 40,000, the mean of 60 of its chaotic years lies 0.56 K RMS
+//! from the periodic state over the ocean (0.97 K within 10° of the
+//! equator, where the years vary by 3.6 K RMS), its cold tongue a little
+//! broader and less deep (the ticket's prototype). A loop that has settled
+//! once (the year of its final extrapolation, "The loop", step 4) no longer
+//! stalls, for good, where the oscillation's test resumes once the years
+//! after an extrapolation have passed; and unlike that test the stall
+//! compares the residuals across the years after an ordinary extrapolation
+//! of the year's change (ticket M4-29). The loops that halve their residual
+//! within three years, as most of the bounds planets, are those before, bit
+//! for bit; a loop near its tolerance may stall where an extrapolation
+//! lifts its residual (Earth's 1,000-cell loop of seed 3 on the Ekman
+//! transport of ticket M4-44, `r_E` on every grid: in year 18, settling in
+//! the same 20 years). It acts with the overturning only, and not with `β`
+//! = 1 (`Control`). On that transport, which is not the model's since
+//! ticket M4-45, corner 115 of the bounds tests at seed 3 no longer settles
+//! with the stall (11.4 K after 100 years, accelerated from year 6; 66 years
+//! before), while on the model's it settles in 31 (29 before).
 //!
 //! The relaxation alone did not settle a planet whose thermal equator, then
 //! the warmest latitude, jumped between two latitudes from one year to the
@@ -376,10 +431,33 @@
 //! on 10,000 cells 7 of the 11 hot water worlds settle at seed 3 (4
 //! without it), but corner 122, which settled without it, did not end within
 //! 30 minutes (ticket M4-46; a scratch scan of the ticket). Earth's own
-//! loop with the overturning and M4-40's `A` and `D` settles in 46 and 56
-//! years on 10,000 and 40,000 cells, never relaxed, but on 160,000 changes
+//! loop with the overturning and M4-40's `A` and `D` settled in 46 and 56
+//! years on 10,000 and 40,000 cells, never relaxed, but on 160,000 changed
 //! by 15–26 K a year from its third year to its hundredth, never relaxed
-//! (ticket M4-43; follow-up M4-48).
+//! (ticket M4-43). The world of seed 1 is made on each grid, by its plate
+//! tectonics, and it was that world, not the grid: resampled to 40,000
+//! cells by the nearest cell it did not settle either (21.4 K after 100
+//! years), and the 40,000-cell world resampled to 160,000 cells settled as
+//! on 40,000; on 10,000 cells 8 of the Earth-parameter worlds of seeds 1 to
+//! 16 did not settle (6 changing by 4.6–17.7 K in their last year, 2
+//! falling by about 0.92 a year), all 16 in 18–22 years without the
+//! overturning. About three quarters of their change lay in the open
+//! ocean within 10° of the equator; with the circulation's thermal anomaly
+//! held the loop settled, with its zonal fit and thermal equator held it
+//! did not ("Relaxation", "The stall"). Since the stall (ticket M4-48)
+//! the world of seed 1 settles in 22, 28, 28, 39 and 34 years on 10,000,
+//! 40,000, 80,000, 160,000 and 650,000 cells, accelerated from years 12,
+//! 11, 12, 7 and 8, and each of the 10,000-cell worlds of seeds 1 to 16 in
+//! 22 to 30 years; with the stage's `A` and `D` Earth's 10,000-cell worlds
+//! of seeds 1 to 16 in 19 to 30 years (19 to 60 before), Earth's 40,000-cell
+//! loop the same bit for bit (23 years, it does not stall); the bounds
+//! planets at seeds 1 to 3 all settle, 117 to 124 of the 135 a seed the
+//! same bit for bit, in 1,414, 1,408 and 1,397 years summed with M4-40's
+//! `A` and `D` and 1,424, 1,374 and 1,359 with the stage's (1,591, 1,458
+//! and 1,433 and 1,558, 1,425 and 1,415 before), the slowest corner 113 at
+//! seed 2 with M4-40's (74 years, 30 before), corner 48 in 31 to 33 years
+//! instead of 71 to 79; without the overturning every loop is the same bit
+//! for bit (scratch scans of the ticket).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!
@@ -498,7 +576,8 @@ pub struct Coupled {
     pub sea_surface: SeaSurface,
     /// The first year whose circulation was driven by relaxed temperatures
     /// (module documentation, "Relaxation"); none where the loop did not
-    /// oscillate, as on Earth.
+    /// oscillate, as on Earth, nor, with the Ekman overturning, stall
+    /// (ticket M4-48).
     pub relaxed_from_year: Option<u32>,
     /// The monthly sea-level air temperature of the year of `sea_surface`
     /// (K, each month and cell; module documentation, "The drive"; ticket
@@ -569,8 +648,9 @@ pub(crate) struct Control {
     /// With the Ekman overturning, the deep water of the year before's
     /// coldest annual-mean water ([`super::sea_surface`], "The deep water")
     /// and Anderson's acceleration of the relaxed loop (module documentation,
-    /// "Relaxation"; ticket M4-44), and the deep water's residual in the
-    /// stopping test (ticket M4-45), as in [`coupled_sea_surface`]; false
+    /// "Relaxation"; ticket M4-44), the deep water's residual in the
+    /// stopping test (ticket M4-45) and the relaxation of a loop that stalls
+    /// (ticket M4-48), as in [`coupled_sea_surface`]; false
     /// keeps the deep water at `T_fz` and the relaxation by `β`, with the sea
     /// surface's [`SeaSurfaceParams::ekman_layer_spacings`] 0 (ticket M4-45)
     /// the loop of ticket M4-42 bit for bit. Without the overturning it
@@ -590,6 +670,27 @@ pub(crate) fn oscillates(
     reversed_before: bool,
 ) -> bool {
     residual_k > previous_k && (reversed || reversed_before)
+}
+
+/// The years over which the coupled loop with the Ekman overturning must
+/// halve its largest residual not to stall (module documentation,
+/// "Relaxation"; ticket M4-48): 3.
+pub(crate) const STALL_YEARS: usize = 3;
+
+/// The fraction of its largest residual of [`STALL_YEARS`] years before
+/// above which the coupled loop with the Ekman overturning stalls: 1/2, so
+/// that a loop whose residual falls by less than `2^{−1/3}` ≈ 0.79 a year,
+/// or not at all, stalls (ticket M4-48).
+pub(crate) const STALL_FRACTION: f64 = 0.5;
+
+/// Whether the coupled loop stalls in its last year (module documentation,
+/// "Relaxation"; ticket M4-48): `residuals_k` holds the largest residuals
+/// of its years from the second on (K), oldest first, and the last exceeds
+/// [`STALL_FRACTION`] times the one [`STALL_YEARS`] years before it; false
+/// with fewer than `STALL_YEARS + 1` of them.
+pub(crate) fn stalls(residuals_k: &[f64]) -> bool {
+    let n = residuals_k.len();
+    n > STALL_YEARS && residuals_k[n - 1] > STALL_FRACTION * residuals_k[n - 1 - STALL_YEARS]
 }
 
 /// Whether a year settles (module documentation, "The loop", step 4): its
@@ -708,6 +809,10 @@ pub(crate) fn coupled_run(
     // Until then: the residual of the year before (`T − D`), its largest
     // value and whether it had reversed.
     let mut last_residual: Option<([Vec<f64>; MONTHS], f64, bool)> = None;
+    // With the Ekman overturning, the largest residuals of the last years
+    // from the second, for the stall (module documentation, "Relaxation";
+    // ticket M4-48).
+    let mut stall_residuals: Vec<f64> = Vec::with_capacity(STALL_YEARS + 1);
     let mut years = 0;
     loop {
         years += 1;
@@ -905,6 +1010,25 @@ pub(crate) fn coupled_run(
                         *reversed_before = reversed;
                     }
                 }
+            }
+        }
+        // The stall (ticket M4-48): with the overturning a loop whose
+        // largest residual has not halved in `STALL_YEARS` years is relaxed,
+        // and so accelerated, from the next year, as one that oscillates
+        // (module documentation, "Relaxation").
+        // A loop that has settled once (a year that took or refused the
+        // final extrapolation, this year or before) no longer stalls, for
+        // good (the oscillation's test resumes after the years of an
+        // extrapolation); the stall does compare the residuals across the
+        // years after an ordinary extrapolation, which that test leaves out.
+        if overturning && years > 1 && settled.is_none() {
+            if stall_residuals.len() > STALL_YEARS {
+                stall_residuals.remove(0);
+            }
+            stall_residuals.push(residual_k);
+            if relaxed_from_year.is_none() && relaxation < 1.0 && stalls(&stall_residuals) {
+                relaxed_from_year = Some(years + 1);
+                last_residual = None;
             }
         }
         let mut next = relaxed_from_year.map(|_| {

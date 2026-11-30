@@ -536,8 +536,9 @@
 //! [`SeaSurfaceParams::earth`] until the Climate stage takes it, ticket
 //! M4-49, once tickets M4-44 and M4-45 have made it settle on the hot, fast
 //! water worlds, whose solves ticket M4-42 keeps finite, and ticket M4-48
-//! makes Earth's own loop settle on finer grids (ticket M4-43's finding),
-//! below, "The deep water" and "Limitations".)
+//! makes Earth's own loop settle on the worlds where it did not (ticket
+//! M4-43's finding on 160,000 cells), below, "The deep water" and
+//! "Limitations".)
 //! The currents of ticket M4-04 are barotropic: across a latitude
 //! their transport sums to zero, and the heat they carry comes only from
 //! the east–west contrasts of the sea surface, 0.1–0.3 PW in the tropics,
@@ -892,12 +893,22 @@
 //!   0.1 bar, frozen seas), 0.75 and 0.46 K from settling without it, swing
 //!   by about 117 K a year, never relaxed (follow-up M4-46). Earth's own
 //!   loop with the overturning (M4-40's `A` and `D`, the stage's sea
-//!   surface with the option) settles in 46 and 56 years on 10,000 and
-//!   40,000 cells but is not periodic after [`MAX_YEARS`] on 160,000: it
-//!   changes by 15–26 K a year from its third year to its hundredth, its
-//!   residual never reversing, so never relaxed, while it upwells 456–524 Sv
-//!   (182 Sv on 40,000 cells; ticket M4-43, follow-up M4-48, before the
-//!   Climate stage takes the overturning in ticket M4-49).
+//!   surface with the option) settled in 46 and 56 years on 10,000 and
+//!   40,000 cells but was not periodic after [`MAX_YEARS`] on 160,000,
+//!   changing by 15–26 K a year (ticket M4-43): not a property of the fine
+//!   grid but of that world, whose equatorial ocean and the circulation's
+//!   thermal anomaly drive each other chaotically (the world of seed 1 is
+//!   made on each grid; resampled to 40,000 cells it does not settle
+//!   either), as half of the Earth-parameter worlds of seeds 1 to 16 on
+//!   10,000 cells did not; since ticket M4-48 such a loop is accelerated
+//!   once it stalls ([`super::coupling`], "Relaxation") and settles (the
+//!   world of seed 1 in 22, 28, 28, 39 and 34 years on 10,000, 40,000,
+//!   80,000, 160,000 and 650,000 cells). On the worlds of other seeds the
+//!   overturning is stronger than on the calibration world: 1.4–4.2 PW
+//!   northwards at 10–20° N on the 10,000-cell worlds of seeds 1 to 16,
+//!   seed 1's 1.4–1.5 PW the least, 2.8–4.3 PW on the 160,000- and
+//!   650,000-cell worlds of seed 1, their large oceans' equators at about
+//!   13 °C (follow-up M4-50).
 //!   Where the grid does not resolve the equatorial frictional layer the
 //!   friction weakens the equatorial upwelling (above). Without it the
 //!   overturning upwells hundreds to thousands of sverdrups on those

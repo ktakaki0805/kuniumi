@@ -1521,6 +1521,22 @@ section: every change after which an existing seed produces a different world
   friction), but corner 122, which settles without it, did not end within
   30 minutes, and corners 57 and 59 swing by about 117 K a year. Without the
   overturning nothing changes.
+- M4-48: with the Ekman overturning the coupled loop is relaxed, and so
+  accelerated, also from the year after it stalls, a year whose largest
+  residual exceeds half that of three years before (`STALL_YEARS`,
+  `STALL_FRACTION`, `stalls`; `coupling`, "Relaxation"), besides M4-20's
+  oscillation. Earth's loop with the overturning did not settle on the
+  160,000-cell world of seed 1 (M4-43), nor on half of the 10,000-cell
+  worlds of seeds 1 to 16: not because of the grid but of those worlds,
+  whose equatorial sea surface and the circulation's thermal anomaly drive
+  each other chaotically (the Bjerknes feedback), the residual never
+  reversing. With M4-40's `A` and `D` the world of seed 1 now settles in 22,
+  28, 28, 39 and 34 years on 10,000, 40,000, 80,000, 160,000 and 650,000
+  cells (46 and 56 years on 10,000 and 40,000 before, the same state), and
+  every 10,000-cell world of seeds 1 to 16 in 22 to 30 years; every planet
+  of the bounds tests still settles at seeds 1 to 3, those whose residual
+  halves within three years the same bit for bit. The stage does not take
+  the overturning yet (M4-49), so no world changes.
 
 ### Removed
 
