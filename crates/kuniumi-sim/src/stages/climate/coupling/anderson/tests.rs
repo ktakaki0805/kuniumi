@@ -107,6 +107,38 @@ fn a_step_out_of_range_is_refused() {
 }
 
 #[test]
+fn a_step_at_twice_the_largest_value_is_refused() {
+    // Ticket M4-45: the step is bounded from above too. One value with
+    // `G(x) = 0.999 x + 10` (fixed point 10,000 K): from 300 K, f = 9.7, the
+    // relaxation to 304.85; at 304.85, f = 9.69515, and the secant of a line
+    // has its root at the fixed point itself, 10,000 K, at least twice the
+    // largest value of the iterate and its image (314.545 K): refused, the
+    // history cleared and the relaxation 304.85 + 0.5 · 9.69515 taken. With
+    // the fixed point at 500 K (`G(x) = 0.9 x + 50`) the same two steps
+    // reach it, below twice 329 K: accepted (within 10⁻⁷ K: the 10⁻¹⁰ on the
+    // normal equations' diagonal leaves about 2 × 10⁻⁸ K of the 190 K step).
+    let g = |x: f64| 0.999 * x + 10.0;
+    let mut anderson = Anderson::coupled_loop();
+    let w = [1.0];
+    let (x1, s1) = anderson.next(&[300.0], &[g(300.0)], &w);
+    assert_eq!(s1, AndersonStep::Relaxed);
+    let x1 = x1[0];
+    assert_eq!(x1.to_bits(), (300.0 + 0.5 * (g(300.0) - 300.0)).to_bits());
+    let (x2, s2) = anderson.next(&[x1], &[g(x1)], &w);
+    println!("{x1} then {x2:?}, {s2:?}");
+    assert_eq!(s2, AndersonStep::Refused);
+    assert_eq!(x2, vec![x1 + 0.5 * (g(x1) - x1)]);
+
+    let g = |x: f64| 0.9 * x + 50.0;
+    let mut anderson = Anderson::coupled_loop();
+    let (x1, _) = anderson.next(&[300.0], &[g(300.0)], &w);
+    let (x2, s2) = anderson.next(&x1, &[g(x1[0])], &w);
+    println!("{x1:?} then {x2:?}, {s2:?}");
+    assert_eq!(s2, AndersonStep::Accelerated(1));
+    assert!((x2[0] - 500.0).abs() <= 1e-7);
+}
+
+#[test]
 fn a_vanishing_pivot_is_refused() {
     // Two equal residuals: the difference is 0, the normal equations'
     // pivot vanishes, and the step is the relaxation 1.5 + 0.5 · 1.
@@ -123,18 +155,20 @@ fn the_weights_choose_the_least_squares() {
     // Two values whose residuals move along different lines: with the
     // weight on the first, the step is the first's secant root; with it on
     // the second, the second's. From x = (1, 1) with f = (1, 1) to x =
-    // (1.5, 1.5) with f = (0.5, 0.9): one difference Δf = (−0.5, −0.1), Δx
-    // = (0.5, 0.5); γ = Σ w Δf f / Σ w Δf², −1 or −9, and the step x + β f
-    // − γ (Δx + β Δf) by hand: (2, 2.4), whose first value is the root of
-    // the first secant, or (4, 6), the second's.
-    for (weights, gamma) in [([1.0, 1e-12], 0.5 / -0.5), ([1e-12, 1.0], 0.9 / -0.1)] {
+    // (1.5, 1.5) with f = (0.5, 0.7): one difference Δf = (−0.5, −0.3), Δx
+    // = (0.5, 0.5); γ = Σ w Δf f / Σ w Δf², −1 or −7/3, and the step x + β f
+    // − γ (Δx + β Δf) by hand: (2, 2.2), whose first value is the root of
+    // the first secant, or (2.3333, 2.6667), the second's (below twice the
+    // largest value, 2.2, which ticket M4-45 refuses; before it the second
+    // line was f = 0.9, whose root 6 it now refuses).
+    for (weights, gamma) in [([1.0, 1e-12], 0.5 / -0.5), ([1e-12, 1.0], 0.7 / -0.3)] {
         let mut anderson = Anderson::new(5, 0.5, 1e9, 0.2);
         anderson.next(&[1.0, 1.0], &[2.0, 2.0], &weights);
-        let (x, step) = anderson.next(&[1.5, 1.5], &[2.0, 2.4], &weights);
+        let (x, step) = anderson.next(&[1.5, 1.5], &[2.0, 2.2], &weights);
         assert_eq!(step, AndersonStep::Accelerated(1));
         let expected = [
             1.5 + 0.5 * 0.5 - gamma * (0.5 + 0.5 * -0.5),
-            1.5 + 0.5 * 0.9 - gamma * (0.5 + 0.5 * -0.1),
+            1.5 + 0.5 * 0.7 - gamma * (0.5 + 0.5 * -0.3),
         ];
         println!("{weights:?}: {x:?} against {expected:?}");
         for (a, b) in x.iter().zip(&expected) {

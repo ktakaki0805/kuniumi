@@ -166,6 +166,7 @@ parallel with later milestones.
 | [M4-45](M4-45-overturning-planets-left.md) | The Ekman overturning on the hot, fast water worlds: the planets left | M4-44 |
 | [M4-43](M4-43-climate-stage-ekman-overturning.md) | The Climate stage with the Ekman overturning | M4-45 |
 | [M4-41](M4-41-warm-pool.md) | The warm pool: equatorial easterlies and a tilted thermocline | M4-43 |
+| [M4-46](M4-46-overturning-fine-grids.md) | The Ekman overturning on the hot, fast water worlds: finer grids | M4-45 |
 | [M4-13](M4-13-latent-heat.md) | Latent heat: evaporation paid by the energy balance | M4-06 |
 | [M4-18](M4-18-climate-maps.md) | Climate maps on shared scales | M4-07 |
 | [M4-08](M4-08-earth-calibration.md) | Earth calibration harness | M4-07 |

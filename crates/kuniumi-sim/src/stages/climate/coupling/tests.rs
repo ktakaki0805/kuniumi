@@ -50,6 +50,15 @@
 //! `earth_s_loop_with_the_overturning_keeps_the_freezing_point` (criterion
 //! 2); the acceleration's own tests in `anderson`.
 //!
+//! The friction of the grid and the guards (ticket M4-45):
+//! `the_planets_left_settle_with_the_friction_of_the_grid` (criterion 1),
+//! `earth_s_loop_with_the_overturning_keeps_the_freezing_point` (criterion
+//! 2, its hash recorded again), `the_loop_settles_only_with_the_deep_water_s_own_residual`
+//! (criterion 4), the solver fallbacks' and the deep water's tests of
+//! tickets M4-42 and M4-44 on their own Ekman transport (criterion 5); the
+//! friction's own tests in `sea_surface::overturning`, the bounded step's in
+//! `anderson`.
+//!
 //! The Earth tests use the shared runs of
 //! [`crate::stages::climate::test_worlds`]: 40,000 cells in release builds
 //! (the world of the calibrations of tickets M4-02, M4-05 and M4-06),
@@ -1404,16 +1413,50 @@ const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x59F5_9DA0_437B_7264;
 /// overturning of ticket M4-36 on the 1,000 cells of the bounds tests at
 /// seed `seed`, for at most `max_years`, with the stage's `A` and `D`, as
 /// before ticket M4-44 (the deep water at `T_fz`, the relaxation by `β`:
-/// `Control::stabilised` off).
+/// `Control::stabilised` off) and ticket M4-45 (the Ekman transport's
+/// friction `r_E` on every grid: `ekman_layer_spacings` 0): the loop of
+/// ticket M4-42, bit for bit.
 fn overturning_corner_run(corner: u32, seed: u64, max_years: u32) -> Coupled {
-    overturning_run(&bounds_corner(corner), seed, max_years, false)
+    overturning_run_with(
+        &bounds_corner(corner),
+        seed,
+        max_years,
+        false,
+        &without_friction(),
+    )
 }
 
 /// The coupled loop of the planet `params` with the Ekman overturning on
 /// the 1,000 cells of the bounds tests at seed `seed`, for at most
-/// `max_years`, with the stage's `A` and `D`, and with the deep water and
-/// the acceleration of ticket M4-44 where `stabilised`.
+/// `max_years`, with the stage's `A` and `D` and the friction of the grid of
+/// ticket M4-45, and with the deep water and the acceleration of ticket
+/// M4-44 where `stabilised`.
 fn overturning_run(params: &PlanetParams, seed: u64, max_years: u32, stabilised: bool) -> Coupled {
+    let sea = SeaSurfaceParams {
+        ekman_overturning: true,
+        ..SeaSurfaceParams::earth()
+    };
+    overturning_run_with(params, seed, max_years, stabilised, &sea)
+}
+
+/// The sea surface's parameters with the overturning and the Ekman
+/// transport's friction `r_E` on every grid, as before ticket M4-45.
+fn without_friction() -> SeaSurfaceParams {
+    SeaSurfaceParams {
+        ekman_overturning: true,
+        ekman_layer_spacings: 0.0,
+        ..SeaSurfaceParams::earth()
+    }
+}
+
+/// [`overturning_run`] with the sea surface's parameters `sea`.
+fn overturning_run_with(
+    params: &PlanetParams,
+    seed: u64,
+    max_years: u32,
+    stabilised: bool,
+    sea: &SeaSurfaceParams,
+) -> Coupled {
     let params = params.clone();
     let settings = Settings {
         cells: 1_000,
@@ -1423,10 +1466,6 @@ fn overturning_run(params: &PlanetParams, seed: u64, max_years: u32, stabilised:
     let world = crate::generate_through_crust(&params, &settings, seed).expect("a partial world");
     let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
-    let sea = SeaSurfaceParams {
-        ekman_overturning: true,
-        ..SeaSurfaceParams::earth()
-    };
     let control = Control {
         tolerance_k: PERIODIC_TOLERANCE_K,
         max_years,
@@ -1440,7 +1479,7 @@ fn overturning_run(params: &PlanetParams, seed: u64, max_years: u32, stabilised:
         world.sea_level_m,
         &start,
         control,
-        &sea,
+        sea,
     )
 }
 
@@ -1556,10 +1595,15 @@ fn earth_s_loop_with_the_overturning_keeps_the_freezing_point() {
     // `T_fz` in every year and its loop, never relaxed, takes no
     // acceleration: on the 1,000 cells of the bounds tests at seed 3 with the
     // overturning and the stage's `A` and `D` it is the loop as before
-    // (`Control::stabilised` off) bit for bit, every field, and its state
-    // hash is that of `main`'s code at fb1a048 (the ticket's scratch probe of
-    // it: 20 years, 0xEB12_E423_6CE8_DC2B), so M4-36's criteria on Earth hold
-    // as measured there.
+    // (`Control::stabilised` off) bit for bit, every field. Its state hash
+    // is that of ticket M4-45's prototype with the friction of the grid
+    // (there 2.8 `r_E`; 18 years, 0xA5FF_2ECE_66BE_596B; recorded again
+    // with the ticket after its tests passed and its maps were viewed), and
+    // without the friction (`ekman_layer_spacings` 0, release builds) that
+    // of `main`'s code at fb1a048 before ticket M4-44 (that ticket's scratch
+    // probe: 20 years, 0xEB12_E423_6CE8_DC2B), so M4-36's criteria on Earth
+    // hold as measured there (on 10,000 and 40,000 cells the friction is
+    // `r_E` itself).
     let earth = PlanetParams::earth();
     let with = overturning_run(&earth, 3, MAX_YEARS, true);
     let before = overturning_run(&earth, 3, MAX_YEARS, false);
@@ -1575,7 +1619,16 @@ fn earth_s_loop_with_the_overturning_keeps_the_freezing_point() {
     assert_eq!(with.relaxed_from_year, None);
     assert!(with.sea_surface.temperature.converged);
     assert_eq!(with, before);
-    assert_eq!(state_hash(&with), 0xEB12_E423_6CE8_DC2B);
+    assert_eq!(state_hash(&with), 0xA5FF_2ECE_66BE_596B);
+    if !cfg!(debug_assertions) {
+        let without = overturning_run_with(&earth, 3, MAX_YEARS, true, &without_friction());
+        println!(
+            "without the friction: {} years, hash {:#018X}",
+            without.sea_surface.temperature.years,
+            state_hash(&without)
+        );
+        assert_eq!(state_hash(&without), 0xEB12_E423_6CE8_DC2B);
+    }
 }
 
 #[test]
@@ -1600,17 +1653,23 @@ fn the_hot_water_worlds_settle_with_their_deep_water() {
     // the coldest monthly mean instead, M4-40's variant, its deep water kept
     // falling and it did not settle, the ticket's prototype). Release builds
     // only (about 20 s in all); in debug builds the deep water of corner
-    // 120's first three years.
+    // 120's first three years. The Ekman transport of ticket M4-44, `r_E`
+    // on every grid (`ekman_layer_spacings` 0): with the friction of the
+    // grid of ticket M4-45 these planets settle at seed 3 in 76, 34, 47,
+    // 27, 31, 29, 25 and 49 years and orbit 0 at seed 2 in 47, corner 120
+    // relaxed from year 15 (that ticket's prototype;
+    // `the_planets_left_settle_with_the_friction_of_the_grid`).
     let freezing = SeaSurfaceParams::earth().freezing_temperature_k;
+    let sea = without_friction();
     if cfg!(debug_assertions) {
-        let c = overturning_run(&bounds_corner(120), 3, 3, true);
+        let c = overturning_run_with(&bounds_corner(120), 3, 3, true, &sea);
         check_finite(&c, (250.0, 650.0));
         println!("corner 120, 3 years: deep water {} K", c.deep_water_k);
         assert!(c.deep_water_k > freezing + 50.0);
         return;
     }
     for corner in [48, 50, 112, 113, 114, 115, 120, 122] {
-        let c = overturning_run(&bounds_corner(corner), 3, MAX_YEARS, true);
+        let c = overturning_run_with(&bounds_corner(corner), 3, MAX_YEARS, true, &sea);
         let years = assert_settled(&format!("corner {corner}"), &c, 70);
         println!(
             "corner {corner}: {years} years, deep water {:.3} K, relaxed {:?}",
@@ -1621,7 +1680,7 @@ fn the_hot_water_worlds_settle_with_their_deep_water() {
             assert_eq!(c.relaxed_from_year, None);
         }
     }
-    let c = overturning_run(&hottest_orbit(), 2, MAX_YEARS, true);
+    let c = overturning_run_with(&hottest_orbit(), 2, MAX_YEARS, true, &sea);
     let years = assert_settled("orbit 0", &c, 70);
     println!(
         "orbit 0 at seed 2: {years} years, deep water {} K, relaxed {:?}",
@@ -1631,4 +1690,68 @@ fn the_hot_water_worlds_settle_with_their_deep_water() {
         c.deep_water_k.to_bits(),
         MAX_SEA_LEVEL_TEMPERATURE_K.to_bits()
     );
+}
+
+// ---------------------------------------------------------------------------
+// The friction of the grid and the guards (ticket M4-45).
+
+#[test]
+fn the_loop_settles_only_with_the_deep_water_s_own_residual() {
+    // Ticket M4-45: with the Ekman overturning the loop settles when the
+    // year's change, its residual from the drive and the deep water's own
+    // residual (the deep water of the year's means against the one it ran
+    // with) are all within the tolerance; each alone above it keeps the loop
+    // going. Without the overturning the deep water's residual is 0.
+    let tol = PERIODIC_TOLERANCE_K;
+    assert!(year_settles(0.5 * tol, 0.5 * tol, 0.5 * tol, tol));
+    assert!(year_settles(tol, tol, tol, tol));
+    assert!(year_settles(0.5 * tol, 0.5 * tol, 0.0, tol));
+    assert!(!year_settles(2.0 * tol, 0.5 * tol, 0.0, tol));
+    assert!(!year_settles(0.5 * tol, 2.0 * tol, 0.0, tol));
+    assert!(!year_settles(0.5 * tol, 0.5 * tol, 2.0 * tol, tol));
+    assert!(!year_settles(f64::INFINITY, f64::INFINITY, 0.0, tol));
+}
+
+#[test]
+fn the_planets_left_settle_with_the_friction_of_the_grid() {
+    // Criterion 1, the committed test on the worst planets: the hot water
+    // worlds of 8-hour days that the deep water and the acceleration of
+    // ticket M4-44 left with the stage's `A` and `D` (on `main` at 265b3a2,
+    // the ticket's prototype: corners 112, 113, 115, 122 and 57 at seed 1
+    // changing by 0.28, 4.6, 4.6, 1.9 × 10⁻² and 0.10 K after their 100
+    // years, corner 112 at seed 2 by 1.1 × 10⁻² K). With the friction of the
+    // grid (the equatorial frictional layer of the overturning's Ekman
+    // transport at least one cell spacing wide on each side of the equator)
+    // each settles within `MAX_YEARS` (the prototype: in 41, 61, 31, 43, 9
+    // and 45 years), every value finite and its monthly sea-level
+    // temperatures within 150–650 K (corner 57's frozen seas reach 177 K),
+    // and the deep water of its last year's means within the tolerance of
+    // the one that year ran with (the stopping test's deep water residual,
+    // ticket M4-45).
+    // Release builds only (about 20 s in all); in debug builds three years
+    // of corner 112 at seed 1.
+    if cfg!(debug_assertions) {
+        let c = overturning_run(&bounds_corner(112), 1, 3, true);
+        check_finite(&c, (250.0, 650.0));
+        return;
+    }
+    for (corner, seed) in [(112, 1), (113, 1), (115, 1), (122, 1), (57, 1), (112, 2)] {
+        let c = overturning_run(&bounds_corner(corner), seed, MAX_YEARS, true);
+        let range = check_finite(&c, (150.0, 650.0));
+        let years = assert_settled(&format!("corner {corner} at seed {seed}"), &c, MAX_YEARS);
+        let means_deep_k = deep_water_temperature_k(
+            &SeaSurfaceParams::earth(),
+            &c.sea_surface.ocean,
+            &c.sea_surface.temperature.sea_level_k,
+        );
+        assert!(
+            (means_deep_k - c.deep_water_k).abs() <= PERIODIC_TOLERANCE_K,
+            "{means_deep_k} against {}",
+            c.deep_water_k
+        );
+        println!(
+            "corner {corner} at seed {seed}: {years} years, deep water {:.3} K, {range:?} K",
+            c.deep_water_k
+        );
+    }
 }

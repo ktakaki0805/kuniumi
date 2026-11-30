@@ -28,9 +28,10 @@
 //! history is cleared and the relaxation `x_k + β_r f_k` taken where the
 //! weighted sum of squares of `f_k` exceeds `ρ` times the iteration
 //! before's (a restart: the differences then describe another map); and
-//! where a pivot vanishes, or the step gives a value that is not finite or
-//! is below half the smallest value of `x_k` and `g_k` (temperatures stay
-//! positive), the history is cleared and the relaxation `x_k + β f_k`
+//! where a pivot vanishes, or the step gives a value that is not finite, is
+//! below half the smallest value of `x_k` and `g_k` (temperatures stay
+//! positive) or is at least [`ANDERSON_UPPER_FACTOR`] times their largest
+//! (ticket M4-45), the history is cleared and the relaxation `x_k + β f_k`
 //! taken.
 
 /// The depth `m` of the coupled loop's acceleration: 5 (ticket M4-44, the
@@ -47,6 +48,12 @@ pub(crate) const ANDERSON_RESTART_GROWTH: f64 = 2.0;
 /// `β_r`, the relaxation of a restart: 0.2.
 pub(crate) const ANDERSON_RESTART_MIXING: f64 = 0.2;
 
+/// The factor of the largest value of the iterate and its image at or
+/// above which a step is refused: 2 (ticket M4-45; in the scans of ticket
+/// M4-44's review every accepted step stayed within 2.9 % above the range of
+/// the year's drive and air temperatures).
+pub(crate) const ANDERSON_UPPER_FACTOR: f64 = 2.0;
+
 /// How an iteration of [`Anderson::next`] went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AndersonStep {
@@ -56,8 +63,10 @@ pub(crate) enum AndersonStep {
     Relaxed,
     /// The residual grew: the history cleared and `x + β_r f` taken.
     Restarted,
-    /// A pivot vanished or the step left the range: the history cleared and
-    /// `x + β f` taken.
+    /// A pivot vanished or the step left the range (above half the
+    /// smallest value of the iterate and its image, below
+    /// [`ANDERSON_UPPER_FACTOR`] times their largest): the history cleared
+    /// and `x + β f` taken.
     Refused,
 }
 
@@ -239,16 +248,22 @@ impl Anderson {
     }
 }
 
-/// Whether every value of `next` is finite and at least half the smallest
-/// value of `x` and `g`.
+/// Whether every value of `next` is finite, above half the smallest value
+/// of `x` and `g` and below [`ANDERSON_UPPER_FACTOR`] times their largest
+/// (ticket M4-45).
 fn in_range(next: &[f64], x: &[f64], g: &[f64]) -> bool {
     let mut lowest = f64::INFINITY;
+    let mut highest = f64::NEG_INFINITY;
     for &v in x.iter().chain(g) {
         if v < lowest {
             lowest = v;
         }
+        if v > highest {
+            highest = v;
+        }
     }
-    next.iter().all(|v| v.is_finite() && *v > 0.5 * lowest)
+    next.iter()
+        .all(|v| v.is_finite() && *v > 0.5 * lowest && *v < ANDERSON_UPPER_FACTOR * highest)
 }
 
 #[cfg(test)]

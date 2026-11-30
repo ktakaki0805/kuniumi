@@ -559,7 +559,9 @@
 //!
 //! - **The Ekman flux** of each edge between two ocean cells
 //!   ([`ekman_flux_m3_s`]): `F_ij = R ℓ_ij M̄ · n_ij`, with `M̄` the mean of
-//!   the two cells' Ekman transports (above, "The model") and `n_ij` the
+//!   the two cells' Ekman transports (above, "The model", with the friction
+//!   of the grid in place of `r_E`, below, "The friction of the grid";
+//!   ticket M4-45) and `n_ij` the
 //!   unit chord from `i` to `j`, perpendicular to their Voronoi edge; 0
 //!   through a coast. Each month has its own, from the month's stress.
 //! - **The surface layer's transport** through an edge is the currents'
@@ -697,6 +699,60 @@
 //! `T_sub(h)` of a thermocline that follows the zonal stress (ticket M4-41)
 //! is the other law the ticket considered.
 //!
+//! # The friction of the grid
+//!
+//! (Ticket M4-45, the owner's choice among the remedies measured in its
+//! refinement.) Zebiak & Cane's friction `r_E` makes the Ekman transport
+//! downwind where `|f| < r_E` (above, "The model"): within 2.3° of the
+//! equator on Earth, but within 0.76° on a planet of 8-hour days, where the
+//! 1,000 cells of the bounds tests lie 6.4° apart. Each cell's transport is
+//! its centre's, and the overturning's flux of an edge the mean of its two
+//! cells' (above, "The Ekman overturning"), so on such a grid the
+//! divergence of the cells near the equator depends on where their
+//! centres fall: on an 8-hour day the downwind transport of a cell 0.3°
+//! from the equator is 14 times that of one 3° away. The hot water worlds
+//! of 8-hour days among the corners of the bounds tests upwelled 1,700 to
+//! 3,700 Sv (corner 113 at seed 1; Earth on the same grid 92 Sv), single
+//! cells changing by up to 108 Sv from one year to the next, and their
+//! coupled loops did not settle (below, "Limitations"). So the overturning's
+//! transport ([`ekman_flux_m3_s`]) takes the friction of the grid
+//! ([`overturning_friction_rate_per_s`]),
+//!
+//! ```text
+//! r = max(r_E, 2Ω sin(s Δ)),   Δ = √(4π / n),   s = 1
+//! ```
+//!
+//! with `Δ` the mean spacing of the grid's `n` cells: the equatorial
+//! frictional layer `|f| < r` is at least `s` spacings wide on each side of
+//! the equator ([`SeaSurfaceParams::ekman_layer_spacings`]). A numerical
+//! friction where the grid cannot resolve the layer, as ocean models widen
+//! their frictional boundary layers to their grids (S. M. Griffies 2004,
+//! *Fundamentals of Ocean Climate Models*, Princeton University Press): it
+//! is `r_E` itself, bit for bit, wherever the grid resolves the layer, on
+//! Earth from 7,977 cells (so on the 10,000 and 40,000 cells of M4-36's
+//! criteria) and on 8-hour days from 71,435. The coastal upwelling of
+//! ticket M4-05 ([`coastal_upwelling_m3_s`], the Climate stage's sea surface
+//! without the overturning) keeps `r_E` on every grid.
+//!
+//! **Measured** (ticket M4-45, its prototype and the scans of the branch;
+//! the coupled loop of [`super::coupling`] with the deep water and the
+//! acceleration; 1,000 cells): every one of the 135 planets of the bounds
+//! tests settles at seeds 1 to 3 with the stage's `A` and `D` and with
+//! M4-40's fit (130, 134 and 135 without the friction), in about a fifth
+//! fewer years; at seeds 4 to 6 all but corner 49 at seed 4 with the
+//! stage's (7.3 × 10⁻² K after 100 years; it settles without the friction).
+//! Narrower layers (`s` = 0.32 to 0.75) leave some, wider ones (1.5, 2)
+//! settle seeds 4 to 6 too but reach Earth's 10,000 cells. Where the grid
+//! does not resolve the layer the friction spreads the equatorial upwelling
+//! over the cells next to the equator and weakens it: Earth on 1,000 cells
+//! (`r` = 2.8 `r_E`; seed 1, the stage's `A` and `D`) upwells 12 Sv within
+//! 5° of the equator instead of 32, its ocean carries 0.55, 0.70 and 0.78 PW
+//! northwards at 10°, 15° and 20° N instead of 1.07, 1.15 and 1.17 (40,000
+//! cells: 1.6 to 1.9 PW), and its large ocean's equator lies 0.87 K below
+//! its 5–10° N instead of 3.14 K; corner 112's upwelling, a ragged band of
+//! single cells many above 30 m/day on either side of the equator, becomes a
+//! narrower continuous band at the equator.
+//!
 //! # Calibration
 //!
 //! `D` of the energy balance alone stands for the heat carried by the
@@ -824,10 +880,20 @@
 //!   331 Sv on 10,000 cells and 329 against 337 Sv on 40,000), the speckle
 //!   of its maps.
 //! - With the Ekman overturning the coupled loop of [`super::coupling`]
-//!   does not settle on a few of the water worlds of 8-hour days under
+//!   did not settle on a few of the water worlds of 8-hour days under
 //!   2,500 W/m² among the corners of the bounds tests (`lib.rs`; 1,000
-//!   cells; follow-up M4-45). The overturning upwells hundreds to thousands
-//!   of sverdrups there (corner 112, 1,500 km and 10 bar: 306 to 2,034 Sv
+//!   cells) until the friction of the grid (above; ticket M4-45), with which
+//!   every planet of the bounds tests settles at seeds 1 to 3; on 10,000
+//!   cells at seed 3 7 of the 11 hot water worlds settle (corners 48, 50,
+//!   113–115, 120 and orbit 0; without it 115, 120, 122 and orbit 0), but
+//!   corner 122, settled in 23 years without it, did not end within the 30
+//!   minutes its run was given, and corners 57 and 59 (13,000 km, a 10-year orbit,
+//!   0.1 bar, frozen seas), 0.75 and 0.46 K from settling without it, swing
+//!   by about 117 K a year, never relaxed (follow-up M4-46).
+//!   Where the grid does not resolve the equatorial frictional layer the
+//!   friction weakens the equatorial upwelling (above). Without it the
+//!   overturning upwells hundreds to thousands of sverdrups on those
+//!   planets (corner 112, 1,500 km and 10 bar: 306 to 2,034 Sv
 //!   summed over its 1,000 cells, where Earth's coupled state on the same
 //!   grid has about 100 Sv), and the circulation's thermal highs and lows of
 //!   the contrasts it makes move the upwelling; each year's balance step
@@ -841,8 +907,9 @@
 //!   (above) and the loop's acceleration ([`super::coupling`], "Relaxation";
 //!   ticket M4-44) 5, 1 and 0: corners 112 (0.28 K), 113 (4.6 K), 115
 //!   (4.6 K), 122 (1.9 × 10⁻² K) and 57 (0.10 K) at seed 1 and 112
-//!   (1.1 × 10⁻² K) at seed 2. The advection of the sub-steps of corners 120
-//!   and 122 (1,500 km, a 10-year orbit, 10 bar) dominated their storage
+//!   (1.1 × 10⁻² K) at seed 2; with the friction of the grid none. The
+//!   advection of the sub-steps of corners 120 and 122 (1,500 km, a 10-year
+//!   orbit, 10 bar) dominated their storage
 //!   with `T_fz`: a few of their solves stopped unconverged after
 //!   [`SOLVER_MAX_ITERATIONS`] (2, 5 and 2 at seeds 1 to 3) and at seed 1 a
 //!   coarse level of a sub-step's multigrid lost its positive diagonal, of
@@ -937,11 +1004,25 @@ pub struct SeaSurfaceParams {
     /// [`earth`](Self::earth) until the Climate stage takes it (ticket
     /// M4-43, after tickets M4-42, M4-44 and M4-45).
     pub ekman_overturning: bool,
+    /// `s`, the least half-width of the equatorial frictional layer of the
+    /// Ekman overturning's transport in mean spacings of the grid's cells
+    /// (dimensionless, at least 0; module documentation, "The Ekman
+    /// overturning", "The friction of the grid"; ticket M4-45):
+    /// [`EKMAN_LAYER_SPACINGS`](Self::EKMAN_LAYER_SPACINGS) = 1 in
+    /// [`earth`](Self::earth); 0 keeps `r_E` on every grid. The coastal
+    /// upwelling of ticket M4-05 keeps `r_E` whatever it is.
+    pub ekman_layer_spacings: f64,
 }
 
 impl SeaSurfaceParams {
     /// `κ` (module documentation, "The model"): provisional.
     pub const UPWELLING_CONTRAST: f64 = 0.3;
+
+    /// `s` (module documentation, "The friction of the grid"): 1, the
+    /// smallest of the widths measured in ticket M4-45 with which every
+    /// planet of the bounds tests settles at seeds 1 to 3 (the owner's
+    /// choice), Earth's transport unchanged from 7,977 cells.
+    pub const EKMAN_LAYER_SPACINGS: f64 = 1.0;
 
     /// `r_E` (1/s): (2 days)⁻¹, Zebiak & Cane (1987).
     pub const EKMAN_FRICTION_RATE_PER_S: f64 = 1.0 / 172_800.0;
@@ -1000,6 +1081,7 @@ impl SeaSurfaceParams {
                 * EnergyBalanceParams::SEAWATER_SPECIFIC_HEAT_J_KG_K,
             air_sea_coupling_w_m2_k: Self::AIR_SEA_COUPLING_W_M2_K,
             ekman_overturning: false,
+            ekman_layer_spacings: Self::EKMAN_LAYER_SPACINGS,
         }
     }
 
@@ -1036,7 +1118,7 @@ impl SeaSurfaceParams {
     }
 
     /// Whether `κ` is in `[0, 1]`, `γ` positive (infinite for the single
-    /// layer) and the others finite and positive.
+    /// layer), `s` finite and at least 0 and the others finite and positive.
     fn is_valid(&self) -> bool {
         let positive = |x: f64| x > 0.0 && x.is_finite();
         (0.0..=1.0).contains(&self.upwelling_contrast)
@@ -1045,6 +1127,8 @@ impl SeaSurfaceParams {
             && positive(self.volumetric_heat_capacity_j_m3_k)
             // Written so that NaN fails.
             && self.air_sea_coupling_w_m2_k > 0.0
+            && self.ekman_layer_spacings >= 0.0
+            && self.ekman_layer_spacings.is_finite()
     }
 }
 
@@ -1098,7 +1182,20 @@ pub fn ekman_transport_m2_s(
     stress: &WindStress,
 ) -> (Vec<f64>, Vec<f64>) {
     check_inputs(params, ocean, grid, stress);
-    let r = params.ekman_friction_rate_per_s;
+    ekman_transport_with_friction_m2_s(params.ekman_friction_rate_per_s, ocean, grid, stress)
+}
+
+/// [`ekman_transport_m2_s`] with the friction `r` (1/s, positive) in place
+/// of `r_E`: `M = (r T − f k × T) / (r² + f²)`; the inputs checked by the
+/// caller ([`ekman_transport_m2_s`], or the overturning's
+/// [`ekman_flux_m3_s`] with its friction of the grid,
+/// [`overturning_friction_rate_per_s`]; ticket M4-45).
+fn ekman_transport_with_friction_m2_s(
+    r: f64,
+    ocean: &OceanParams,
+    grid: &SphereGrid,
+    stress: &WindStress,
+) -> (Vec<f64>, Vec<f64>) {
     let two_omega = 2.0 * ocean.rotation_rate_rad_s;
     let n = grid.len();
     let mut east_m2_s = Vec::with_capacity(n);
@@ -3188,7 +3285,10 @@ pub fn monthly_sea_surface_temperature(
 mod overturning;
 mod two_layer;
 
-pub use overturning::{deep_water_temperature_k, ekman_flux_m3_s, northward_heat_transport_w};
+pub use overturning::{
+    deep_water_temperature_k, ekman_flux_m3_s, northward_heat_transport_w,
+    overturning_friction_rate_per_s,
+};
 
 #[cfg(test)]
 mod tests;

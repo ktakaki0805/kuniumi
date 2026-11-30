@@ -28,6 +28,11 @@
 //! `the_heat_convergence_follows_the_deep_water`; the frozen sub-steps with
 //! it in the sea surface's and the two layers' tests.
 //!
+//! The friction of the grid of ticket M4-45:
+//! `the_overturning_friction_resolves_the_equatorial_layer`,
+//! `a_fast_planet_s_equator_upwells_through_the_friction_of_the_grid` and
+//! `the_coastal_upwelling_keeps_its_friction`.
+//!
 //! The Earth tests share the runs of
 //! [`crate::stages::climate::test_worlds`] with the overturning: 40,000
 //! cells in release builds, 10,000 (another world) in debug builds, where
@@ -269,6 +274,149 @@ fn equatorial_easterlies_upwell_at_the_equator() {
             assert!((w - expected).abs() <= 1e-12 * largest);
         }
     }
+}
+
+/// The ocean's parameters of Earth with the shortest day of the v1 range,
+/// 8 hours (`PlanetParams::MIN_ROTATION_PERIOD_S`).
+fn eight_hour_ocean() -> OceanParams {
+    OceanParams::for_planet(&PlanetParams {
+        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
+        ..PlanetParams::earth()
+    })
+}
+
+#[test]
+fn the_overturning_friction_resolves_the_equatorial_layer() {
+    // Ticket M4-45: the overturning's Ekman transport takes the friction
+    // `r = max(r_E, 2Ω sin(s Δ))`, `Δ = √(4π/n)` the mean spacing of the
+    // grid's `n` cells, so that the equatorial frictional layer `|f| < r` is
+    // at least `s` = 1 spacing wide on each side of the equator. Hand values
+    // (Python, `math.sin`; `r_E` = 1/172,800 s⁻¹ = 5.787 × 10⁻⁶ s⁻¹, Earth's
+    // `2Ω` = 4π/86,164.0905 s, the 8-hour day's 4π/28,800 s): Earth on 1,000
+    // cells 1.6314678588702387 × 10⁻⁵ s⁻¹ (2.8 `r_E`); on 10,000 and 40,000
+    // cells `2Ω sin Δ` = 5.17 and 2.58 × 10⁻⁶ s⁻¹, below `r_E`, so `r_E`
+    // itself, bit for bit (the layer is resolved from 7,977 cells); with
+    // `s` = 2 on 10,000 cells 1.033129086657281 × 10⁻⁵; with `s` = 0 `r_E` on
+    // every grid. On 8-hour days 1.5464338450603518 × 10⁻⁵ on 10,000 cells
+    // and 7.733383950610157 × 10⁻⁶ on 40,000 (resolved from 71,435).
+    let earth = OceanParams::earth();
+    let fast = eight_hour_ocean();
+    let params = SeaSurfaceParams::earth();
+    let r_e = params.ekman_friction_rate_per_s;
+    let g1k = SphereGrid::fibonacci(1_000, 1).expect("grid");
+    let g40k = SphereGrid::fibonacci(40_000, 1).expect("grid");
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-12 * b;
+    let r = overturning_friction_rate_per_s(&params, &earth, &g1k);
+    println!("Earth, 1,000 cells: {r:e} 1/s, {} r_E", r / r_e);
+    assert!(close(r, 1.631_467_858_870_238_7e-5), "{r}");
+    for g in [grid_10k(), &g40k] {
+        let r = overturning_friction_rate_per_s(&params, &earth, g);
+        assert_eq!(r.to_bits(), r_e.to_bits(), "{} cells", g.len());
+    }
+    let none = SeaSurfaceParams {
+        ekman_layer_spacings: 0.0,
+        ..params
+    };
+    for g in [&g1k, grid_10k()] {
+        let r = overturning_friction_rate_per_s(&none, &fast, g);
+        assert_eq!(r.to_bits(), r_e.to_bits(), "{} cells", g.len());
+    }
+    let two = SeaSurfaceParams {
+        ekman_layer_spacings: 2.0,
+        ..params
+    };
+    let r = overturning_friction_rate_per_s(&two, &earth, grid_10k());
+    assert!(close(r, 1.033_129_086_657_281e-5), "{r}");
+    let r = overturning_friction_rate_per_s(&params, &fast, grid_10k());
+    assert!(close(r, 1.546_433_845_060_351_8e-5), "{r}");
+    let r = overturning_friction_rate_per_s(&params, &fast, &g40k);
+    assert!(close(r, 7.733_383_950_610_157e-6), "{r}");
+    // A layer wider than a quarter turn (`s Δ` > π/2: `s` = 20 on 1,000
+    // cells, 2.24 rad) covers the sphere: `2Ω` itself, not the falling sine.
+    let wide = SeaSurfaceParams {
+        ekman_layer_spacings: 20.0,
+        ..params
+    };
+    let r = overturning_friction_rate_per_s(&wide, &earth, &g1k);
+    assert_eq!(r.to_bits(), (2.0 * earth.rotation_rate_rad_s).to_bits());
+}
+
+#[test]
+fn a_fast_planet_s_equator_upwells_through_the_friction_of_the_grid() {
+    // Ticket M4-45: a water world of 8-hour days on 10,000 cells under a
+    // uniform easterly stress τ_x = −0.05 Pa. Its frictional layer, 0.76°
+    // with `r_E`, is narrower than the cells (2.0° apart), so the
+    // overturning's transport takes `r` = 1.546 × 10⁻⁵ s⁻¹ (the test above):
+    // the water that rises in the band |φ| < φ₀ is what crosses its edges,
+    // 2 · 2πR cos φ₀ · M_y(φ₀) with M_y = −f T_x / (r² + f²): within 2 % at
+    // 5°, 7.5°, 10° and 20° (+1.7, +1.8, +1.5 and +0.5 %), where the closed
+    // form with `r_E` is 12, 5.9, 3.4 and 0.9 % larger (the transport with
+    // `r_E` 10.7 and 4.2 % above the one measured at 5° and 7.5°).
+    let g = grid_10k();
+    let ocean = vec![true; g.len()];
+    let params = single_overturning();
+    let ocean_params = eight_hour_ocean();
+    let r = overturning_friction_rate_per_s(&params, &ocean_params, g);
+    let stress = uniform_stress(g, -0.05, 0.0);
+    let flux = ekman_flux_m3_s(&params, &ocean_params, g, &ocean, &stress);
+    let off = offsets(g);
+    let net: Vec<f64> = (0..g.len())
+        .map(|i| flux[off[i]..off[i + 1]].iter().sum::<f64>())
+        .collect();
+    let t = 0.05 / ocean_params.seawater_density_kg_m3;
+    let across = |phi: f64, r: f64| {
+        let f = 2.0 * ocean_params.rotation_rate_rad_s * phi.sin();
+        2.0 * 2.0 * PI * ocean_params.radius_m * phi.cos() * f * t / (r * r + f * f)
+    };
+    let r_e = params.ekman_friction_rate_per_s;
+    for lat in [5.0, 7.5, 10.0, 20.0] {
+        let risen: f64 = (0..g.len())
+            .filter(|&i| lat_lon_deg(g, i).0.abs() < lat)
+            .map(|i| net[i])
+            .sum();
+        let (exact, with_r_e) = (across(lat * DEG, r), across(lat * DEG, r_e));
+        println!(
+            "within {lat}°: {:.3} Sv against {:.3} Sv ({:+.2} %; with r_E {:.3} Sv, {:+.2} %)",
+            risen / 1e6,
+            exact / 1e6,
+            100.0 * (risen / exact - 1.0),
+            with_r_e / 1e6,
+            100.0 * (risen / with_r_e - 1.0)
+        );
+        assert!((risen - exact).abs() <= 0.02 * exact, "{lat}°");
+        if lat < 10.0 {
+            assert!(with_r_e > 1.04 * risen, "{lat}°");
+        }
+    }
+}
+
+#[test]
+fn the_coastal_upwelling_keeps_its_friction() {
+    // Ticket M4-45: the friction of the grid is the overturning's; M4-05's
+    // coastal upwelling (the Climate stage's sea surface) keeps `r_E` on
+    // every grid. On 1,000 cells of an 8-hour day, where the overturning's
+    // friction is 8.4 `r_E`, the coastal upwelling of M4-05's straight
+    // coast is the same bit for bit whatever `s`.
+    let g = SphereGrid::fibonacci(1_000, 1).expect("grid");
+    let ocean = continent(&g);
+    let ocean_params = eight_hour_ocean();
+    let stress = uniform_stress(&g, 0.0, -0.1);
+    let params = SeaSurfaceParams::earth();
+    let none = SeaSurfaceParams {
+        ekman_layer_spacings: 0.0,
+        ..params
+    };
+    let r = overturning_friction_rate_per_s(&params, &ocean_params, &g);
+    println!("{} r_E", r / params.ekman_friction_rate_per_s);
+    assert!(r > 8.0 * params.ekman_friction_rate_per_s);
+    let with = coastal_upwelling_m3_s(&params, &ocean_params, &g, &ocean, &stress);
+    let without = coastal_upwelling_m3_s(&none, &ocean_params, &g, &ocean, &stress);
+    assert!(with.iter().any(|&w| w > 0.0));
+    assert!(
+        with.iter()
+            .zip(&without)
+            .all(|(a, b)| a.to_bits() == b.to_bits())
+    );
 }
 
 #[test]

@@ -1,13 +1,14 @@
 //! The Ekman overturning of the surface layer (ticket M4-36; the parent
 //! module's documentation, "The Ekman overturning"): the Ekman flux through
-//! each Voronoi edge, the months' transports of the surface layer with their
-//! divergence, the ocean's implied northward heat transport, and the deep
-//! water's temperature (ticket M4-44; "The deep water").
+//! each Voronoi edge with the friction of the grid (ticket M4-45; "The
+//! friction of the grid"), the months' transports of the surface layer with
+//! their divergence, the ocean's implied northward heat transport, and the
+//! deep water's temperature (ticket M4-44; "The deep water").
 
 use kuniumi_math::{Vec3, det};
 use kuniumi_sphere::{SphereGrid, coords};
 
-use super::{SeaSurfaceParams, ekman_transport_m2_s};
+use super::{SeaSurfaceParams, check_inputs, ekman_transport_with_friction_m2_s};
 use crate::stages::climate::circulation::MAX_SEA_LEVEL_TEMPERATURE_K;
 use crate::stages::climate::insolation::MONTHS;
 use crate::stages::climate::ocean::{OceanParams, WindStress};
@@ -68,10 +69,44 @@ pub fn deep_water_temperature_k(
     }
 }
 
+/// The Rayleigh friction of the Ekman overturning's transport on the grid
+/// `grid` (1/s; the parent module's documentation, "The friction of the
+/// grid"; ticket M4-45): `r = max(r_E, 2Ω sin(s Δ))`, with `r_E` and `s`
+/// from `params` ([`SeaSurfaceParams::ekman_friction_rate_per_s`],
+/// [`SeaSurfaceParams::ekman_layer_spacings`]), `2Ω` from `ocean_params`
+/// and `Δ = √(4π/n)` the mean spacing of the grid's `n` cells (rad): the
+/// equatorial frictional layer `|f| < r` at least `s` spacings wide on each
+/// side of the equator, and `r_E` itself, bit for bit, wherever the grid
+/// resolves it (`2Ω sin(s Δ) ≤ r_E`: Earth from 7,977 cells, 8-hour days
+/// from 71,435, with `s` = 1) and where `s` is 0; `s Δ` at most `π/2`, the
+/// layer then covering the sphere (`r = max(r_E, 2Ω)`).
+pub fn overturning_friction_rate_per_s(
+    params: &SeaSurfaceParams,
+    ocean_params: &OceanParams,
+    grid: &SphereGrid,
+) -> f64 {
+    let r_e = params.ekman_friction_rate_per_s;
+    // At most `kuniumi_sphere::MAX_CELLS` cells: exact as f64.
+    let spacing_rad = (4.0 * core::f64::consts::PI / grid.len() as f64).sqrt();
+    // A layer of half-width beyond the pole (`s Δ > π/2`) covers the sphere:
+    // the friction stays `2Ω`, rather than falling with the sine.
+    let half_width_rad = params.ekman_layer_spacings * spacing_rad;
+    let half_width_rad = if half_width_rad < core::f64::consts::FRAC_PI_2 {
+        half_width_rad
+    } else {
+        core::f64::consts::FRAC_PI_2
+    };
+    let grid_rate = 2.0 * ocean_params.rotation_rate_rad_s * det::sin(half_width_rad);
+    if grid_rate > r_e { grid_rate } else { r_e }
+}
+
 /// The Ekman flux of the surface layer under the stress `stress` through
 /// each Voronoi edge (m³/s per CSR entry of `grid`, out of the cell):
 /// `F_ij = R ℓ_ij M̄ · n_ij`, with `M̄ = (M_i + M_j)/2` the mean of the two
-/// cells' Ekman transports ([`ekman_transport_m2_s`], as 3-D vectors in
+/// cells' Ekman transports (those of [`super::ekman_transport_m2_s`] with
+/// the friction of the grid [`overturning_friction_rate_per_s`] in place of
+/// `r_E`, the parent module's documentation, "The friction of the grid";
+/// ticket M4-45; as 3-D vectors in
 /// their tangent planes), `n_ij` the unit chord from the centre of `i` to
 /// that of `j` (perpendicular to the Voronoi edge), `ℓ_ij R` the edge's
 /// length and `R` the radius of `ocean_params`; 0 at every edge of a cell
@@ -83,7 +118,7 @@ pub fn deep_water_temperature_k(
 /// # Panics
 ///
 /// If `ocean` does not hold one flag per cell, and as
-/// [`ekman_transport_m2_s`].
+/// [`super::ekman_transport_m2_s`].
 pub fn ekman_flux_m3_s(
     params: &SeaSurfaceParams,
     ocean_params: &OceanParams,
@@ -98,7 +133,13 @@ pub fn ekman_flux_m3_s(
         "the Ekman flux needs one ocean flag per cell: {} flags for {n} cells",
         ocean.len()
     );
-    let (east, north) = ekman_transport_m2_s(params, ocean_params, grid, stress);
+    check_inputs(params, ocean_params, grid, stress);
+    let (east, north) = ekman_transport_with_friction_m2_s(
+        overturning_friction_rate_per_s(params, ocean_params, grid),
+        ocean_params,
+        grid,
+        stress,
+    );
     let transport: Vec<Vec3> = (0..n)
         .map(|i| {
             let p = grid.position(i as u32);

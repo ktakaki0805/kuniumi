@@ -40,7 +40,11 @@
 //!    changed by more than [`PERIODIC_TOLERANCE_K`] (10⁻³ K, the models'
 //!    own tolerance) from year `y − 1` and none differs by more than it
 //!    from the temperatures that drove the year's circulation (the same
-//!    number until the loop is relaxed, below), or after [`MAX_YEARS`]
+//!    number until the loop is relaxed, below), and with the Ekman
+//!    overturning the deep water of the year's means differs by at most it
+//!    from the one the year ran with (ticket M4-45; until the loop is
+//!    accelerated, below, at most the year's change up to rounding), or
+//!    after [`MAX_YEARS`]
 //!    years, and keeps year `y`; otherwise the balance step of ticket
 //!    M4-15 with this year's model, its damping, the partial years of the
 //!    model's frozen seas (tickets M4-32 and M4-33; [`super::sea_surface`],
@@ -191,14 +195,17 @@
 //! finite or below half the smallest temperature, or the least squares are
 //! singular; the deep water bounded to `[T_fz, T_c]`. Its fixed points are
 //! the loop's (`T = D`, a periodic start and the deep water of the year's
-//! means). Two things it does not guard (ticket M4-45): a step is bounded
-//! from below only, though the circulation needs a month's temperatures
-//! within a factor of 1,000 (in the scans of the ticket's review the
-//! accepted steps stayed within 2.9 % above and 5.2 % below the range of
-//! the year's drive and air temperatures, 3,482 steps); and the loop's
-//! stopping test checks the change of the means and the residual of the
-//! drive, not the deep water's own residual, at most 1.0 × 10⁻⁴ K in the
-//! loops that settled there. With it and the deep water 130, 134 and 135 of the 135 planets of
+//! means). Since ticket M4-45 a step is refused too where it would leave a
+//! value at or above twice the largest of the iterate and its image
+//! (`anderson::ANDERSON_UPPER_FACTOR`; the circulation needs a month's
+//! temperatures within a factor of 1,000, and in the scans of ticket M4-44's
+//! review the accepted steps stayed within 2.9 % above the range of the
+//! year's drive and air temperatures), and the loop settles only once the
+//! deep water's own residual is within the tolerance too ("The loop", step
+//! 4; in those scans at most 1.0 × 10⁻⁴ K where the loops settled); in the
+//! scans of the bounds planets at seeds 1 to 3 neither changes a loop (the
+//! ticket's prototype: every state the same bit for bit). With it and the
+//! deep water 130, 134 and 135 of the 135 planets of
 //! the bounds tests settle at seeds 1 to 3 with the stage's `A` and `D`
 //! (125, 125 and 127 before) and 130, 134 and 135 with the `A` and `D` of
 //! ticket M4-40's fit (124, 124 and 127), every one that settled before
@@ -359,7 +366,16 @@
 //! 135 settle, in 2,038, 1,760 and 1,731 years summed (2,586, 2,390 and
 //! 2,537), every one that settled before still settling and Earth's loop
 //! the same bit for bit; left are corners 112, 113, 115, 122 and 57 at seed
-//! 1 and 112 at seed 2 (ticket M4-45; a scratch scan of the ticket).
+//! 1 and 112 at seed 2 (a scratch scan of the ticket). With the friction of
+//! the overturning's Ekman transport at the grid's resolution of ticket
+//! M4-45 ([`super::sea_surface`], "The friction of the grid") all 135
+//! settle at seeds 1 to 3 with the stage's `A` and `D` and with those of
+//! ticket M4-40's fit, in 1,558, 1,425 and 1,415 and in 1,591, 1,458 and
+//! 1,433 years summed (2,038, 1,760 and 1,731 and 2,034, 1,871 and 1,836
+//! before), Earth's loop on 10,000 and 40,000 cells the same bit for bit;
+//! on 10,000 cells 7 of the 11 hot water worlds settle at seed 3 (4
+//! without it), but corner 122, which settled without it, did not end within
+//! 30 minutes (ticket M4-46; a scratch scan of the ticket).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!
@@ -471,8 +487,10 @@ pub struct Coupled {
     /// `converged` are those of the coupled loop: the years up to that year,
     /// the larger of the last year's largest change from the year
     /// before and its largest difference from the temperatures that drove
-    /// its circulation (the same number unless relaxed), and whether both
-    /// reached [`PERIODIC_TOLERANCE_K`] within [`MAX_YEARS`].
+    /// its circulation (the same number unless relaxed), and whether both,
+    /// and with the Ekman overturning the deep water's own residual (module
+    /// documentation, "The loop", step 4; ticket M4-45), reached
+    /// [`PERIODIC_TOLERANCE_K`] within [`MAX_YEARS`].
     pub sea_surface: SeaSurface,
     /// The first year whose circulation was driven by relaxed temperatures
     /// (module documentation, "Relaxation"); none where the loop did not
@@ -547,10 +565,12 @@ pub(crate) struct Control {
     /// With the Ekman overturning, the deep water of the year before's
     /// coldest annual-mean water ([`super::sea_surface`], "The deep water")
     /// and Anderson's acceleration of the relaxed loop (module documentation,
-    /// "Relaxation"; ticket M4-44), as in [`coupled_sea_surface`]; false
-    /// keeps the deep water at
-    /// `T_fz` and the relaxation by `β`, the loop of ticket M4-42 bit for
-    /// bit. Without the overturning it changes nothing.
+    /// "Relaxation"; ticket M4-44), and the deep water's residual in the
+    /// stopping test (ticket M4-45), as in [`coupled_sea_surface`]; false
+    /// keeps the deep water at `T_fz` and the relaxation by `β`, with the sea
+    /// surface's [`SeaSurfaceParams::ekman_layer_spacings`] 0 (ticket M4-45)
+    /// the loop of ticket M4-42 bit for bit. Without the overturning it
+    /// changes nothing.
     pub(crate) stabilised: bool,
 }
 
@@ -566,6 +586,22 @@ pub(crate) fn oscillates(
     reversed_before: bool,
 ) -> bool {
     residual_k > previous_k && (reversed || reversed_before)
+}
+
+/// Whether a year settles (module documentation, "The loop", step 4): its
+/// largest change from the year before `change_k`, its largest residual
+/// from the temperatures that drove its circulation `residual_k` and, with
+/// the Ekman overturning, the deep water's own residual `deep_residual_k`
+/// (the deep water of the year's means less the one the year ran with; 0
+/// without the overturning; ticket M4-45) are all at most `tolerance_k`
+/// (K).
+pub(crate) fn year_settles(
+    change_k: f64,
+    residual_k: f64,
+    deep_residual_k: f64,
+    tolerance_k: f64,
+) -> bool {
+    change_k <= tolerance_k && residual_k <= tolerance_k && deep_residual_k <= tolerance_k
 }
 
 /// The residual of a year, `means − drive` (K, each month and cell), into
@@ -727,7 +763,17 @@ pub(crate) fn coupled_run(
             None => f64::INFINITY,
             Some(_) => largest_change_k(drive, air),
         };
-        let converged = change_k <= tolerance_k && residual_k <= tolerance_k;
+        // The deep water of this year's means (`sea_surface`, "The deep
+        // water"), the next year's unless accelerated, and its own residual
+        // (ticket M4-45): until the loop is accelerated at most the year's
+        // change up to rounding.
+        let means_deep_k = if overturning {
+            deep_water_temperature_k(sea, &ocean, &means)
+        } else {
+            freezing
+        };
+        let deep_residual_k = (means_deep_k - deep_water_k).abs();
+        let converged = year_settles(change_k, residual_k, deep_residual_k, tolerance_k);
         // The final extrapolation of the energy balance's periodic state
         // (`energy_balance`, "The extrapolation"; ticket M4-29).
         let finish = converged && years < max_years && extrapolation.can_finish();
@@ -868,11 +914,7 @@ pub(crate) fn coupled_run(
         });
         // The deep water of the next year, of this year's monthly means
         // (`sea_surface`, "The deep water").
-        let mut next_deep_k = if overturning {
-            deep_water_temperature_k(sea, &ocean, &means)
-        } else {
-            freezing
-        };
+        let mut next_deep_k = means_deep_k;
         if overturning && relaxed_from_year.is_some() {
             // Anderson's acceleration of the drive, the start of the next
             // year and the deep water together (module documentation,

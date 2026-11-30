@@ -1496,6 +1496,30 @@ section: every change after which an existing seed produces a different world
   M4-45's. Earth's polar seas freeze, so its deep water is the freezing
   point and its loop with the overturning the same bit for bit; without the
   overturning nothing changes.
+- M4-45: with the Ekman overturning the Ekman transport of the surface
+  layer takes the friction of the grid, `max(r_E, 2Ω sin Δ)` with `Δ` the
+  mean spacing of the cells, so that its equatorial frictional layer is at
+  least one cell wide on each side of the equator
+  (`SeaSurfaceParams::ekman_layer_spacings`, 1;
+  `overturning_friction_rate_per_s`; `sea_surface`, "The friction of the
+  grid"): on fast rotators the layer of Zebiak & Cane's `r_E` (0.76° on an
+  8-hour day) was narrower than the cells, and the hot water worlds'
+  coupled loops did not settle. Every one of the 135 planets of the bounds
+  tests (1,000 cells) now settles at seeds 1 to 3 with the stage's `A` and
+  `D` and with M4-40's fit (130, 134 and 135 before), in about a fifth
+  fewer years. The friction is `r_E` wherever the grid resolves the layer
+  (Earth from 7,977 cells, so Earth on 10,000 and 40,000 cells is the same
+  bit for bit); on coarser grids it weakens the equatorial upwelling (Earth
+  on 1,000 cells: 12 Sv within 5° instead of 32, 0.55–0.78 PW across
+  10–20° N instead of 1.07–1.17). The coastal upwelling keeps `r_E`. The
+  coupled loop's acceleration refuses a step at or above twice the largest
+  value, and with the overturning the loop settles only once the deep
+  water's own residual is within the tolerance (`coupling`, "Relaxation";
+  neither changes a loop of the bounds planets). The hot water worlds on
+  10,000 cells are M4-46's: at seed 3 7 of the 11 settle (4 without the
+  friction), but corner 122, which settles without it, did not end within
+  30 minutes, and corners 57 and 59 swing by about 117 K a year. Without the
+  overturning nothing changes.
 
 ### Removed
 
