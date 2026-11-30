@@ -534,9 +534,10 @@
 //! (Ticket M4-36; an option of the sea surface,
 //! [`SeaSurfaceParams::ekman_overturning`], off in
 //! [`SeaSurfaceParams::earth`] until the Climate stage takes it, ticket
-//! M4-43, once tickets M4-44 and M4-45 have made it settle on the hot, fast
-//! water worlds, whose solves ticket M4-42 keeps finite, below, "The deep
-//! water" and "Limitations".)
+//! M4-49, once tickets M4-44 and M4-45 have made it settle on the hot, fast
+//! water worlds, whose solves ticket M4-42 keeps finite, and ticket M4-48
+//! makes Earth's own loop settle on finer grids (ticket M4-43's finding),
+//! below, "The deep water" and "Limitations".)
 //! The currents of ticket M4-04 are barotropic: across a latitude
 //! their transport sums to zero, and the heat they carry comes only from
 //! the east–west contrasts of the sea surface, 0.1–0.3 PW in the tropics,
@@ -647,7 +648,7 @@
 //! carrying part of the heat that `D` stood for: the coupled state is at
 //! 288.85 K with a `P₂` coefficient of −22.73 K and its worst 10° band
 //! 8.23 K from North & Coakley's fit (287.99 K, −28.01 K, 4.16 K); ticket
-//! M4-43 fits `A` and `D` again (the prototype of ticket M4-40: `A` =
+//! M4-49 fits `A` and `D` again (the prototype of ticket M4-40: `A` =
 //! 203.0 W/m² and `D⊕` = 0.400 W m⁻² K⁻¹ give 288.03 K, −27.98 K and
 //! every band within 4.70 K, the coupled loop then taking 56 years). On
 //! 10,000 cells the deep ocean's heat reaches about 10 W/m² over the
@@ -889,7 +890,14 @@
 //!   corner 122, settled in 23 years without it, did not end within the 30
 //!   minutes its run was given, and corners 57 and 59 (13,000 km, a 10-year orbit,
 //!   0.1 bar, frozen seas), 0.75 and 0.46 K from settling without it, swing
-//!   by about 117 K a year, never relaxed (follow-up M4-46).
+//!   by about 117 K a year, never relaxed (follow-up M4-46). Earth's own
+//!   loop with the overturning (M4-40's `A` and `D`, the stage's sea
+//!   surface with the option) settles in 46 and 56 years on 10,000 and
+//!   40,000 cells but is not periodic after [`MAX_YEARS`] on 160,000: it
+//!   changes by 15–26 K a year from its third year to its hundredth, its
+//!   residual never reversing, so never relaxed, while it upwells 456–524 Sv
+//!   (182 Sv on 40,000 cells; ticket M4-43, follow-up M4-48, before the
+//!   Climate stage takes the overturning in ticket M4-49).
 //!   Where the grid does not resolve the equatorial frictional layer the
 //!   friction weakens the equatorial upwelling (above). Without it the
 //!   overturning upwells hundreds to thousands of sverdrups on those
@@ -1002,7 +1010,7 @@ pub struct SeaSurfaceParams {
     /// ([`SeaSurfaceModel::with_overturning`]); otherwise the coastal
     /// upwelling of ticket M4-05 ([`SeaSurfaceModel::new`]). False in
     /// [`earth`](Self::earth) until the Climate stage takes it (ticket
-    /// M4-43, after tickets M4-42, M4-44 and M4-45).
+    /// M4-49, after tickets M4-42, M4-44, M4-45 and M4-48).
     pub ekman_overturning: bool,
     /// `s`, the least half-width of the equatorial frictional layer of the
     /// Ekman overturning's transport in mean spacings of the grid's cells

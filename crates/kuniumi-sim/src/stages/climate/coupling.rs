@@ -219,7 +219,7 @@
 //! years summed against 1,479, 1,239 and 1,492) but lose corner 51 at seed
 //! 2 (the prototype of ticket M4-44), so the loops without the overturning
 //! and every world of the Climate stage, which does not take it yet
-//! (ticket M4-43), are those before, bit for bit.
+//! (ticket M4-49), are those before, bit for bit.
 //!
 //! The relaxation alone did not settle a planet whose thermal equator, then
 //! the warmest latitude, jumped between two latitudes from one year to the
@@ -356,7 +356,7 @@
 //! 16 on 10,000, never relaxed, 4.3 × 10⁻⁵ K from the loop run on to
 //! 10⁻⁵ K (25 years) on 40,000 cells, and in 15, 14 and 16 years on the
 //! 1,000 cells of seeds 1 to 3. With the Ekman overturning of ticket
-//! M4-36, which the stage does not take yet (ticket M4-43), 125, 125 and
+//! M4-36, which the stage does not take yet (ticket M4-49), 125, 125 and
 //! 127 of the bounds tests' planets settled at seeds 1 to 3 with the stage's
 //! `A` and `D`, the hot, fast water worlds among the corners not
 //! ([`super::sea_surface`], "Limitations"); since the sea surface's solver
@@ -375,7 +375,11 @@
 //! before), Earth's loop on 10,000 and 40,000 cells the same bit for bit;
 //! on 10,000 cells 7 of the 11 hot water worlds settle at seed 3 (4
 //! without it), but corner 122, which settled without it, did not end within
-//! 30 minutes (ticket M4-46; a scratch scan of the ticket).
+//! 30 minutes (ticket M4-46; a scratch scan of the ticket). Earth's own
+//! loop with the overturning and M4-40's `A` and `D` settles in 46 and 56
+//! years on 10,000 and 40,000 cells, never relaxed, but on 160,000 changes
+//! by 15–26 K a year from its third year to its hundredth, never relaxed
+//! (ticket M4-43; follow-up M4-48).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!

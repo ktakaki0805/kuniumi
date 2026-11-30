@@ -164,9 +164,12 @@ parallel with later milestones.
 | [M4-42](M4-42-overturning-water-worlds.md) | The sea surface's solver fallbacks on the hot, fast water worlds | M4-36 |
 | [M4-44](M4-44-overturning-upwelled-water.md) | The Ekman overturning on the hot, fast water worlds: the upwelled water and the coupling | M4-42 |
 | [M4-45](M4-45-overturning-planets-left.md) | The Ekman overturning on the hot, fast water worlds: the planets left | M4-44 |
-| [M4-43](M4-43-climate-stage-ekman-overturning.md) | The Climate stage with the Ekman overturning | M4-45 |
-| [M4-41](M4-41-warm-pool.md) | The warm pool: equatorial easterlies and a tilted thermocline | M4-43 |
+| [M4-43](M4-43-climate-stage-ekman-overturning.md) | The Climate stage with the Ekman overturning: the implementation's findings | M4-45 |
+| [M4-48](M4-48-overturning-earth-fine-grids.md) | Earth's coupled loop with the Ekman overturning on finer grids | M4-45 |
+| [M4-49](M4-49-climate-stage-ekman-overturning.md) | The Climate stage with the Ekman overturning | M4-48 |
+| [M4-41](M4-41-warm-pool.md) | The warm pool: equatorial easterlies and a tilted thermocline | M4-49 |
 | [M4-46](M4-46-overturning-fine-grids.md) | The Ekman overturning on the hot, fast water worlds: finer grids | M4-45 |
+| [M4-47](M4-47-overturning-slow-earth-loop.md) | The slow mode of Earth's coupled loop with the Ekman overturning | M4-49 |
 | [M4-13](M4-13-latent-heat.md) | Latent heat: evaporation paid by the energy balance | M4-06 |
 | [M4-18](M4-18-climate-maps.md) | Climate maps on shared scales | M4-07 |
 | [M4-08](M4-08-earth-calibration.md) | Earth calibration harness | M4-07 |

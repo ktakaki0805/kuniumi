@@ -34,13 +34,17 @@ Corner 112 is left at 0.34 K (2.5 K without).
 In:
 - The hot water worlds of the bounds tests (corners 48, 50, 57, 59,
   112–115, 120, 122 and orbit 0) on 10,000 cells and more, at seeds 1 to
-  3, with the stage's `A` and `D` and with the `A` and `D` that M4-43 fits.
+  3, with the stage's `A` and `D` and with the `A` and `D` that M4-49
+  fits (M4-40's 203.0 W/m² and 0.400 W m⁻² K⁻¹ in M4-43's
+  implementation).
 - Corner 49 at seed 4 at the stage on 1,000 cells (7.3 × 10⁻² K after 100
   years with M4-45's friction; it settles without it).
 
 Out:
-- The Climate stage with the overturning (M4-43 does not wait for this
+- The Climate stage with the overturning (M4-49 does not wait for this
   ticket; the planets it leaves are the stage's warnings meanwhile).
+  Earth's own loop on finer grids is M4-48's (M4-43's finding: not
+  periodic on 160,000 cells); the two may share a cause.
 
 ## Implementation notes
 

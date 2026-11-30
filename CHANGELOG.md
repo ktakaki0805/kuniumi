@@ -702,8 +702,9 @@ section: every change after which an existing seed produces a different world
   1.6–1.7 PW in the coupled loop with the option (observed about 1.5–2 PW)
   and the equator of the large ocean becomes a cold band 4–5 K colder than
   its 5–10°; the Climate stage takes it with `A` and `D` fitted again in
-  M4-43, after M4-42 (its solves), M4-44 and M4-45 make it settle on the
-  hot, fast water worlds of the bounds tests (M4-40), and the warm pool
+  M4-49, after M4-42 (its solves), M4-44 and M4-45 make it settle on the
+  hot, fast water worlds of the bounds tests (M4-40) and M4-48 makes
+  Earth's loop settle on finer grids (M4-43's finding), and the warm pool
   needs the equatorial easterlies of M4-41.
 
 ### Changed
@@ -1476,7 +1477,7 @@ section: every change after which an existing seed produces a different world
   Earth, the bounds planets, the thin, fast planets and the snowball never
   swing and are the same bit for bit.
 - M4-44: with the Ekman overturning (an option, off in the Climate stage
-  until M4-43) the upwelled water rises from a deep water at the coldest
+  until M4-49) the upwelled water rises from a deep water at the coldest
   annual-mean sea-level temperature of an ocean cell (under ice the ice's
   surface, so that a sea that freezes gives the freezing point), at least
   the freezing point and at most water's critical temperature 647.096 K,
