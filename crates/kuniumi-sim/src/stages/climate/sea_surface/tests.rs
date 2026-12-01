@@ -87,9 +87,9 @@ use crate::stages::climate::energy_balance::monthly_temperature;
 use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::ocean::{OceanModel, ocean_currents};
 use crate::stages::climate::test_worlds::{
-    earth_10k, earth_coupled_reference, earth_reference, earth_sea_10k, earth_sea_reference,
-    earth_single_sea_10k, earth_single_sea_reference, sea_model, sea_model_deep, sea_model_with,
-    water,
+    earth_10k, earth_coastal_sea_reference, earth_coupled_reference, earth_reference,
+    earth_sea_10k, earth_sea_reference, earth_single_sea_10k, earth_single_sea_reference,
+    sea_model, sea_model_deep, sea_model_with, water,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -198,18 +198,26 @@ fn no_upwelling(n: usize) -> [Vec<f64>; MONTHS] {
 #[test]
 fn the_parameters() {
     // κ = 0.3, r_E = 1/(2 days), T_fz = −1.8 °C, ρ_w c_w = 1025 × 3990, the
-    // mixed layer's γ = 23.4 W m⁻² K⁻¹ (ticket M4-37); the energy balance
-    // with currents is M4-02's but for A = 203.4 W/m² and D⊕ = 0.561
-    // W m⁻² K⁻¹ (fitted in ticket M4-37), and D scales with the rotation
-    // period as there (× 4 at twice Earth's).
+    // mixed layer's γ = 23.4 W m⁻² K⁻¹ (ticket M4-37), the Ekman overturning
+    // of ticket M4-36 with the friction of the grid of ticket M4-45 (s = 1),
+    // the Climate stage's since ticket M4-49, and the single layer of tickets
+    // M4-05 to M4-34 with the coastal upwelling; the energy balance with
+    // currents is M4-02's but for A = 203.0 W/m² and D⊕ = 0.400 W m⁻² K⁻¹
+    // (fitted in ticket M4-40 on the coupled state with the overturning and
+    // taken in ticket M4-49; 203.4 and 0.561 before, ticket M4-37), and D
+    // scales with the rotation period as there (× 4 at twice Earth's).
     let p = SeaSurfaceParams::earth();
     assert_same(p.upwelling_contrast, 0.3);
     assert_same(p.ekman_friction_rate_per_s, 1.0 / (2.0 * 86_400.0));
     assert!((p.freezing_temperature_k - 271.35).abs() < 1e-12);
     assert_same(p.volumetric_heat_capacity_j_m3_k, 4_089_750.0);
     assert_same(p.air_sea_coupling_w_m2_k, 23.4);
-    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 203.4);
-    assert_same(SeaSurfaceParams::EARTH_DIFFUSION_W_M2_K, 0.561);
+    assert!(p.ekman_overturning);
+    assert_same(p.ekman_layer_spacings, 1.0);
+    let single = SeaSurfaceParams::single_layer();
+    assert!(!single.ekman_overturning && !single.has_mixed_layer());
+    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 203.0);
+    assert_same(SeaSurfaceParams::EARTH_DIFFUSION_W_M2_K, 0.400);
     let earth = PlanetParams::earth();
     let alone = EnergyBalanceParams::earth();
     let with = SeaSurfaceParams::energy_balance(&earth);
@@ -1668,13 +1676,16 @@ fn check_frozen_substep(
     solved
 }
 
-/// The bound of `check_frozen_substep` (K): 2 × 10⁻⁶, the precision of the
+/// The bound of `check_frozen_substep` (K): 3 × 10⁻⁶, the precision of the
 /// two solves (each to 10⁻¹⁰ of its right-hand side). 10⁻⁶ K until ticket
 /// M4-37, whose `A` and `D` put the first set's frozen sub-step 1.14 × 10⁻⁶ K
 /// from the whole sub-step; with both solves to 10⁻¹² the difference is
 /// 1.3 × 10⁻⁹ K (a scratch run of the ticket), so the solves' tolerance, not
-/// the restriction to the frozen seas' rows, sets it.
-const FROZEN_STEP_BOUND_K: f64 = 2e-6;
+/// the restriction to the frozen seas' rows, sets it. 2 × 10⁻⁶ K until ticket
+/// M4-49, whose `A` and `D` put it at 2.35 × 10⁻⁶ K, and at 2.4 × 10⁻⁸ K with
+/// both solves to 10⁻¹² (a scratch run of ticket M4-43's implementation; the
+/// bound the owner accepted there).
+const FROZEN_STEP_BOUND_K: f64 = 3e-6;
 
 #[test]
 fn a_frozen_sub_step_of_the_sea_surface_is_its_whole_sub_step() {
@@ -2039,7 +2050,11 @@ fn earth_west_coasts_are_colder_and_eastern_high_latitudes_warmer() {
     // winter inversion on land only and `A` and `D` of ticket M4-37: −2.20,
     // −3.34, +2.40 and +4.88 K on 40,000 cells, the single layer −0.74,
     // −1.29, +0.66 and +2.51 K; −2.04, −3.44, +2.86 and +6.70 K on 10,000,
-    // the single layer −0.53, −1.75, +2.33 and +4.04 K).
+    // the single layer −0.53, −1.75, +2.33 and +4.04 K). Since the Ekman
+    // overturning of ticket M4-49, with `A` and `D` fitted again: −2.65,
+    // −3.73, +2.02 and +4.72 K on 40,000 cells, the single layer (the coastal
+    // upwelling) −1.17, −2.01, +0.47 and +2.11 K; −2.42, −3.50, +2.76 and
+    // +7.01 K on 10,000, the single layer −1.09, −2.67, +1.78 and +3.49 K.
     let run = earth_reference();
     let sea = earth_sea_reference();
     let single = earth_single_sea_reference();
@@ -2122,24 +2137,37 @@ fn earth_stays_calibrated() {
     // 40,000 cells (the single layer 287.706 K, −28.033 K, 3.92 K); on
     // 10,000 cells 288.146 K and −25.897 K against the energy balance
     // alone's 288.332 K and −26.182 K.
+    // Since ticket M4-49 with the Ekman overturning of the Climate stage and
+    // the `A` and `D` fitted on its coupled state: with the winds of the
+    // energy balance alone, which have no equatorial divergence, the
+    // overturning sinks water along the equator and rises at 5–10° (ticket
+    // M4-36), so the sea surface alone is off the calibration of the coupled
+    // state, and the bounds are those the owner decided (ticket M4-43): the
+    // mean within 1 K, `P₂` within 4 K and every band within 8 K on 40,000
+    // cells (the prototype of ticket M4-43: 287.499 K, −31.512 K, 7.26 K),
+    // within 3 K and 1 K of the energy balance alone on 10,000 (287.717 K
+    // and −28.627 K against 288.332 K and −26.182 K). Without the
+    // overturning (printed) it is further off with these `A` and `D`
+    // (286.564 K, −36.042 K, 11.44 K on 40,000 cells).
     let run = earth_reference();
     let sea = earth_sea_reference();
     let grid = &run.world.grid;
     let (mean, p2, worst) = climate_summary(grid, &sea.temperature);
     let (mean0, p20, worst0) = climate_summary(grid, &run.temperature);
     let (mean1, p21, worst1) = climate_summary(grid, &earth_single_sea_reference().temperature);
+    let (mean2, p22, worst2) = climate_summary(grid, &earth_coastal_sea_reference().temperature);
     println!(
-        "with currents: mean surface {mean:.3} K, P₂ {p2:.3} K, worst band {worst:.2} K; the \
-         single layer {mean1:.3} K, {p21:.3} K, {worst1:.2} K; alone: {mean0:.3} K, {p20:.3} K, \
-         {worst0:.2} K"
+        "with currents: mean surface {mean:.3} K, P₂ {p2:.3} K, worst band {worst:.2} K; \
+         without the overturning {mean2:.3} K, {p22:.3} K, {worst2:.2} K; the single layer \
+         {mean1:.3} K, {p21:.3} K, {worst1:.2} K; alone: {mean0:.3} K, {p20:.3} K, {worst0:.2} K"
     );
     if cfg!(debug_assertions) {
-        assert!((p2 - p20).abs() <= 2.0);
-        assert!((mean - mean0).abs() <= 0.5);
+        assert!((p2 - p20).abs() <= 3.0);
+        assert!((mean - mean0).abs() <= 1.0);
     } else {
-        assert!((p2 + 28.0).abs() <= 1.0);
+        assert!((p2 + 28.0).abs() <= 4.0);
         assert!((mean - 288.0).abs() <= 1.0);
-        assert!(worst <= 5.0);
+        assert!(worst <= 8.0);
     }
 }
 
@@ -2211,7 +2239,11 @@ fn the_frozen_polar_ocean_swings_as_observed() {
     // about 1 K warmer than with one layer, whose summer surface took its
     // air's temperature. Measured 32.62 K, −31.65 °C and +0.97 °C (land
     // 33.96 K, the south 25.28 K); on 10,000 cells 29.36 K, +0.85 °C and
-    // −28.51 °C (land 32.30 K, the south 22.10 K).
+    // −28.51 °C (land 32.30 K, the south 22.10 K). Since the Ekman
+    // overturning of ticket M4-49, with `A` and `D` fitted again: 35.47 K,
+    // −34.93 °C and +0.53 °C (land 38.73 K, the south 24.82 K); on 10,000
+    // cells 33.29 K, +0.24 °C and −33.05 °C (land 38.10 K, the south
+    // 22.83 K).
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let grid = &run.world.grid;
@@ -2252,7 +2284,8 @@ fn earth_converges_to_a_periodic_state() {
     // 40,000 and on 10,000 cells there; since the winter inversion on land
     // only and the `A` and `D` of ticket M4-37 21 and 18, the single layer
     // 15 and 14, printed); with the partial years of the two layers (ticket
-    // M4-38) 16 and 16.
+    // M4-38) 16 and 16; with the Ekman overturning of ticket M4-49 17 and 18
+    // (the single layer, with the coastal upwelling, 15 and 14).
     let t = &earth_sea_reference().temperature;
     let single = &earth_single_sea_reference().temperature;
     println!(
@@ -2481,7 +2514,11 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
     // surface: Earth at 1,282 W/m² in 6 years and the 60° planet in 19 on
     // 10,000 cells (61 without them, 30 years without the step moving it by
     // 2.0 × 10⁻⁴ K) and 10 on 2,000 (23); in debug builds, on 2,000 cells, 6
-    // and 10.
+    // and 10. Since the Ekman overturning of ticket M4-49, with the `A` and
+    // `D` fitted again, within 50 years (the owner's decision in ticket
+    // M4-43): Earth at 1,282 W/m² 7 years on 10,000 cells, the 60° planet 41
+    // (31 without the overturning), 30 years without the step moving it by
+    // 7.1 × 10⁻⁵ K (the prototype of ticket M4-43).
     let cells = if cfg!(debug_assertions) {
         2_000
     } else {
@@ -2548,7 +2585,7 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
              it by {moved:.2e} K, the last by {:.2e} K",
             t.years, t.change_k, bare.change_k
         );
-        assert!(t.converged && t.years <= 40, "{name}: {} years", t.years);
+        assert!(t.converged && t.years <= 50, "{name}: {} years", t.years);
         for month in t.sea_level_k.iter().chain(&t.surface_k) {
             assert!(month.iter().all(|v| v.is_finite() && *v > 0.0), "{name}");
         }
@@ -2566,12 +2603,17 @@ fn extreme_planets_stay_finite() {
     // Planets at the corners of the v1 range on 2,000 cells, each with the
     // temperatures of its energy balance, its winds and its currents: 8 h
     // at 0.1 bar (tropical winds of tens of m/s), 240 h at 10 bar, a water
-    // world (no coast, so no upwelling), a world without ocean (nothing to
-    // carry or upwell): every temperature finite and positive, the upwelling
-    // finite and non-negative, and the run periodic or reported unconverged.
-    // Since ticket M4-37 with the mixed layer (merged with ticket M4-12's
-    // `extreme_planets_stay_finite_with_a_mixed_layer`), its year's budget
-    // closing within 10⁻⁵ W/m² as the single layer's.
+    // world (no coast, so no coastal upwelling), a world without ocean
+    // (nothing to carry or upwell): every temperature finite and positive,
+    // the upwelling finite and non-negative, and the run periodic or
+    // reported unconverged. Since ticket M4-37 with the mixed layer (merged
+    // with ticket M4-12's `extreme_planets_stay_finite_with_a_mixed_layer`),
+    // its year's budget closing within 10⁻⁵ W/m² as the single layer's.
+    // Since ticket M4-49 with the Ekman overturning, the Climate stage's sea
+    // surface (merged with ticket M4-36's
+    // `extreme_planets_stay_finite_with_the_overturning`, the same planets):
+    // the water world upwells at its equator, the world without ocean not at
+    // all.
     let earth = PlanetParams::earth();
     let settings = Settings {
         cells: 2_000,
@@ -2657,8 +2699,11 @@ fn extreme_planets_stay_finite() {
         }
         assert_eq!(t.converged, t.change_k <= PERIODIC_TOLERANCE_K, "{name}");
         assert!(t.converged || t.years == MAX_YEARS, "{name}");
-        if all.is_some() {
+        if all == Some(false) {
             assert_same(upwelled, 0.0);
+        }
+        if all == Some(true) {
+            assert!(upwelled > 0.0, "{name}");
         }
         // The budget of a year of sub-steps, with the upwelling and its
         // return in balance.
@@ -3023,4 +3068,11 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// Recorded again in ticket M4-38 (the partial years of the two layers'
 /// frozen seas; world-breaking; was 0x2026_03CF_9952_5146) after the other
 /// tests passed and the maps of out/M4-38 were viewed (16 years).
-const GOLDEN_FINGERPRINT: u64 = 0xC7D4_A244_64E6_D59D;
+/// Recorded again in ticket M4-49 (the Climate stage's sea surface with the
+/// Ekman overturning and `A` and `D` fitted again; world-breaking; was
+/// 0xC7D4_A244_64E6_D59D; it replaces ticket M4-36's
+/// `golden_fingerprint_of_earth_overturning_sea_surface`, 0xAF0E_A094_D4ED_CA5F,
+/// the same model with the `A` and `D` before) after the other tests passed
+/// and the maps of out/M4-49 were viewed (18 years; the value of ticket
+/// M4-43's implementation).
+const GOLDEN_FINGERPRINT: u64 = 0xA37A_311A_A87C_E451;

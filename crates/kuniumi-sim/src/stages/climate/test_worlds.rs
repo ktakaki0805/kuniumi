@@ -10,10 +10,12 @@
 //! years each, ticket M4-15; about 40 s for the coupled state, 12 years,
 //! ticket M4-17); on 10,000 cells in debug builds, where the world differs.
 //! The sea surface and the coupled state are those of the Climate stage,
-//! with the mixed layer of ticket M4-12 since ticket M4-37; the sea surface
-//! with the single layer of tickets M4-05 to M4-34 is shared too, for the
-//! tests of its machinery and the comparisons, and so are the sea surface
-//! and the coupled loop with the Ekman overturning of ticket M4-36.
+//! with the mixed layer of ticket M4-12 since ticket M4-37 and the Ekman
+//! overturning of ticket M4-36 since ticket M4-49 (the coupled state on
+//! 40,000 cells about 230 s, 28 years); the sea surface with the single
+//! layer of tickets M4-05 to M4-34 is shared too, for the tests of its
+//! machinery and the comparisons, and so are the sea surface and the coupled
+//! loop without the overturning ([`coastal`]).
 
 use std::sync::OnceLock;
 
@@ -97,7 +99,8 @@ pub(crate) struct EarthSea {
 /// [`super::sea_surface::monthly_sea_surface_temperature`] builds it,
 /// before its periodic state: its energy balance with currents, the
 /// currents of the circulation of `temperature`, and the monthly upwelling,
-/// with the mixed layer of [`SeaSurfaceParams::earth`].
+/// with the mixed layer and the Ekman overturning of
+/// [`SeaSurfaceParams::earth`].
 pub(crate) fn sea_model(
     params: &PlanetParams,
     grid: &SphereGrid,
@@ -115,7 +118,8 @@ pub(crate) fn sea_model(
 }
 
 /// [`sea_model`] with the sea surface's parameters `sea` (the single layer
-/// of tickets M4-05 to M4-34, [`SeaSurfaceParams::single_layer`]).
+/// of tickets M4-05 to M4-34, [`SeaSurfaceParams::single_layer`], or the
+/// model without the overturning, [`coastal`]).
 pub(crate) fn sea_model_with(
     params: &PlanetParams,
     grid: &SphereGrid,
@@ -215,7 +219,7 @@ fn earth_sea(run: &Run, sea: &SeaSurfaceParams) -> EarthSea {
 }
 
 /// The sea surface of the 10,000-cell run (the Climate stage's, with the
-/// mixed layer), once.
+/// mixed layer and the overturning), once.
 pub(crate) fn earth_sea_10k() -> &'static EarthSea {
     static SEA: OnceLock<EarthSea> = OnceLock::new();
     SEA.get_or_init(|| earth_sea(earth_10k(), &SeaSurfaceParams::earth()))
@@ -253,7 +257,8 @@ pub(crate) fn earth_single_sea_reference() -> &'static EarthSea {
 
 /// The coupled state of the sea surface, the winds and the currents of the
 /// run `run` with Earth's parameters (ticket M4-17): the Climate stage's,
-/// with the mixed layer since ticket M4-37.
+/// with the mixed layer since ticket M4-37 and the Ekman overturning since
+/// ticket M4-49.
 fn earth_coupled(run: &Run) -> Coupled {
     let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
     coupled_sea_surface(
@@ -282,37 +287,40 @@ pub(crate) fn earth_coupled_reference() -> &'static Coupled {
     }
 }
 
-/// The sea surface's parameters of the Climate stage with the Ekman
-/// overturning of ticket M4-36.
-pub(crate) fn overturning() -> SeaSurfaceParams {
+/// The sea surface's parameters of the Climate stage without the Ekman
+/// overturning: [`SeaSurfaceParams::earth`] with the coastal upwelling of
+/// ticket M4-05, the stage's sea surface of tickets M4-37 to M4-48 (ticket
+/// M4-49), for the comparisons with the model without the overturning and
+/// the tests of the machinery of [`SeaSurfaceModel::new`].
+pub(crate) fn coastal() -> SeaSurfaceParams {
     SeaSurfaceParams {
-        ekman_overturning: true,
+        ekman_overturning: false,
         ..SeaSurfaceParams::earth()
     }
 }
 
-/// The sea surface of the 10,000-cell run with the overturning ([`overturning`],
-/// the winds and currents of the energy balance alone), once.
-pub(crate) fn earth_overturning_sea_10k() -> &'static EarthSea {
+/// The sea surface of the 10,000-cell run without the overturning
+/// ([`coastal`], the winds and currents of the energy balance alone), once.
+pub(crate) fn earth_coastal_sea_10k() -> &'static EarthSea {
     static SEA: OnceLock<EarthSea> = OnceLock::new();
-    SEA.get_or_init(|| earth_sea(earth_10k(), &overturning()))
+    SEA.get_or_init(|| earth_sea(earth_10k(), &coastal()))
 }
 
-/// The sea surface with the overturning of the run of the criteria: 40,000
-/// cells in release builds, the 10,000 cells of [`earth_overturning_sea_10k`]
-/// in debug builds.
-pub(crate) fn earth_overturning_sea_reference() -> &'static EarthSea {
+/// The sea surface without the overturning of the run of the criteria:
+/// 40,000 cells in release builds, the 10,000 cells of
+/// [`earth_coastal_sea_10k`] in debug builds.
+pub(crate) fn earth_coastal_sea_reference() -> &'static EarthSea {
     static SEA: OnceLock<EarthSea> = OnceLock::new();
     if cfg!(debug_assertions) {
-        earth_overturning_sea_10k()
+        earth_coastal_sea_10k()
     } else {
-        SEA.get_or_init(|| earth_sea(earth_reference(), &overturning()))
+        SEA.get_or_init(|| earth_sea(earth_reference(), &coastal()))
     }
 }
 
-/// The coupled loop of the Climate stage with the overturning of the run
-/// `run` (ticket M4-36), with the controls of [`coupled_sea_surface`].
-fn earth_overturning_coupled(run: &Run) -> Coupled {
+/// The coupled loop without the overturning ([`coastal`]) of the run `run`,
+/// with the controls of [`coupled_sea_surface`].
+fn earth_coastal_coupled(run: &Run) -> Coupled {
     let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
     coupled_run(
         &PlanetParams::earth(),
@@ -326,15 +334,15 @@ fn earth_overturning_coupled(run: &Run) -> Coupled {
             relaxation: RELAXATION,
             stabilised: true,
         },
-        &overturning(),
+        &coastal(),
     )
 }
 
-/// The coupled loop with the overturning of the run of the criteria: 40,000
-/// cells in release builds, 10,000 in debug builds; once.
-pub(crate) fn earth_overturning_coupled_reference() -> &'static Coupled {
+/// The coupled loop without the overturning of the run of the criteria:
+/// 40,000 cells in release builds, 10,000 in debug builds; once.
+pub(crate) fn earth_coastal_coupled_reference() -> &'static Coupled {
     static COUPLED: OnceLock<Coupled> = OnceLock::new();
-    COUPLED.get_or_init(|| earth_overturning_coupled(earth_reference()))
+    COUPLED.get_or_init(|| earth_coastal_coupled(earth_reference()))
 }
 
 /// Whether ocean cell `i` has a land neighbour within 60° of due west

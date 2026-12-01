@@ -33,10 +33,10 @@
 //! ([`sea_surface::SeaSurfaceParams::earth`], ticket M4-12; in the coupled
 //! loop since ticket M4-35 and in the stage since ticket M4-37; the single
 //! layer before them is [`sea_surface::SeaSurfaceParams::single_layer`];
-//! the Ekman overturning of its surface layer, with equatorial and
-//! open-ocean upwelling, is an option of the sea surface since ticket M4-36,
-//! [`sea_surface::SeaSurfaceParams::ekman_overturning`], not yet the
-//! stage's);
+//! and whose surface layer carries the Ekman overturning, with equatorial,
+//! open-ocean and coastal upwelling, an option of the sea surface since
+//! ticket M4-36, [`sea_surface::SeaSurfaceParams::ekman_overturning`], the
+//! stage's since ticket M4-49, in place of the coastal upwelling alone);
 //! and the monthly precipitation, evaporation and column water
 //! vapour, the vapour carried by the surface winds, evaporated from the sea
 //! and recycled over land, raining where the column exceeds its share of
@@ -61,18 +61,21 @@
 //!    year's winds;
 //! 2. the coupled periodic state of the sea surface, the winds and the
 //!    currents, [`coupling::coupled_sea_surface`]: year after year the sea
-//!    surface (its mixed layer under the air since ticket M4-37) with the
-//!    currents and the monthly coastal upwelling of the winds of the year
-//!    before, the winds ([`circulation::CirculationModel::monthly`]) and the
+//!    surface (its mixed layer under the air since ticket M4-37, its Ekman
+//!    overturning since ticket M4-49) with the currents and the monthly
+//!    upwelling and subduction of the winds of the year before, the winds
+//!    ([`circulation::CirculationModel::monthly`]) and the
 //!    currents of their annual-mean stress ([`ocean::OceanModel::currents`])
 //!    made again from each year's sea-level air temperatures (ticket M4-35),
 //!    until no monthly mean changes by more than the same tolerance from the
 //!    year before, nor differs by more than it from the temperatures that
 //!    drove the year's winds (at most the same years); once the loop
-//!    oscillates, the temperatures that drive the
-//!    winds are relaxed towards each year's ([`coupling`], "Relaxation";
-//!    ticket M4-20), which Earth's loop never does, and until then the two
-//!    differences are the same;
+//!    oscillates, the temperatures that drive the winds are relaxed towards
+//!    each year's ([`coupling`], "Relaxation"; ticket M4-20), which Earth's
+//!    loop never does, and with the Ekman overturning also once it stalls,
+//!    which Earth's loop does (ticket M4-48), the relaxed loop then
+//!    accelerated (ticket M4-44); until then the two differences are the
+//!    same;
 //! 3. the moisture of the coupled winds over the coupled sea surface's
 //!    surface temperatures, [`moisture::monthly_moisture`] (from no vapour,
 //!    each year followed by a Newton–Krylov step of the year map, ticket
@@ -100,7 +103,12 @@
 //! lowered to 1.5 m/s ([`sea_surface`], "Calibration"; [`moisture`],
 //! "Calibration"), and since the partial years of its frozen seas of ticket
 //! M4-38 ([`sea_surface`], "The mixed layer") in 19 (16 on 10,000 cells),
-//! the climate the same within the loop's tolerance.
+//! the climate the same within the loop's tolerance, and since the Ekman
+//! overturning of ticket M4-49, with `A` and `D` fitted again
+//! ([`sea_surface`], "Calibration"), in 28 (22 on 10,000 cells), its loop
+//! accelerated once it stalls ([`coupling`], "Relaxation"; ticket M4-48),
+//! with the tropical ocean's heat transport and the cold equatorial band of
+//! the overturning ([`sea_surface`], "The Ekman overturning").
 //!
 //! A model that does not reach its periodic state keeps the months of its
 //! last year, which may be those of a climate in transition (an ice front
@@ -272,7 +280,18 @@
 //! frozen seas (ticket M4-38; [`sea_surface`], "The mixed layer") take the
 //! loop to 16, 19 and 19 years and cost about what they save: 29.8 → 28.6 s,
 //! 160.4 → 163.9 s and 927.6 → 957.1 s (release, this machine, one run at a
-//! time, against the stage before them).
+//! time, against the stage before them). The Ekman overturning (ticket
+//! M4-49) makes the loop run 22, 28 and 39 years, accelerated from its
+//! stall ([`coupling`], "Relaxation"; ticket M4-48), at more cost a year:
+//! the stage takes 28.1 → 40.4 s, 165.2 → 232.9 s and 966.3 → 1,455.2 s,
+//! 1.44, 1.41 and 1.51 times (release, this machine, one run at a time,
+//! against the stage before it; without the stall, ticket M4-43's
+//! implementation, 55.4 s and 314.8 s, and on 160,000 cells 5,853.8 s, not
+//! periodic). At 650,000 cells the months' Ekman fluxes hold 12 × 3.9
+//! million values (374 MB), building the model with the overturning takes
+//! 1.25 GB more, at most 2.40 GB with the world and its energy balance,
+//! and the acceleration's history 0.83 GB (a scratch measurement of ticket
+//! M4-49).
 //! [`climate`] reports the progress [`PROGRESS`] after each model.
 
 pub mod circulation;
@@ -379,10 +398,11 @@ pub struct Climate {
     /// The currents of the annual-mean wind stress of `circulation` (tickets
     /// M4-04, M4-17).
     pub currents: OceanCurrents,
-    /// The sea surface with the heat of `currents` and the monthly coastal
-    /// upwelling of `circulation`, coupled with them (tickets M4-05,
-    /// M4-17): the climate's temperatures. Its `years`, `change_k` and
-    /// `converged` are those of the coupled loop.
+    /// The sea surface with the heat of `currents` and the monthly Ekman
+    /// overturning of `circulation` (its coastal upwelling before ticket
+    /// M4-49), coupled with them (tickets M4-05, M4-17, M4-36): the
+    /// climate's temperatures. Its `years`, `change_k` and `converged` are
+    /// those of the coupled loop.
     pub sea_surface: SeaSurface,
     /// The moisture of the winds of `circulation` over the surface
     /// temperatures of `sea_surface` (ticket M4-06): the climate's

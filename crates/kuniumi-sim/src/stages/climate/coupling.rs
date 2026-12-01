@@ -26,7 +26,8 @@
 //!    coastal upwelling of its monthly stress
 //!    ([`super::sea_surface::coastal_upwelling_m3_s`]), or with the Ekman
 //!    overturning of ticket M4-36 where the sea surface's parameters ask
-//!    for it its Ekman fluxes ([`super::sea_surface::ekman_flux_m3_s`]);
+//!    for it, as the Climate stage's do since ticket M4-49, its Ekman
+//!    fluxes ([`super::sea_surface::ekman_flux_m3_s`]);
 //! 3. the sea surface with them ([`SeaSurfaceModel::from_stress`]; the energy
 //!    balance and the ocean's basins are built once; with the Ekman
 //!    overturning [`SeaSurfaceModel::from_stress_with_deep_water`], whose
@@ -219,8 +220,10 @@
 //! and the acceleration would shorten their loops (1,262, 1,190 and 1,229
 //! years summed against 1,479, 1,239 and 1,492) but lose corner 51 at seed
 //! 2 (the prototype of ticket M4-44), so the loops without the overturning
-//! and every world of the Climate stage, which does not take it yet
-//! (ticket M4-49), are those before, bit for bit.
+//! are those before, bit for bit. Since the Climate stage takes the
+//! overturning (ticket M4-49) every relaxed loop of the stage is
+//! accelerated, the dry planets' too (whose only seas are the cells at the
+//! sea level).
 //!
 //! **The stall** (ticket M4-48). With the Ekman overturning the loop of
 //! many Earth-parameter worlds neither settles nor oscillates: its
@@ -274,7 +277,10 @@
 //! = 1 (`Control`). On that transport, which is not the model's since
 //! ticket M4-45, corner 115 of the bounds tests at seed 3 no longer settles
 //! with the stall (11.4 K after 100 years, accelerated from year 6; 66 years
-//! before), while on the model's it settles in 31 (29 before).
+//! before), while on the model's it settles in 31 (29 before). In the
+//! Climate stage (ticket M4-49) Earth's loop never oscillates but stalls:
+//! on the world of seed 1 it is accelerated from year 11 on 40,000 cells
+//! and from year 12 on 10,000, and settles in 28 and 22 years.
 //!
 //! The relaxation alone did not settle a planet whose thermal equator, then
 //! the warmest latitude, jumped between two latitudes from one year to the
@@ -308,7 +314,9 @@
 //! and so it does on 650,000 (seed 1; the sequence of ticket M4-17). With
 //! the warm centre as the thermal equator (ticket M4-21) it is not relaxed
 //! on any of them either, and settles in the same years on 10,000, 40,000
-//! and 650,000 cells.
+//! and 650,000 cells. With the Ekman overturning in the stage (ticket
+//! M4-49) it still never oscillates, but it stalls and is relaxed, and
+//! accelerated, from the year after ("Relaxation", "The stall").
 //!
 //! The 135 planets of the bounds tests (Earth, the 128 corners of the v1
 //! range and 6 planets at the bounds of the orbit; 1,000 cells, seed 3):
@@ -411,7 +419,7 @@
 //! 16 on 10,000, never relaxed, 4.3 × 10⁻⁵ K from the loop run on to
 //! 10⁻⁵ K (25 years) on 40,000 cells, and in 15, 14 and 16 years on the
 //! 1,000 cells of seeds 1 to 3. With the Ekman overturning of ticket
-//! M4-36, which the stage does not take yet (ticket M4-49), 125, 125 and
+//! M4-36, before the stage took it (ticket M4-49), 125, 125 and
 //! 127 of the bounds tests' planets settled at seeds 1 to 3 with the stage's
 //! `A` and `D`, the hot, fast water worlds among the corners not
 //! ([`super::sea_surface`], "Limitations"); since the sea surface's solver
@@ -458,6 +466,19 @@
 //! seed 2 with M4-40's (74 years, 30 before), corner 48 in 31 to 33 years
 //! instead of 71 to 79; without the overturning every loop is the same bit
 //! for bit (scratch scans of the ticket).
+//! In the Climate stage with the overturning and the `A` and `D` fitted
+//! with it (ticket M4-49; [`super::sea_surface`], "Calibration") Earth's
+//! loop settles in 28 years on 40,000 cells and 22 on 10,000 (seed 1; 19
+//! and 16 before), accelerated from its stall in years 11 and 12, 3.98 ×
+//! 10⁻⁴ K and 3.65 × 10⁻⁴ K from the loop run on to 10⁻⁵ K (44 and 31
+//! years; without the stall, ticket M4-43's implementation, 56 and 46
+//! years, never relaxed, its slowest mode falling by about 0.87 a year, and
+//! to 10⁻⁵ K in 88 and 70), on 160,000 cells in 39 (the stage's timing of
+//! ticket M4-49, below, "Cost"), and in 16, 17 and
+//! 18 years on the 1,000 cells of seeds 1 to 3; every planet of the bounds
+//! tests settles at seeds 1 to 3, every model of the stage without a
+//! warning, in the coupled loops' 1,414, 1,408 and 1,397 years summed above
+//! (ticket M4-49's scratch scan of the stage).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!
@@ -514,7 +535,10 @@
 //! long ([`super`], "Cost"). With the partial years of its frozen seas
 //! (ticket M4-38) the loop runs 16, 19 and 19 years, and the partial years
 //! cost about what the fewer years save: the stage takes 0.96, 1.02 and
-//! 1.03 times as long as before them.
+//! 1.03 times as long as before them. With the Ekman overturning (ticket
+//! M4-49) the loop runs 22, 28 and 39 years, accelerated from its stall,
+//! and the stage takes 1.44, 1.41 and 1.51 times as long ([`super`],
+//! "Cost").
 //!
 //! Anderson's acceleration of the relaxed loop with the Ekman overturning
 //! (ticket M4-44; "Relaxation") keeps its last six iterates and residuals,
@@ -603,9 +627,10 @@ pub const RELAXATION: f64 = 1.0 / 3.0;
 /// sea-level temperatures of `start` (the periodic state of the energy
 /// balance without currents, ticket M4-02): the loop of the module
 /// documentation with the sea surface of [`SeaSurfaceParams::earth`] (the
-/// mixed layer since ticket M4-37), to
-/// [`PERIODIC_TOLERANCE_K`] within [`MAX_YEARS`], relaxed by [`RELAXATION`]
-/// once it oscillates.
+/// mixed layer since ticket M4-37, the Ekman overturning since ticket
+/// M4-49), to [`PERIODIC_TOLERANCE_K`] within [`MAX_YEARS`], relaxed by
+/// [`RELAXATION`] once it oscillates or, with the overturning, stalls
+/// (module documentation, "Relaxation"), and then accelerated.
 ///
 /// # Panics
 ///
@@ -732,9 +757,9 @@ fn replace_residual(
 }
 
 /// [`coupled_sea_surface`] with the controls `control` and the sea
-/// surface's parameters `sea` (the mixed layer of
+/// surface's parameters `sea` (the mixed layer and the Ekman overturning of
 /// [`SeaSurfaceParams::earth`], or the single layer of
-/// [`SeaSurfaceParams::single_layer`]; ticket M4-35): to its
+/// [`SeaSurfaceParams::single_layer`]; tickets M4-35 and M4-49): to its
 /// tolerance within its years, relaxed by its factor once the loop
 /// oscillates.
 pub(crate) fn coupled_run(

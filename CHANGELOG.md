@@ -702,8 +702,8 @@ section: every change after which an existing seed produces a different world
   1.6–1.7 PW in the coupled loop with the option (observed about 1.5–2 PW)
   and the equator of the large ocean becomes a cold band 4–5 K colder than
   its 5–10°; the Climate stage takes it with `A` and `D` fitted again in
-  M4-49, after M4-42 (its solves), M4-44 and M4-45 make it settle on the
-  hot, fast water worlds of the bounds tests (M4-40) and M4-48 makes
+  M4-49 (below), after M4-42 (its solves), M4-44 and M4-45 made it settle on
+  the hot, fast water worlds of the bounds tests (M4-40) and M4-48 made
   Earth's loop settle on finer grids (M4-43's finding), and the warm pool
   needs the equatorial easterlies of M4-41.
 
@@ -1537,6 +1537,38 @@ section: every change after which an existing seed produces a different world
   of the bounds tests still settles at seeds 1 to 3, those whose residual
   halves within three years the same bit for bit. The stage does not take
   the overturning yet (M4-49), so no world changes.
+- M4-49: the Climate stage takes the Ekman overturning of M4-36, with the
+  deep water, the acceleration, the friction of the grid and the stall of
+  M4-44, M4-45 and M4-48: `SeaSurfaceParams::earth()` has
+  `ekman_overturning` on, and
+  `single_layer()` keeps the coastal upwelling of M4-05. `A` and `D` of the
+  model with currents are fitted again on the coupled state
+  (`EARTH_OLR_AT_FREEZING_W_M2` 203.4 → 203.0 W/m²,
+  `EARTH_DIFFUSION_W_M2_K` 0.561 → 0.400 W m⁻² K⁻¹, M4-40's fit): Earth's
+  world of 40,000 cells gives 288.030 K, `P₂` −27.984 K, every 10° band
+  within 4.70 K of North & Coakley's fit, 1.060 m/yr and 24.9 kg/m² at the
+  same gust speed. Its ocean carries 1.90, 1.86 and 1.73 PW northwards at
+  10–20° N (0.19–0.39 PW with the coastal upwelling) and the equator of
+  its large ocean is 5.4–6.3 K colder than 5–10° N and S, its rain in two
+  bands either side of it; the frozen Arctic swings by 35.5 K, and the
+  northern land poleward of 50° N is 2–4 K colder. Earth's coupled loop
+  stalls and is accelerated (M4-48): 28 years on 40,000 cells and 22 on
+  10,000 (19 and 16 before; 56 and 46 without the stall, M4-43's
+  implementation), and 39 on 160,000 (not periodic after 100 years without
+  the stall, M4-43); the stage takes 1.4–1.5 times as long as before on
+  10,000 to 160,000 cells. The tests' bounds on Earth's loop (35
+  years), on the sea surface with the energy balance's winds alone (no
+  longer near the calibration: −31.5 K) and on the slow sea surfaces (50
+  years) are raised to what they measure, the owner's decisions (M4-43,
+  M4-49); Earth's loop is relaxed by its stall only. Every planet of the
+  bounds tests settles at seeds 1 to 3, every model, without a warning.
+  Off their box, of M4-38's 864 planets 34 coupled loops do not settle
+  (51 before): 28 newly settle (all 18 of corner 48's among them) and 11
+  are newly unsettled, 8 of the dry corner 16's (the refit of `A` and `D`
+  unsettling 7 of them) and 3 of hot water worlds (corner 48 at obliquity
+  45°, orbit 0 at obliquity 0°; the overturning; follow-up M4-51); the
+  CLI's warnings test takes orbit 0 at obliquity 0°, whose loop does not
+  settle.
 
 ### Removed
 
@@ -1687,6 +1719,17 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-49: every world's climate changes: the Climate stage's sea surface
+  takes the Ekman overturning and `A` and `D` are fitted again (Changed).
+  The golden values of the sea surface (merged with the overturning's of
+  M4-36, now the same model), the moisture, the coupled loop on the mixed
+  layer, the relaxed loop (now on corner 121), the hottest orbit, Earth's
+  1,000-cell loops with the overturning, the stall's guard (corner 88
+  without the overturning, at the new `A` and `D`), the Climate stage's 30
+  fields and the CLI's world's 30 climate fields are recorded again; the
+  energy balance, the circulation of its temperatures, the currents of its
+  winds, the 16 other fields of the CLI's world, its sea level and its
+  erosion are unchanged.
 - M4-39: the worlds whose partial years swing (corner 48 at obliquity 0°,
   off the bounds tests) end their climate elsewhere: their coupled loop
   drops the partial years and settles. No golden value changes: Earth's

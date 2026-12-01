@@ -605,6 +605,12 @@ fn generate_writes_a_world_that_reads_back() {
 /// `temperature_annual` was 0xAE63_45DA_1843_7315) after the tests of
 /// `stages::climate` passed and the maps of `out/M4-38` were looked at; the
 /// 16 others are unchanged by it.
+/// And again by ticket M4-49 (the Climate stage with the Ekman overturning,
+/// its loop accelerated from its stall, and `A` and `D` fitted again,
+/// world-breaking; `temperature_annual` was 0x04B9_AC6F_95E4_F7C4; ticket
+/// M4-43's implementation, whose loop did not stall, recorded
+/// 0x0A00_C15E_0FEE_3FFB) after the tests of `stages::climate` passed and the
+/// maps of `out/M4-49` were looked at; the 16 others are unchanged by it.
 const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("cell_area", 0x3293_5063_C4BF_C82D),
     ("neighbor_count", 0xBCFA_B43E_DA1C_53F6),
@@ -619,36 +625,36 @@ const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("uplift_rate", 0x05E7_9013_D625_1ECB),
     ("trench", 0xA2D4_773C_1D13_3C93),
     ("surface_height", 0xDB1E_0D68_718E_F38C),
-    ("temperature_annual", 0x04B9_AC6F_95E4_F7C4),
-    ("temperature_m01", 0xB27E_EB12_427A_EDF7),
-    ("temperature_m02", 0x7061_3088_5753_3847),
-    ("temperature_m03", 0x1049_6495_06BE_94CC),
-    ("temperature_m04", 0x683C_6B52_CAAB_8632),
-    ("temperature_m05", 0xE62D_8AA6_6EB9_D227),
-    ("temperature_m06", 0x8BEE_D464_3D05_2225),
-    ("temperature_m07", 0xF2AE_6622_9A61_A261),
-    ("temperature_m08", 0x00F1_3A30_D4E1_8225),
-    ("temperature_m09", 0x47DD_935A_7678_7142),
-    ("temperature_m10", 0x7255_97E4_3671_1544),
-    ("temperature_m11", 0x3490_C902_BA0B_D5D3),
-    ("temperature_m12", 0x3C34_E8AE_7912_2240),
-    ("precipitation_annual", 0x75AA_0868_B7B0_445F),
-    ("precipitation_m01", 0x0D1B_E590_6AF3_8A1B),
-    ("precipitation_m02", 0x6DF9_9A98_6759_2A7A),
-    ("precipitation_m03", 0xA7F5_C2B2_FBB2_156B),
-    ("precipitation_m04", 0x5F96_906C_FAD6_D77A),
-    ("precipitation_m05", 0xFBA2_63B5_BD98_D288),
-    ("precipitation_m06", 0xE86B_C72A_2BFB_2470),
-    ("precipitation_m07", 0x0CD0_8B15_3741_EEEA),
-    ("precipitation_m08", 0xC2FF_3BCD_C011_08E3),
-    ("precipitation_m09", 0x13BB_F015_BD11_451D),
-    ("precipitation_m10", 0x795F_545A_DB99_D4F3),
-    ("precipitation_m11", 0x2D0F_62E5_70CF_D520),
-    ("precipitation_m12", 0x229C_E224_0646_95BA),
-    ("wind_east", 0xFFB5_F0B4_F194_E50F),
-    ("wind_north", 0x4906_0D4D_2F93_463D),
-    ("current_east", 0xFD35_773E_728F_6D64),
-    ("current_north", 0x49CC_EE6A_C74A_33C1),
+    ("temperature_annual", 0xEDCE_5FD5_00B6_8DC3),
+    ("temperature_m01", 0x8B66_957E_6E49_81B6),
+    ("temperature_m02", 0xB752_AF6F_8302_7724),
+    ("temperature_m03", 0x44B2_B853_7288_8F68),
+    ("temperature_m04", 0x35A4_AD8B_92BF_B2E8),
+    ("temperature_m05", 0xBCFB_FABD_178A_765C),
+    ("temperature_m06", 0x2C55_1717_B720_CF9C),
+    ("temperature_m07", 0xD538_4D48_0DD5_6477),
+    ("temperature_m08", 0x047A_5A58_4838_740E),
+    ("temperature_m09", 0x9A43_E621_BBAF_36B6),
+    ("temperature_m10", 0xF86C_4671_61ED_F5BD),
+    ("temperature_m11", 0xA876_A6C3_1C24_B867),
+    ("temperature_m12", 0xEACC_AB2A_D2C6_5924),
+    ("precipitation_annual", 0x4D7D_4663_90A4_5567),
+    ("precipitation_m01", 0xBA9C_191D_7258_BA27),
+    ("precipitation_m02", 0x445F_BF78_0188_F45E),
+    ("precipitation_m03", 0x8398_559E_0B30_2856),
+    ("precipitation_m04", 0xED1D_0E5A_D623_9ED9),
+    ("precipitation_m05", 0x352E_A014_15D5_1571),
+    ("precipitation_m06", 0x5F1B_B456_E974_F94B),
+    ("precipitation_m07", 0xF182_2381_0269_632C),
+    ("precipitation_m08", 0x1FC2_7A73_B504_0DE6),
+    ("precipitation_m09", 0xEB83_4141_07DE_CAD0),
+    ("precipitation_m10", 0xBB7B_28F7_E755_24F8),
+    ("precipitation_m11", 0xF4FC_9404_EB15_6441),
+    ("precipitation_m12", 0x9E46_F3B1_28A9_E806),
+    ("wind_east", 0xD44D_101D_9421_F007),
+    ("wind_north", 0x7FB5_81F8_78E1_0CC9),
+    ("current_east", 0x57CA_CE1A_ED4D_AA55),
+    ("current_north", 0x173A_122F_771B_E45A),
     ("drainage_area", 0x74B7_97DE_863F_9C2A),
     ("discharge", 0x714B_06C0_204A_48F6),
     ("depression_depth", 0x2128_8731_7CB9_00EB),
@@ -1032,6 +1038,28 @@ fn generate_reads_the_planet_file_and_the_command_line_overrides_cells() {
 
 #[test]
 fn generate_prints_the_warnings_of_the_stages() {
+    // Since the Ekman overturning in the Climate stage (ticket M4-49), with
+    // `A` and `D` fitted again and its loop accelerated once it stalls
+    // (ticket M4-48), the planet this test took before (corner 48 at
+    // obliquity 90°, below) settles (26 years), and so does corner 48 at
+    // obliquity 0° at seed 7 (45 years), which ticket M4-43's implementation
+    // had taken for this test (its loop changing by 81.9 K in its 100th year
+    // without the stall). Of the 864 planets of the scan of ticket M4-38
+    // (below) 37 warn (41 without the stall, ticket M4-43's implementation;
+    // 54 in ticket M4-39's scan): 34 coupled loops are not periodic after
+    // their 100 years (51), 30 of them the dry corner 16's (24), 2 corner
+    // 48's at obliquity 45° and 2 orbit 0's at obliquity 0° (corner 48's
+    // 18 before, at 90°, 0° and 60°, all settle; its two at 45° and orbit
+    // 0's at seed 4 are newly unsettled by the overturning), and corner
+    // 16's energy balance does not settle in 25 runs, 3 of them with its
+    // coupled loop settled (ticket M4-49's scratch scan). This test
+    // takes orbit 0 (the first planet of the bounds tests' orbits) at
+    // obliquity 0° and e = 0.0167 at seed 4, the larger of its two: Earth
+    // under 2,500 W/m² with 8-hour days and 0.1 bar, a hot water world with
+    // the overturning, whose coupled loop,
+    // relaxed (and accelerated) from year 4 once it oscillates, changes by
+    // 4.41 K in its 100th year, while its energy balance (9 years) and its
+    // moisture (4) settle.
     // Since the partial years of the mixed layer's frozen seas (ticket M4-38) the
     // planet this test took before (corner 96 at e = 0.6 without obliquity,
     // below) settles (17 years), and of 864 planets of a scratch scan of
@@ -1102,16 +1130,15 @@ fn generate_prints_the_warnings_of_the_stages() {
     // erosion.
     let planet = settings_file(
         "generate_warnings_planet",
-        "[planet]\nradius_m = 1500000.0\nsurface_gravity_m_s2 = 1.2580759108725192\n\
-         rotation_period_s = 28800.0\nobliquity_rad = 1.5707963267948966\n\
-         orbital_period_s = 7776000.0\nstellar_flux_w_m2 = 2500.0\nocean_volume_m3 = 1e20\n\
-         surface_pressure_pa = 10000.0\n[generation.erosion]\nsteps = 1\n",
+        "[planet]\nrotation_period_s = 28800.0\nobliquity_rad = 0.0\n\
+         stellar_flux_w_m2 = 2500.0\nsurface_pressure_pa = 10000.0\n\
+         [generation.erosion]\nsteps = 1\n",
     );
     let dir = scratch("generate_warnings");
     let out = dir.to_str().expect("UTF-8 path");
     let planet = planet.to_str().expect("UTF-8 path");
     let o = kuniumi(&[
-        "generate", "--seed", "7", "--cells", "1000", "--planet", planet, "--out", out,
+        "generate", "--seed", "4", "--cells", "1000", "--planet", planet, "--out", out,
     ]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
     // The progress lines, then the warning, then the missing stage.
@@ -1165,7 +1192,7 @@ fn generate_prints_the_warnings_of_the_stages() {
     let o = kuniumi(&[
         "generate",
         "--seed",
-        "7",
+        "4",
         "--cells",
         "1000",
         "--planet",

@@ -13,10 +13,13 @@
 //!   `the_overturning_closes_its_budget_in_every_substep`,
 //!   `the_heat_convergence_sums_to_zero`;
 //! - criterion 4: `earth_with_the_overturning_converges`,
-//!   `extreme_planets_stay_finite_with_the_overturning`,
+//!   `extreme_planets_stay_finite_with_the_overturning` (since ticket M4-49
+//!   the sea surface's `extreme_planets_stay_finite`),
 //!   `without_the_option_the_model_is_m4_05_s`, and every golden value of
 //!   the other tests unchanged;
-//! - `golden_fingerprint_of_earth_overturning_sea_surface`.
+//! - `golden_fingerprint_of_earth_overturning_sea_surface` (since ticket
+//!   M4-49 the sea surface's `golden_fingerprint_of_earth_sea_surface`: the
+//!   same model).
 //!
 //! The deep water of ticket M4-44 (its criterion 4):
 //! `the_deep_water_is_the_coldest_annual_mean_bounded`,
@@ -33,8 +36,9 @@
 //! `a_fast_planet_s_equator_upwells_through_the_friction_of_the_grid` and
 //! `the_coastal_upwelling_keeps_its_friction`.
 //!
-//! The Earth tests share the runs of
-//! [`crate::stages::climate::test_worlds`] with the overturning: 40,000
+//! The Climate stage with the overturning (ticket M4-49): the Earth tests
+//! share the stage's runs of [`crate::stages::climate::test_worlds`] and
+//! compare them with those without the overturning (`coastal`): 40,000
 //! cells in release builds, 10,000 (another world) in debug builds, where
 //! the bounds stated in the tests apply.
 #![allow(clippy::disallowed_methods)]
@@ -42,7 +46,6 @@
 use core::f64::consts::PI;
 use std::sync::OnceLock;
 
-use kuniumi_math::rng::fnv1a64;
 use kuniumi_world::{PlanetParams, Settings};
 
 use super::super::*;
@@ -50,9 +53,9 @@ use crate::stages::climate::coupling::Coupled;
 use crate::stages::climate::energy_balance::{self, monthly_temperature};
 use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::test_worlds::{
-    earth_10k, earth_coupled_reference, earth_overturning_coupled_reference,
-    earth_overturning_sea_10k, earth_overturning_sea_reference, earth_reference, earth_sea_10k,
-    earth_sea_reference, overturning, sea_model_deep, sea_model_with, water,
+    coastal, earth_10k, earth_coastal_coupled_reference, earth_coastal_sea_10k,
+    earth_coastal_sea_reference, earth_coupled_reference, earth_reference, earth_sea_10k,
+    earth_sea_reference, sea_model_deep, sea_model_with, water,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -601,10 +604,7 @@ fn the_mixed_layer_conserves_the_overturning_s_heat() {
     // about `C T / Δt` (M4-12), while the deep ocean moves 0.046 W/m²:
     // without the return or the `δ T_fz` of the rows it would be off by
     // watts per square metre.
-    let (model, a, b) = one_flux(&SeaSurfaceParams {
-        ekman_overturning: true,
-        ..SeaSurfaceParams::earth()
-    });
+    let (model, a, b) = one_flux(&SeaSurfaceParams::earth());
     let n = model.len();
     let t0 = 290.0;
     let mut t = vec![t0; model.state_len()];
@@ -669,7 +669,7 @@ fn the_overturning_closes_its_budget_in_every_substep() {
     let grid = &run.world.grid;
     let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
     let insolation = monthly_insolation(&params, grid);
-    for sea in [single_overturning(), overturning()] {
+    for sea in [single_overturning(), SeaSurfaceParams::earth()] {
         let model = sea_model_with(
             &params,
             grid,
@@ -692,15 +692,16 @@ fn the_heat_convergence_sums_to_zero() {
     // Criterion 3: the ocean heat convergence of Earth's periodic state with
     // the overturning (10,000 cells) is 0 on land and sums to 0 over the
     // planet within 10⁻¹² of the heat it moves; so does that of the model
-    // without the overturning (the gyres and the coastal upwelling).
-    let sea = earth_overturning_sea_10k();
+    // without the overturning (the gyres and the coastal upwelling). The
+    // overturning's is the stage's sea surface since ticket M4-49.
+    let sea = earth_sea_10k();
     let ocean = sea.model.balance().ocean();
     for (name, model, months) in [
         ("overturning", &sea.model, &sea.temperature.sea_level_k),
         (
             "gyres and coastal upwelling",
-            &earth_sea_10k().model,
-            &earth_sea_10k().temperature.sea_level_k,
+            &earth_coastal_sea_10k().model,
+            &earth_coastal_sea_10k().temperature.sea_level_k,
         ),
     ] {
         let c = model.ocean_heat_convergence_w(months);
@@ -745,12 +746,15 @@ fn the_northward_transport_of_a_hand_convergence() {
 fn without_the_option_the_model_is_m4_05_s() {
     // `from_stress` without the overturning builds M4-05's model with the
     // coastal upwelling of the stresses: the same sub-step, bit for bit; the
-    // option is off in `earth()` and `single_layer()`.
-    assert!(!SeaSurfaceParams::earth().ekman_overturning);
+    // option is on in `earth()`, the Climate stage's since ticket M4-49, and
+    // off in `single_layer()` and in `coastal()`, the stage's sea surface
+    // before it.
+    assert!(SeaSurfaceParams::earth().ekman_overturning);
     assert!(!SeaSurfaceParams::single_layer().ekman_overturning);
+    assert!(!coastal().ekman_overturning);
     let g = grid_10k();
     let ocean = continent(g);
-    let params = SeaSurfaceParams::earth();
+    let params = coastal();
     let ocean_params = OceanParams::earth();
     let stress: [WindStress; MONTHS] =
         core::array::from_fn(|k| uniform_stress(g, 0.01 * k as f64, -0.1));
@@ -919,16 +923,23 @@ fn earth_s_ocean_carries_heat_through_the_tropics() {
     // Caron 2001, Ganachaud & Wunsch 2003). Debug builds, 10,000 cells
     // (another world): at least 0.6 PW (0.84, 1.04, 0.99 and −1.07, −1.29,
     // −1.27) and 1.0 PW (1.33, 1.37, 1.28 and −1.67, −1.70, −1.65; without
-    // 0.19, 0.27, 0.31).
+    // 0.19, 0.27, 0.31). Since ticket M4-49 on the Climate stage's runs
+    // (`test_worlds`), with the overturning and the `A` and `D` fitted with
+    // it, against those without it with the same `A` and `D` (`coastal`):
+    // with the energy balance's winds 1.02, 1.25, 1.16 PW and −1.04, −1.34,
+    // −1.29 (without 0.16, 0.26, 0.34), in the coupled loop 1.90, 1.86, 1.73
+    // PW and −2.15, −2.14, −2.01 (without 0.19, 0.30, 0.39) on 40,000 cells;
+    // 0.88, 1.09, 1.04 and −1.11, −1.35, −1.34, coupled 1.49, 1.52, 1.42 and
+    // −1.87, −1.89, −1.84 (without 0.22, 0.31, 0.36) on 10,000.
     let run = earth_reference();
     let grid = &run.world.grid;
-    let sea = earth_overturning_sea_reference();
+    let sea = earth_sea_reference();
     let alone = transports_pw(
         grid,
         &sea.model
             .ocean_heat_convergence_w(&sea.temperature.sea_level_k),
     );
-    let base_sea = earth_sea_reference();
+    let base_sea = earth_coastal_sea_reference();
     let base = transports_pw(
         grid,
         &base_sea
@@ -937,11 +948,11 @@ fn earth_s_ocean_carries_heat_through_the_tropics() {
     );
     let coupled = transports_pw(
         grid,
-        &coupled_convergence(earth_overturning_coupled_reference(), &overturning()),
+        &coupled_convergence(earth_coupled_reference(), &SeaSurfaceParams::earth()),
     );
     let coupled_base = transports_pw(
         grid,
-        &coupled_convergence(earth_coupled_reference(), &SeaSurfaceParams::earth()),
+        &coupled_convergence(earth_coastal_coupled_reference(), &coastal()),
     );
     let line = |t: &[(f64, f64)]| {
         t.iter()
@@ -980,10 +991,18 @@ fn earth_s_equator_is_cold_in_the_coupled_loop() {
     // 130° W, 19.65 °C, 3.93 K and 6.65 K colder (31.54 °C, 0.97 K and 0.51 K
     // warmer). Its profile along the equator and
     // the annual zonal wind there are printed (no equatorial easterlies, so
-    // no warm pool in the west: ticket M4-41).
+    // no warm pool in the west: ticket M4-41). Since ticket M4-49 on the
+    // Climate stage's run, with the `A` and `D` fitted with the overturning,
+    // against the loop without it (`coastal`, the same `A` and `D`): on
+    // 40,000 cells 55–160° E, the equator at 24.29 °C, 5.44 and 6.33 K
+    // colder (without 35.35 °C, 0.85 and 0.94 K warmer than both), from
+    // 23.4 °C at 55° E to 20.0 °C at 160° E under a westerly of up to
+    // 1.0 m/s in the west and easterlies of up to 1.7 m/s east of 105° E; on
+    // 10,000 cells 165° E to 135° W, 18.38 °C, 4.77 and 7.93 K colder
+    // (33.44 °C, 1.13 and 0.71 K warmer).
     let run = earth_reference();
     let grid = &run.world.grid;
-    let coupled = earth_overturning_coupled_reference();
+    let coupled = earth_coupled_reference();
     let ocean = &coupled.sea_surface.ocean;
     let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
     let w = water(&coupled.sea_surface.temperature.sea_level_k, t_fz);
@@ -991,7 +1010,7 @@ fn earth_s_equator_is_cold_in_the_coupled_loop() {
     let equator = band_mean(grid, ocean, &w, (-3.0, 3.0), stretch);
     let north = band_mean(grid, ocean, &w, (5.0, 10.0), stretch);
     let south = band_mean(grid, ocean, &w, (-10.0, -5.0), stretch);
-    let base = earth_coupled_reference();
+    let base = earth_coastal_coupled_reference();
     let wb = water(&base.sea_surface.temperature.sea_level_k, t_fz);
     let (e0, n0, s0) = (
         band_mean(grid, ocean, &wb, (-3.0, 3.0), stretch),
@@ -1045,9 +1064,12 @@ fn earth_with_the_overturning_converges() {
     // Criterion 4: with the winds and currents of the energy balance the
     // sea surface with the overturning is periodic within 40 years
     // (prototype 17 on 40,000 cells), and the coupled loop settles within
-    // its years (prototype 23, without the overturning 19).
-    let sea = earth_overturning_sea_reference();
-    let coupled = earth_overturning_coupled_reference();
+    // its years (prototype 23, without the overturning 19). Since ticket
+    // M4-49 the Climate stage's runs: 17 and 28 years on 40,000 cells, 18 and
+    // 22 on 10,000, the coupled loop accelerated from its stall (ticket M4-48;
+    // 56 and 46 years without it, ticket M4-43's implementation).
+    let sea = earth_sea_reference();
+    let coupled = earth_coupled_reference();
     let (t, c) = (&sea.temperature, &coupled.sea_surface.temperature);
     println!(
         "sea surface: {} years, last change {:e} K; coupled loop: {} years, {:e} K, relaxed \
@@ -1057,127 +1079,6 @@ fn earth_with_the_overturning_converges() {
     assert!(t.converged && t.years <= 40);
     assert!(c.converged);
 }
-
-#[test]
-fn extreme_planets_stay_finite_with_the_overturning() {
-    // Criterion 4: the corners of M4-05's test on 2,000 cells with the
-    // overturning and the mixed layer, each with the winds and currents of
-    // its energy balance: 8 h at 0.1 bar, 240 h at 10 bar, a water world
-    // (now with equatorial upwelling), a world without ocean; every
-    // temperature finite and positive, the run periodic or reported
-    // unconverged, and a year's budget within 10⁻⁵ W/m².
-    let earth = PlanetParams::earth();
-    let settings = Settings {
-        cells: 2_000,
-        allow_partial: true,
-        ..Settings::default()
-    };
-    let planets = [
-        (
-            "8 h, 0.1 bar",
-            PlanetParams {
-                rotation_period_s: 28_800.0,
-                surface_pressure_pa: 1e4,
-                ..earth.clone()
-            },
-            None,
-        ),
-        (
-            "240 h, 10 bar",
-            PlanetParams {
-                rotation_period_s: 864_000.0,
-                surface_pressure_pa: 1e6,
-                ..earth.clone()
-            },
-            None,
-        ),
-        ("water world", earth.clone(), Some(true)),
-        ("no ocean", earth.clone(), Some(false)),
-    ];
-    for (name, params, all) in planets {
-        let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
-        let grid = &world.grid;
-        let mut heights = world.field(SURFACE_HEIGHT).expect("heights").values.clone();
-        if let Some(ocean) = all {
-            heights = heights_of(&vec![ocean; grid.len()]);
-        }
-        let sea_level = if all.is_some() {
-            0.0
-        } else {
-            world.sea_level_m
-        };
-        let temperature = monthly_temperature(&params, grid, &heights, sea_level);
-        let model = sea_model_with(
-            &params,
-            grid,
-            (&heights, sea_level),
-            &temperature,
-            &overturning(),
-        );
-        let insolation = monthly_insolation(&params, grid);
-        let t = model.periodic_state(&insolation);
-        let (lo, hi) = t
-            .surface_k
-            .iter()
-            .flatten()
-            .fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
-        let upwelled = model
-            .upwelling_m3_s()
-            .iter()
-            .flatten()
-            .fold(0.0_f64, |a, &w| a.max(w));
-        let (worst, deep) = year_budget(&model, &insolation);
-        println!(
-            "{name}: {} years (converged {}), surface {lo:.1} to {hi:.1} K, largest upwelling \
-             {:.3} Sv; largest imbalance {worst:e} W/m², deep heat up to {deep:.3} W/m²",
-            t.years,
-            t.converged,
-            upwelled / 1e6
-        );
-        for month in t.sea_level_k.iter().chain(&t.surface_k) {
-            assert!(month.iter().all(|v| v.is_finite() && *v > 0.0), "{name}");
-        }
-        for month in model.upwelling_m3_s() {
-            assert!(month.iter().all(|w| w.is_finite() && *w >= 0.0), "{name}");
-        }
-        assert!(t.converged || t.years == MAX_YEARS, "{name}");
-        assert!(worst <= 1e-5, "{name}");
-        if all == Some(false) {
-            assert_eq!(upwelled.to_bits(), 0.0_f64.to_bits());
-        }
-        if all == Some(true) {
-            assert!(upwelled > 0.0, "{name}");
-        }
-    }
-}
-
-#[test]
-fn golden_fingerprint_of_earth_overturning_sea_surface() {
-    // Earth's world of seed 1 on 10,000 cells, the winds and currents of
-    // its energy balance, the sea surface with the overturning and the
-    // mixed layer at its periodic state: FNV-1a over the bits of the twelve
-    // monthly sea-level temperatures, the twelve surface temperatures and
-    // the twelve upwellings (f64, little-endian, cells in index order). A
-    // change means that the same world has a different sea surface.
-    // Recorded after the other tests passed and the maps of out/M4-36 were
-    // viewed (ticket M4-36).
-    let sea = earth_overturning_sea_10k();
-    let t = &sea.temperature;
-    let bytes: Vec<u8> = t
-        .sea_level_k
-        .iter()
-        .chain(&t.surface_k)
-        .chain(sea.model.upwelling_m3_s())
-        .flat_map(|m| m.iter().flat_map(|v| v.to_bits().to_le_bytes()))
-        .collect();
-    let fingerprint = fnv1a64(&bytes);
-    println!("fingerprint {fingerprint:#018X}, {} years", t.years);
-    assert_eq!(fingerprint, GOLDEN);
-}
-
-/// The golden fingerprint (recorded after the criteria's tests passed and
-/// the maps of out/M4-36 were viewed; 15 years).
-const GOLDEN: u64 = 0xAF0E_A094_D4ED_CA5F;
 
 // ---------------------------------------------------------------------------
 // Panics.
@@ -1459,13 +1360,7 @@ fn the_mixed_layer_conserves_a_warm_deep_water_s_heat() {
     // layers' tolerance, and the budget's upwelling is the deep ocean's heat
     // q (T'_b − T_fz − κ (T_d − T_fz)) of b's surface by hand.
     let t_d = 280.0;
-    let (model, a, b) = one_flux_from(
-        &SeaSurfaceParams {
-            ekman_overturning: true,
-            ..SeaSurfaceParams::earth()
-        },
-        t_d,
-    );
+    let (model, a, b) = one_flux_from(&SeaSurfaceParams::earth(), t_d);
     let n = model.len();
     let earth = PlanetParams::earth();
     let r2 = earth.radius_m * earth.radius_m;
@@ -1520,13 +1415,7 @@ fn with_the_freezing_point_as_its_deep_water_the_model_is_bit_for_bit() {
     let g = SphereGrid::fibonacci(2_000, 1).expect("grid");
     let insolation = monthly_insolation(&PlanetParams::earth(), &g);
     let bits = |x: &[f64]| x.iter().map(|v| v.to_bits()).collect::<Vec<u64>>();
-    for sea in [
-        single_overturning(),
-        SeaSurfaceParams {
-            ekman_overturning: true,
-            ..SeaSurfaceParams::earth()
-        },
-    ] {
+    for sea in [single_overturning(), SeaSurfaceParams::earth()] {
         let t_fz = sea.freezing_temperature_k;
         let deep = continent_model(&sea, t_fz);
         let ocean = continent(&g);
@@ -1566,7 +1455,7 @@ fn with_the_freezing_point_as_its_deep_water_the_model_is_bit_for_bit() {
             bits(&plain.ocean_heat_convergence_w(&my))
         );
     }
-    let coastal = SeaSurfaceParams::earth();
+    let coastal = coastal();
     let warm = continent_model(&coastal, 300.0);
     let plain = continent_model(&coastal, coastal.freezing_temperature_k);
     assert_eq!(
@@ -1640,7 +1529,7 @@ fn a_warm_deep_water_closes_every_budget() {
     let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let temperature = monthly_temperature(&params, grid, heights, world.sea_level_m);
     let insolation = monthly_insolation(&params, grid);
-    for sea in [single_overturning(), overturning()] {
+    for sea in [single_overturning(), SeaSurfaceParams::earth()] {
         let model = sea_model_deep(
             &params,
             grid,

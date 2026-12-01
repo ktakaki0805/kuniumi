@@ -1780,11 +1780,14 @@ fn the_newton_step_settles_a_seasonal_dry_planet() {
     // about 13 a year (18, 27 and 41 years on 10,000, 40,000 and 160,000
     // cells); in 9 since the mixed layer and the gust speed of 1.5 m/s of
     // ticket M4-37. The Newton–Krylov step solves the year map's Newton step:
-    // 5 years (prototype). After the first year, from no vapour, its
+    // 5 years (prototype); 6 since the Ekman overturning and the `A` and `D`
+    // of ticket M4-49 (the balance step alone still 9). After the first
+    // year, from no vapour, its
     // correction `d` leaves the true residual of the Newton step,
     // ‖r − (I − M)(r + d)‖ (areas' norm, the products by the linearised year
     // of that year's sets), within its tolerance of 10⁻³ ‖r‖ (measured
-    // 5.0 × 10⁻⁵), where the balance step alone
+    // 5.0 × 10⁻⁵; 6.8 × 10⁻⁴ since ticket M4-49), where the balance step
+    // alone
     // (`d = δ`) leaves 3 × 10⁻² of it. Its state is the model's own: within
     // 10⁻⁷ kg/m² of the monthly vapour that the same model's years reach
     // alone, run until no monthly mean changes by more than 10⁻⁹ kg/m² (in
@@ -1835,7 +1838,7 @@ fn the_newton_step_settles_a_seasonal_dry_planet() {
          (change {:e})",
         stepped.years, stepped.change_kg_m2, mean.years, mean.change_kg_m2
     );
-    assert!(stepped.converged && stepped.years == 5);
+    assert!(stepped.converged && stepped.years == 6);
     assert!(stepped.unsettled_steps == 0 && stepped.failed_solves == 0);
     assert!(mean.converged && mean.years == 9);
     if cfg!(debug_assertions) {
@@ -2120,4 +2123,9 @@ fn golden_fingerprint_of_earth_moisture() {
 /// frozen seas in the coupled loop whose temperatures and winds drive it;
 /// world-breaking; was 0xDE41_3D3B_6D3A_D350) after the other tests passed
 /// and the maps of out/M4-38 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x93DC_0DA0_6005_9447;
+/// Recorded again in ticket M4-49 (the Climate stage with the Ekman
+/// overturning and `A` and `D` fitted again: the coupled winds and
+/// temperatures that drive it; world-breaking; was 0x93DC_0DA0_6005_9447)
+/// after the other tests passed and the maps of out/M4-49 were viewed (the
+/// value of ticket M4-43's implementation).
+const GOLDEN_FINGERPRINT: u64 = 0x02F2_D049_F646_5E7A;

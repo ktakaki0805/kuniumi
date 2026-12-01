@@ -60,18 +60,22 @@ use crate::stages::climate::energy_balance::{
 use crate::stages::climate::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use crate::stages::climate::ocean::{OceanModel, OceanParams, WindStress};
 use crate::stages::climate::test_worlds::{
-    earth_10k, earth_reference, earth_sea_10k, earth_sea_reference, earth_single_sea_reference,
-    sea_model_deep, sea_model_of, sea_model_with,
+    coastal, earth_10k, earth_reference, earth_sea_10k, earth_sea_reference,
+    earth_single_sea_reference, sea_model_deep, sea_model_of, sea_model_with,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
 /// One degree in radians.
 const DEG: f64 = PI / 180.0;
 
-/// The sea surface's parameters with the mixed layer, the Climate stage's
-/// since ticket M4-37.
+/// The sea surface's parameters with the mixed layer and the coastal
+/// upwelling of ticket M4-05 (`test_worlds::coastal`): the Climate stage's
+/// from ticket M4-37 to ticket M4-49, which added the Ekman overturning; the
+/// machinery of the two layers, which [`SeaSurfaceModel::new`] builds
+/// without the overturning, and the comparisons with the single layer,
+/// which has none either.
 fn mixed() -> SeaSurfaceParams {
-    SeaSurfaceParams::earth()
+    coastal()
 }
 
 /// Heights of a mask: −1,000 m in the ocean, +1,000 m on land (sea level 0).
@@ -166,16 +170,19 @@ fn the_parameters_of_the_mixed_layer() {
         SeaSurfaceParams::AIR_SEA_COUPLING_W_M2_K.to_bits(),
         23.4_f64.to_bits()
     );
-    // The Climate stage's sea surface has the two layers (ticket M4-37);
-    // the single layer is the limit γ = ∞ of the same parameters.
+    // The Climate stage's sea surface has the two layers (ticket M4-37) and
+    // the Ekman overturning (ticket M4-49); the single layer is the limit
+    // γ = ∞ of the same parameters with the coastal upwelling of ticket
+    // M4-05, the stage's sea surface before ticket M4-49.
     let earth = SeaSurfaceParams::earth();
     assert_eq!(earth.air_sea_coupling_w_m2_k.to_bits(), 23.4_f64.to_bits());
-    assert!(earth.has_mixed_layer());
+    assert!(earth.has_mixed_layer() && earth.ekman_overturning);
     let single = SeaSurfaceParams::single_layer();
     assert!(single.air_sea_coupling_w_m2_k.is_infinite() && !single.has_mixed_layer());
     assert_eq!(
         SeaSurfaceParams {
             air_sea_coupling_w_m2_k: f64::INFINITY,
+            ekman_overturning: false,
             ..earth
         },
         single
@@ -1412,7 +1419,10 @@ fn earth_with_a_mixed_layer_swings_with_the_seasons() {
     // about 33–34 K) until ticket M4-37 took them on land only: 32.85 K
     // against 33.22 K with one layer, and 29.33 against 28.57 K on 10,000
     // cells. Measured since ticket M4-37: ratios 4.06, 4.05, 5.32, 5.10 and
-    // 4.34 on 40,000 cells, 5.38 and 4.89 on 10,000.
+    // 4.34 on 40,000 cells, 5.38 and 4.89 on 10,000. Since the Ekman
+    // overturning of ticket M4-49, with `A` and `D` fitted again: 4.65, 5.17,
+    // 6.53, 6.19 and 3.63 on 40,000 cells, 6.90 and 6.38 on 10,000; the
+    // frozen ocean 39.28 K (the single layer 46.19 K), 35.61 K on 10,000.
     // Since ticket M4-37 the shared run of the sea surface
     // (`test_worlds::earth_sea_reference`) has the mixed layer, and the
     // single layer is `earth_single_sea_reference`.

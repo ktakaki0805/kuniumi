@@ -653,6 +653,32 @@ mod tests {
     /// run swings). Off the box, corner 48 at obliquity 0° settles again at
     /// each of the 23 of its 24 seeds and eccentricities that settled before
     /// ticket M4-38.
+    ///
+    /// The Ekman overturning of ticket M4-49 in the Climate stage (with the
+    /// deep water, the acceleration, the friction of the grid and the stall
+    /// of tickets M4-44, M4-45 and M4-48, and `A` and `D` fitted again)
+    /// keeps every list empty: the bounds tests at seed 3 in release and
+    /// debug builds, and a scratch scan of the stage's models (`climate`, as
+    /// the stage runs them on the worlds of the Crust stage) of the 135
+    /// planets at seeds 1 to 3, in which every model of every planet
+    /// settles with every value finite and no warning, the coupled loops in
+    /// 1,414, 1,408 and 1,397 years summed (ticket M4-48's scan at the same
+    /// `A` and `D`, the same sums), the slowest corner 113 (13,000 km, the
+    /// gravity of the smallest bulk density, 8-hour days, a 90-day year,
+    /// 2,500 W/m², the most water, 10 bar) in 74 years at seed 2, every
+    /// moisture within 7 years. Off the box, of the 864 planets of ticket
+    /// M4-38's scan 37 warn (54 in ticket M4-39's scan): 34 coupled loops
+    /// are not periodic after 100 years (51), 30 of them corner 16's (24;
+    /// 8 newly unsettled and 2 newly settled, 7 of the 8 unsettled with
+    /// these `A` and `D` without the overturning too: the refit, not the
+    /// overturning), 2 corner 48's at obliquity 45° and 2 orbit 0's at
+    /// obliquity 0°, at seed 4 the CLI's warnings test (corner 48's two
+    /// and orbit 0's at seed 4 newly unsettled by the overturning: these
+    /// `A` and `D` without it settle them in 20, 23 and 67 years); corner
+    /// 48's 18 unsettled loops before (16 at 90°, one at 0° and one at
+    /// 60°) all settle, 28 loops in all newly settle; corner 16's energy
+    /// balance does not settle in 25 of its runs, as before (follow-up
+    /// M4-51).
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's
@@ -832,7 +858,10 @@ mod tests {
     /// and 81 relax, and 96 and 112 settle without; 17 and 81 warned of the
     /// moisture until ticket M4-22; 16 warned of the energy balance from
     /// ticket M4-10 to ticket M4-24; with the mixed layer of ticket M4-37 16,
-    /// 17, 48, 49, 80 and 81 relax and 96 takes 89 years) and Earth.
+    /// 17, 48, 49, 80 and 81 relax and 96 takes 89 years; with the Ekman
+    /// overturning of ticket M4-49 16, 49, 80, 112 and 113 relax and 48 and
+    /// 96 are accelerated from their stall, settling in 33 and 16 years, 79
+    /// and 18 without it, a scratch scan of that ticket) and Earth.
     fn assert_finite_worlds(keep: impl Fn(Option<u32>) -> bool) {
         let settings = bounds_settings();
         let debug = cfg!(debug_assertions);

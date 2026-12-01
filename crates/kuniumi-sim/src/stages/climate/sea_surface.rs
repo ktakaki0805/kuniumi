@@ -1,8 +1,10 @@
 //! The sea-surface temperature: the energy balance with the heat carried by
 //! the ocean currents and taken by coastal upwelling (design: 気候モデル /
-//! 構成要素, row 海面水温; ticket M4-05), and, as an option, by the Ekman
-//! overturning of its surface layer with equatorial and open-ocean upwelling
-//! (below, "The Ekman overturning"; ticket M4-36).
+//! 構成要素, row 海面水温; ticket M4-05), or by the Ekman overturning of its
+//! surface layer with equatorial, open-ocean and coastal upwelling (below,
+//! "The Ekman overturning"; ticket M4-36), the Climate stage's since ticket
+//! M4-49 ([`SeaSurfaceParams::earth`]; the coastal upwelling alone with
+//! `ekman_overturning` off and in [`SeaSurfaceParams::single_layer`]).
 //!
 //! The design asks that the currents move heat ("海流で熱を移流") and that
 //! coastal upwelling on the eastern shores of the oceans cool the sea
@@ -532,13 +534,13 @@
 //! # The Ekman overturning
 //!
 //! (Ticket M4-36; an option of the sea surface,
-//! [`SeaSurfaceParams::ekman_overturning`], off in
-//! [`SeaSurfaceParams::earth`] until the Climate stage takes it, ticket
-//! M4-49, once tickets M4-44 and M4-45 have made it settle on the hot, fast
+//! [`SeaSurfaceParams::ekman_overturning`], on in
+//! [`SeaSurfaceParams::earth`] since the Climate stage took it in ticket
+//! M4-49, once tickets M4-44 and M4-45 had made it settle on the hot, fast
 //! water worlds, whose solves ticket M4-42 keeps finite, and ticket M4-48
-//! makes Earth's own loop settle on the worlds where it did not (ticket
-//! M4-43's finding on 160,000 cells), below, "The deep water" and
-//! "Limitations".)
+//! had made Earth's own loop settle on the worlds where it did not (ticket
+//! M4-43's finding on 160,000 cells), below, "The deep water", "The
+//! friction of the grid" and "Limitations".)
 //! The currents of ticket M4-04 are barotropic: across a latitude
 //! their transport sums to zero, and the heat they carry comes only from
 //! the east–west contrasts of the sea surface, 0.1–0.3 PW in the tropics,
@@ -649,15 +651,42 @@
 //! carrying part of the heat that `D` stood for: the coupled state is at
 //! 288.85 K with a `P₂` coefficient of −22.73 K and its worst 10° band
 //! 8.23 K from North & Coakley's fit (287.99 K, −28.01 K, 4.16 K); ticket
-//! M4-49 fits `A` and `D` again (the prototype of ticket M4-40: `A` =
-//! 203.0 W/m² and `D⊕` = 0.400 W m⁻² K⁻¹ give 288.03 K, −27.98 K and
-//! every band within 4.70 K, the coupled loop then taking 56 years). On
+//! M4-40 fitted `A` and `D` again (`A` = 203.0 W/m² and `D⊕` = 0.400
+//! W m⁻² K⁻¹; below, "Calibration"). On
 //! 10,000 cells the deep ocean's heat reaches about 10 W/m² over the
 //! planet in a sub-step, every sub-step's budget closing within
 //! 10⁻⁶ W/m². A year costs what it did, the months' operators being quickly
 //! assembled: from the warm start 6.97 s on 40,000 cells (7.02 s) and
 //! 1.15 s on 10,000 (1.28 s), the periodic state 103.7 s in 17 years
 //! (98.2 s, 16) and 15.7 s in 15 (16.9 s, 16; release, one run at a time).
+//!
+//! **In the Climate stage** (ticket M4-49: [`SeaSurfaceParams::earth`] with
+//! the overturning, the deep water, the friction of the grid and the loop's
+//! acceleration of tickets M4-44, M4-45 and M4-48, and that `A` and `D`; the
+//! Earth-parameter world of seed 1 on 40,000 cells, release; without the
+//! overturning, with the same `A` and `D`, in brackets). The coupled loop
+//! stalls and is accelerated from year 11 ([`super::coupling`],
+//! "Relaxation"; ticket M4-48) and settles in 28 years, its deep water
+//! `T_fz` in every year (19 before ticket M4-49, with the `A` and `D` of
+//! ticket M4-37; 56 without the stall, to the same state to every digit
+//! printed, ticket M4-43's implementation): the
+//! ocean carries 1.90, 1.86 and 1.73 PW northwards at 10°, 15° and 20° N
+//! (0.19, 0.30, 0.39) and 2.15, 2.14 and 2.01 PW southwards at 10–20° S;
+//! the large ocean (55–160° E) is at 24.29 °C on the equator, 5.44 K colder
+//! than its 5–10° N and 6.33 K colder than its 5–10° S (35.35 °C, 0.85 and
+//! 0.94 K warmer), from 23.4 °C at 55° E through 24.6–25.7 °C to 20.0 °C
+//! at 160° E, under an annual westerly of up to 1.0 m/s in the west of the
+//! ocean and easterlies of up to 1.7 m/s east of 105° E; 109 Sv rise within 5° of
+//! the equator, 41 Sv at 5–30° and 31 Sv poleward. With the winds of the
+//! energy balance alone the transport is 1.02, 1.25 and 1.16 PW (0.16, 0.26,
+//! 0.34). On the 10,000 cells of the debug builds (another world) the loop
+//! takes 22 years (accelerated from year 12; 46 without the stall): 1.49,
+//! 1.52 and 1.42 PW, the equator (165° E–135° W) at 18.38 °C, 4.77 and
+//! 7.93 K colder. The cold band and the warm water at 5–15° on either side
+//! of it move the precipitation off the equator into two bands
+//! (`out/M4-49/`: the stage's state against `main`'s); the
+//! tropical oceans' sea-level temperature and the extratropics' change as
+//! described in "Calibration" below.
 //!
 //! # The deep water
 //!
@@ -813,6 +842,38 @@
 //! then, is no longer calibrated on its own (with these `A` and `D` and the
 //! winds of the energy balance alone 287.71 K and −28.03 K). The moisture's
 //! gust speed was lowered with them ([`super::moisture`], "Calibration").
+//! With the Ekman overturning in the Climate stage (ticket M4-49; above,
+//! "The Ekman overturning"), whose ocean carries part of the heat that `D`
+//! stood for, the coupled state with those `A` and `D` warmed to 288.85 K
+//! and its `P₂` coefficient weakened to −22.73 K (its worst band 8.23 K;
+//! ticket M4-36), so `A` and `D` were fitted again in the same way on its
+//! coupled state (the prototype of ticket M4-40, whose state the deep water,
+//! the acceleration and the friction of the grid of tickets M4-44 and M4-45
+//! leave bit for bit on 40,000 cells, and the stall of ticket M4-48 to every
+//! digit printed; `∂T̄/∂A` −0.80 K per W/m², `∂P₂/∂A`
+//! −0.85 K per W/m², `∂P₂/∂D` +0.41 K per 0.01 W m⁻² K⁻¹, `∂T̄/∂D` +0.09 K
+//! per 0.01; the Newton step from 203.0 and 0.40 lands at 203.04 and
+//! 0.4005): `A` = 203.0 W/m² and `D⊕` = 0.400 W m⁻² K⁻¹ give 288.030 K,
+//! −27.984 K and every band within 4.70 K, a precipitation of 1.060 m/yr
+//! and 24.9 kg/m² of precipitable water at the gust speed of 1.5 m/s,
+//! which stays (targets 1.0 ± 0.1 m/yr and 25 ± 3 kg/m²): 29 % less
+//! diffusion than with the coastal upwelling. The frozen ocean north of
+//! 70° N swings by 35.47 K, its coldest month −34.93 °C and its warmest
+//! +0.53 °C (32.62 K, −31.65 °C and +0.97 °C before; observed about
+//! 33–34 K). Against the stage's state before (the coastal upwelling and
+//! the `A` and `D` of ticket M4-37; `out/M4-49/`) the equatorial oceans are
+//! about 5 K colder in their 10° bands (up to 16 K along the equator), the
+//! subtropical and southern oceans 1–2 K warmer, and the northern land
+//! poleward of 50° N 2–4 K colder (the less diffusive air carrying less heat
+//! over the continents), so that the 10° bands depart from North & Coakley's
+//! fit by −1.8 K at the equator and −4.6 K at the north pole (+1.0 and
+//! −1.9 K before); the precipitation leaves the equatorial oceans (about
+//! 2 m/yr less in their 10° bands) for bands at 10–20° on either side
+//! (about 1 m/yr more). With the winds of the energy balance alone the sea
+//! surface is no longer near the calibration (287.50 K, −31.51 K, its worst
+//! band 7.26 K; without the overturning 286.56 K, −36.04 K, 11.44 K): those
+//! winds have no equatorial divergence, so the overturning sinks water at
+//! the equator (above), and only the coupled state is fitted.
 //! Provisional until ticket M4-08 calibrates on Earth's topography.
 //!
 //! # Limitations
@@ -854,9 +915,10 @@
 //!   a year);
 //!   the years' changes stop falling at about 10⁻⁶ K, the
 //!   tolerance of the solves at the air nodes (one layer: a few 10⁻⁷ K).
-//! - Without the Ekman overturning (above) the currents are the barotropic
-//!   gyres of ticket M4-04: no overturning, no Ekman heat transport, no
-//!   equatorial upwelling or cold tongue. The ocean's northward heat
+//! - Without the Ekman overturning (above; the Climate stage's sea surface
+//!   before ticket M4-49) the currents are the barotropic gyres of ticket
+//!   M4-04: no overturning, no Ekman heat transport, no equatorial upwelling
+//!   or cold tongue. The ocean's northward heat
 //!   transport on Earth is about 0.4 PW at 45–60° N and −0.35 PW at 45–60°
 //!   S, but only about 0.1–0.3 PW at 10–30° N and nearly 0 within 10° of
 //!   the equator, where the observed 1.5–2 PW are carried mostly by the
@@ -891,9 +953,21 @@
 //!   corner 122, settled in 23 years without it, did not end within the 30
 //!   minutes its run was given, and corners 57 and 59 (13,000 km, a 10-year orbit,
 //!   0.1 bar, frozen seas), 0.75 and 0.46 K from settling without it, swing
-//!   by about 117 K a year, never relaxed (follow-up M4-46). Earth's own
+//!   by about 117 K a year, never relaxed (follow-up M4-46). The Climate
+//!   stage, which takes the overturning since ticket M4-49, warns of such a
+//!   loop ([`super::Climate::warnings`]); of the 864 planets of ticket
+//!   M4-38's scan (1,000 cells, off the bounds tests' box) 34 have a coupled
+//!   loop not periodic after 100 years (51 before; 28 newly settled, among
+//!   them all 18 of corner 48's, and 11 newly unsettled), among them the
+//!   hot water worlds corner 48 at obliquity 45° at seeds 4 and 6 and orbit
+//!   0 at obliquity 0° at seeds 4 and 6, at seed 4 changing by 4.4 K in its
+//!   last year (the CLI's warnings test; corner 48's two and orbit 0's at
+//!   seed 4 settled before and are unsettled by the overturning), and 30 of
+//!   the dry corner 16's (24 before, the `A` and `D` fitted with the
+//!   overturning unsettling 7 more; follow-up M4-51 for both; the scan of
+//!   ticket M4-49). Earth's own
 //!   loop with the overturning (M4-40's `A` and `D`, the stage's sea
-//!   surface with the option) settled in 46 and 56 years on 10,000 and
+//!   surface since ticket M4-49) settled in 46 and 56 years on 10,000 and
 //!   40,000 cells but was not periodic after [`MAX_YEARS`] on 160,000,
 //!   changing by 15–26 K a year (ticket M4-43): not a property of the fine
 //!   grid but of that world, whose equatorial ocean and the circulation's
@@ -903,7 +977,9 @@
 //!   10,000 cells did not; since ticket M4-48 such a loop is accelerated
 //!   once it stalls ([`super::coupling`], "Relaxation") and settles (the
 //!   world of seed 1 in 22, 28, 28, 39 and 34 years on 10,000, 40,000,
-//!   80,000, 160,000 and 650,000 cells). On the worlds of other seeds the
+//!   80,000, 160,000 and 650,000 cells; the Climate stage's loop the
+//!   same 39 years on 160,000, ticket M4-49). On the
+//!   worlds of other seeds the
 //!   overturning is stronger than on the calibration world: 1.4–4.2 PW
 //!   northwards at 10–20° N on the 10,000-cell worlds of seeds 1 to 16,
 //!   seed 1's 1.4–1.5 PW the least, 2.8–4.3 PW on the 160,000- and
@@ -1019,9 +1095,10 @@ pub struct SeaSurfaceParams {
     /// transport through the cells' edges with the currents, upwelling
     /// where it diverges and subduction where it converges
     /// ([`SeaSurfaceModel::with_overturning`]); otherwise the coastal
-    /// upwelling of ticket M4-05 ([`SeaSurfaceModel::new`]). False in
-    /// [`earth`](Self::earth) until the Climate stage takes it (ticket
-    /// M4-49, after tickets M4-42, M4-44, M4-45 and M4-48).
+    /// upwelling of ticket M4-05 ([`SeaSurfaceModel::new`]). True in
+    /// [`earth`](Self::earth), the Climate stage's since ticket M4-49 (after
+    /// tickets M4-42, M4-44, M4-45 and M4-48 made it settle); false in
+    /// [`single_layer`](Self::single_layer).
     pub ekman_overturning: bool,
     /// `s`, the least half-width of the equatorial frictional layer of the
     /// Ekman overturning's transport in mean spacings of the grid's cells
@@ -1058,22 +1135,26 @@ impl SeaSurfaceParams {
     /// which the sea is under full ice (ticket M4-28).
     pub const FREEZING_TEMPERATURE_K: f64 = EnergyBalanceParams::SEA_WATER_FREEZING_TEMPERATURE_K;
 
-    /// Earth's `A` (W/m²) for the energy balance with currents: 203.4,
-    /// fitted with the mixed layer (module documentation, "Calibration";
-    /// ticket M4-37; 203.0 with the single layer, fitted with the sea's ramp
-    /// from its freezing point and the winter inversion of ticket M4-28,
-    /// 204.1 with the sea ice of ticket M4-11 before them, 202.8 with the
-    /// zenith angle law of the albedo before that, 202.6 with the `P₂`
-    /// form); the energy balance alone has 202.8.
-    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 203.4;
+    /// Earth's `A` (W/m²) for the energy balance with currents: 203.0,
+    /// fitted with the Ekman overturning (module documentation,
+    /// "Calibration"; ticket M4-40, taken by the Climate stage in ticket
+    /// M4-49; 203.4 with the mixed layer and the coastal upwelling, ticket
+    /// M4-37; 203.0 with the single layer, fitted with the sea's ramp from
+    /// its freezing point and the winter inversion of ticket M4-28, 204.1
+    /// with the sea ice of ticket M4-11 before them, 202.8 with the zenith
+    /// angle law of the albedo before that, 202.6 with the `P₂` form); the
+    /// energy balance alone has 202.8.
+    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 203.0;
 
-    /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.561,
-    /// fitted with the mixed layer (module documentation, "Calibration";
-    /// ticket M4-37; 0.549 with the single layer of ticket M4-28, 0.486
-    /// with the sea ice of ticket M4-11 before it, 0.502 with the zenith
-    /// angle law before that, 0.508 with the `P₂` form); the energy balance
-    /// alone has 0.612.
-    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.561;
+    /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.400,
+    /// fitted with the Ekman overturning, whose ocean carries part of the
+    /// heat that `D` stood for (module documentation, "Calibration"; ticket
+    /// M4-40, taken by the Climate stage in ticket M4-49; 0.561 with the
+    /// mixed layer and the coastal upwelling, ticket M4-37; 0.549 with the
+    /// single layer of ticket M4-28, 0.486 with the sea ice of ticket M4-11
+    /// before it, 0.502 with the zenith angle law before that, 0.508 with
+    /// the `P₂` form); the energy balance alone has 0.612.
+    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.400;
 
     /// `γ` (W m⁻² K⁻¹) of the two layers (module documentation, "The mixed
     /// layer"): 23.4, the coefficient of the ocean's equation `λ_so` of
@@ -1087,10 +1168,13 @@ impl SeaSurfaceParams {
 
     /// The parameters (the same for every planet), with the mixed layer
     /// under the air, `γ` =
-    /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K): the sea
-    /// surface of the Climate stage (module documentation, "The mixed
-    /// layer"; ticket M4-37, the single layer before it), without the Ekman
-    /// overturning of ticket M4-36 ("The Ekman overturning").
+    /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K), and the
+    /// Ekman overturning of ticket M4-36 with its friction of the grid: the
+    /// sea surface of the Climate stage (module documentation, "The mixed
+    /// layer" and "The Ekman overturning"; the mixed layer since ticket
+    /// M4-37, the single layer before it; the overturning since ticket
+    /// M4-49, the coastal upwelling of ticket M4-05 before it, which
+    /// `ekman_overturning: false` gives).
     pub fn earth() -> Self {
         Self {
             upwelling_contrast: Self::UPWELLING_CONTRAST,
@@ -1099,19 +1183,22 @@ impl SeaSurfaceParams {
             volumetric_heat_capacity_j_m3_k: EnergyBalanceParams::SEAWATER_DENSITY_KG_M3
                 * EnergyBalanceParams::SEAWATER_SPECIFIC_HEAT_J_KG_K,
             air_sea_coupling_w_m2_k: Self::AIR_SEA_COUPLING_W_M2_K,
-            ekman_overturning: false,
+            ekman_overturning: true,
             ekman_layer_spacings: Self::EKMAN_LAYER_SPACINGS,
         }
     }
 
     /// [`earth`](Self::earth) with the single layer of tickets M4-05 to
-    /// M4-34, one temperature per cell: the limit `γ = ∞` of the mixed layer
-    /// (module documentation, "The mixed layer"), for tests and comparisons.
-    /// It takes the same [`energy_balance`](Self::energy_balance), whose `A`
-    /// and `D⊕` are fitted with the mixed layer (ticket M4-37).
+    /// M4-34, one temperature per cell, and its coastal upwelling (ticket
+    /// M4-05): the limit `γ = ∞` of the mixed layer (module documentation,
+    /// "The mixed layer") without the Ekman overturning, for tests and
+    /// comparisons. It takes the same [`energy_balance`](Self::energy_balance),
+    /// whose `A` and `D⊕` are fitted with the mixed layer and the
+    /// overturning (tickets M4-37 and M4-49).
     pub fn single_layer() -> Self {
         Self {
             air_sea_coupling_w_m2_k: f64::INFINITY,
+            ekman_overturning: false,
             ..Self::earth()
         }
     }
@@ -3252,11 +3339,13 @@ pub struct SeaSurface {
 /// `grid`: the surface `heights_m` (m, one per cell, on the datum of
 /// `sea_level_m`, ocean where at most the sea level), the energy balance's
 /// parameters of [`SeaSurfaceParams::energy_balance`], the currents
-/// `currents` (ticket M4-04), and the coastal upwelling of the monthly
-/// stress ([`monthly_wind_stress`]) of the circulation `circulation`
-/// (ticket M4-03) over the sea-level temperatures of `temperature` (ticket
-/// M4-02, from which the winds and currents were computed), with the sea
-/// surface of [`SeaSurfaceParams::earth`] ([`SeaSurfaceModel::from_stress`]);
+/// `currents` (ticket M4-04), and the Ekman overturning (the coastal
+/// upwelling before ticket M4-49) of the monthly stress
+/// ([`monthly_wind_stress`]) of the circulation `circulation` (ticket M4-03)
+/// over the sea-level temperatures of `temperature` (ticket M4-02, from
+/// which the winds and currents were computed), with the sea surface of
+/// [`SeaSurfaceParams::earth`] ([`SeaSurfaceModel::from_stress`], the deep
+/// water at `T_fz`);
 /// run to its periodic state ([`SeaSurfaceModel::periodic_state`]).
 ///
 /// # Panics
