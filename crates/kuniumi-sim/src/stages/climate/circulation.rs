@@ -275,6 +275,57 @@
 //! 30–35° to 55–60° (at most +5.4 m/s), with polar easterlies beyond
 //! (ticket M4-03, Result).
 //!
+//! # The equatorial easterly
+//!
+//! (Ticket M4-41; an option, [`CirculationParams::equatorial_easterly_width_rad`],
+//! off in [`CirculationParams::for_planet`] until the Climate stage takes
+//! it, ticket M4-52.) The trades' easterly is the Coriolis part of the
+//! balance, `f G_n / (r² + f²)`, which vanishes at the equator: with `r` the
+//! band `|f| < r` reaches 19° on Earth, and at `f = 0` only the zonal
+//! pressure gradient is left, whose mean around a latitude is zero. Its
+//! zonally varying part is the response to the thermal anomaly of R. S.
+//! Lindzen & S. Nigam (1987, above), `u = (R_d h / r) ∂T/∂x`: a contrast of
+//! 5 K across a 10,000-km ocean makes about 1 m/s. On Earth the air that
+//! flows towards the equator keeps the trades' momentum, which the boundary
+//! layer takes down from the free troposphere (B. Stevens, J. Duan, J. C.
+//! McWilliams, M. Münnich & J. D. Neelin 2002, "Entrainment, Rayleigh
+//! friction, and boundary layer winds over the tropical Pacific", J.
+//! Climate 15, 30–44; L. E. Back & C. S. Bretherton 2009, "On the
+//! relationship between SST gradients, boundary layer winds, and
+//! convergence over the tropical oceans", J. Climate 22, 4182–4196): the
+//! zonally uniform "external" easterly of the Hadley circulation that the
+//! intermediate coupled models take, and whose upwelling the coupled
+//! feedbacks of the thermocline turn into a cold tongue in the east of the
+//! ocean (H. A. Dijkstra & J. D. Neelin 1995, "Ocean–atmosphere interaction
+//! and the tropical climatology. Part II: Why the Pacific cold tongue is in
+//! the east", J. Climate 8, 1325–1342). With the option, after the balance,
+//! each month:
+//!
+//! ```text
+//! u_i += U_t exp(−φ_i² / (2 L²)),   U_t = min(0, ½ (min_{0 ≤ φ_k ≤ φ_H} ū_k + min_{−φ_H ≤ φ_k ≤ 0} ū_k))
+//! ```
+//!
+//! with `ū_k` the area-weighted zonal mean of the balance's zonal wind in
+//! the `k`-th of the bands of the grid's mean spacing `Δ = √(4π/n)` in
+//! latitude (`⌊π/Δ⌋` bands; summed in index order, a band without cells
+//! skipped), `φ_k` its centre and `φ_H` the edge of the Hadley cell
+//! ([`Cells::hadley_edge_rad`], at most π/2, taken in the geographic
+//! latitude): the strongest zonal-mean trades of each hemisphere within the
+//! Hadley cell, averaged, carried into a Gaussian band of half-width
+//! `L = φ_H / 6` ([`CirculationParams::with_equatorial_easterly`]; Earth's
+//! 5°, 2.9° for 8-hour days, 15° where the cell reaches the pole). The
+//! amplitude is the planet's own trades, so a planet without trades has
+//! none; the width is the model's choice (ticket M4-41's prototype, whose
+//! alternative, the zonal mean between the two hemispheres' strongest
+//! trades raised to their interpolation, made the same warm pool but
+//! changed the trades over ±18°). The meridional wind and the pressure are
+//! the balance's. On the 40,000-cell Earth of ticket M4-41 (the coupled
+//! loop with the thermocline of [`super::sea_surface`], "The thermocline")
+//! `U_t` is about −2.6 m/s and the zonal-mean zonal wind at the equator
+//! −3.2 m/s instead of 0; along the equator of the large ocean −3.2 m/s in
+//! its western third and −4.3 m/s in its eastern third, over the cold
+//! tongue (the Lindzen–Nigam part).
+//!
 //! # The temperature bound
 //!
 //! The circulation takes the month's sea-level temperatures bounded above
@@ -339,6 +390,11 @@
 //!   whose continents are cooler than the ocean in the annual mean (ticket
 //!   M4-02): continents carry a small permanent high, and summer heat lows
 //!   are weaker than observed.
+//! - Without the equatorial easterly (above) no easterly crosses the
+//!   equator but that of the zonal contrasts: the zonal-mean zonal wind
+//!   there is about 0 (Earth's coupled state of ticket M4-41: −0.01 m/s,
+//!   −2.4 m/s at 18° N and S). With it the band of the easterly is a
+//!   Gaussian of a chosen width rather than the air's own momentum.
 //! - The trades are weaker than observed (zonal means of about −3 against
 //!   −5 to −7 m/s).
 //! - Far beyond Earth (temperatures of hundreds of kelvin above it, a very
@@ -444,6 +500,13 @@ pub struct CirculationParams {
     /// module documentation, "The smoothing"); 1,000 km for every planet,
     /// 0 for none (the circulation of ticket M4-03).
     pub smoothing_length_m: f64,
+    /// `L`, the half-width of the band of the equatorial easterly (rad;
+    /// module documentation, "The equatorial easterly"; ticket M4-41): 0
+    /// for none, as in [`for_planet`](Self::for_planet) (the circulation of
+    /// ticket M4-21, bit for bit), `φ_H / 6` with
+    /// [`with_equatorial_easterly`](Self::with_equatorial_easterly) (Earth
+    /// 5°).
+    pub equatorial_easterly_width_rad: f64,
 }
 
 impl CirculationParams {
@@ -482,6 +545,11 @@ impl CirculationParams {
     /// "The smoothing"; ticket M4-17).
     pub const SMOOTHING_LENGTH_M: f64 = 1.0e6;
 
+    /// `L / φ_H`, the half-width of the band of the equatorial easterly
+    /// over the edge of the Hadley cell (module documentation, "The
+    /// equatorial easterly"; ticket M4-41): 1/6, Earth's 5°.
+    pub const EQUATORIAL_EASTERLY_WIDTH_FRACTION: f64 = 1.0 / 6.0;
+
     /// Earth's parameters: [`for_planet`](Self::for_planet) of
     /// [`PlanetParams::earth`].
     pub fn earth() -> Self {
@@ -491,9 +559,10 @@ impl CirculationParams {
     /// The parameters of the planet `params`: `φ_H` and `w` are Earth's
     /// over `k = √((P⊕ / P)(a / a⊕))` (`Ω / Ω⊕ = P⊕ / P`; module
     /// documentation, "The cells"), the belts' pressures Earth's times
-    /// `p / p⊕`, `Ω = 2π / P`, `a` and `p` the planet's, and `ℓ`
-    /// [`SMOOTHING_LENGTH_M`](Self::SMOOTHING_LENGTH_M). For Earth the
-    /// ratios are exactly 1.
+    /// `p / p⊕`, `Ω = 2π / P`, `a` and `p` the planet's, `ℓ`
+    /// [`SMOOTHING_LENGTH_M`](Self::SMOOTHING_LENGTH_M), and no equatorial
+    /// easterly (until ticket M4-52; [`with_equatorial_easterly`](Self::with_equatorial_easterly)).
+    /// For Earth the ratios are exactly 1.
     pub fn for_planet(params: &PlanetParams) -> Self {
         let earth = PlanetParams::earth();
         let spin_radius = (earth.rotation_period_s / params.rotation_period_s)
@@ -514,6 +583,24 @@ impl CirculationParams {
             rotation_rate_rad_s: 2.0 * PI / params.rotation_period_s,
             radius_m: params.radius_m,
             smoothing_length_m: Self::SMOOTHING_LENGTH_M,
+            equatorial_easterly_width_rad: 0.0,
+        }
+    }
+
+    /// These parameters with the equatorial easterly of ticket M4-41
+    /// (module documentation, "The equatorial easterly"): its half-width
+    /// `L = min(φ_H, π/2)` times
+    /// [`EQUATORIAL_EASTERLY_WIDTH_FRACTION`](Self::EQUATORIAL_EASTERLY_WIDTH_FRACTION),
+    /// the edge of the Hadley cell as [`Cells::new`] caps it: Earth 5°.
+    pub fn with_equatorial_easterly(self) -> Self {
+        let hadley = if self.hadley_edge_rad < FRAC_PI_2 {
+            self.hadley_edge_rad
+        } else {
+            FRAC_PI_2
+        };
+        Self {
+            equatorial_easterly_width_rad: hadley * Self::EQUATORIAL_EASTERLY_WIDTH_FRACTION,
+            ..self
         }
     }
 
@@ -536,6 +623,8 @@ impl CirculationParams {
             && positive(self.radius_m)
             && self.smoothing_length_m >= 0.0
             && self.smoothing_length_m.is_finite()
+            && self.equatorial_easterly_width_rad >= 0.0
+            && self.equatorial_easterly_width_rad.is_finite()
     }
 }
 
@@ -988,6 +1077,98 @@ pub struct CirculationModel {
     /// which holds the matrix; none where `ℓ` is 0 (module documentation,
     /// "The smoothing").
     smoothing: Option<Multigrid>,
+    /// The equatorial easterly's bands and weights (module documentation,
+    /// "The equatorial easterly"); none where `L` is 0.
+    easterly: Option<Easterly>,
+}
+
+/// The bands of latitude of the equatorial easterly and its weight at each
+/// cell (module documentation, "The equatorial easterly"; ticket M4-41).
+#[derive(Clone, Debug)]
+struct Easterly {
+    /// The band of each cell.
+    band: Vec<u32>,
+    /// The number of bands.
+    bands: usize,
+    /// Whether each band's centre lies within the Hadley cell of the north
+    /// (`0 ≤ φ_k ≤ φ_H`) and of the south (`−φ_H ≤ φ_k ≤ 0`).
+    north: Vec<bool>,
+    south: Vec<bool>,
+    /// `exp(−φ_i² / (2 L²))` of each cell.
+    weight: Vec<f64>,
+}
+
+impl Easterly {
+    /// The bands of the grid of `n` cells at the latitudes `lat_rad`, for
+    /// the Hadley edge `hadley_rad` (at most π/2) and the half-width
+    /// `width_rad` (positive).
+    fn new(lat_rad: &[f64], hadley_rad: f64, width_rad: f64) -> Self {
+        let n = lat_rad.len();
+        // At most `kuniumi_sphere::MAX_CELLS` cells: exact as f64.
+        let spacing = (4.0 * PI / n as f64).sqrt();
+        // At least one band; about √(πn)/2 ≈ 0.89 √n (177 on 40,000 cells).
+        let bands = ((PI / spacing).floor() as usize).max(1);
+        let height = PI / bands as f64;
+        let band = lat_rad
+            .iter()
+            .map(|&lat| {
+                let k = ((lat + FRAC_PI_2) / height).floor() as usize;
+                // The north pole falls in the last band.
+                k.min(bands - 1) as u32
+            })
+            .collect();
+        let centre = |k: usize| -FRAC_PI_2 + (k as f64 + 0.5) * height;
+        let north = (0..bands)
+            .map(|k| (0.0..=hadley_rad).contains(&centre(k)))
+            .collect();
+        let south = (0..bands)
+            .map(|k| (-hadley_rad..=0.0).contains(&centre(k)))
+            .collect();
+        let weight = lat_rad
+            .iter()
+            .map(|&lat| {
+                let x = lat / width_rad;
+                det::exp(-0.5 * x * x)
+            })
+            .collect();
+        Self {
+            band,
+            bands,
+            north,
+            south,
+            weight,
+        }
+    }
+
+    /// `U_t` (m/s, at most 0) of the zonal winds `east_m_s` over the cells of
+    /// areas `areas_sr`: half the sum of the hemispheres' least zonal means
+    /// within the Hadley cell (0 for a hemisphere without a band there),
+    /// bounded above by 0.
+    fn trades_m_s(&self, areas_sr: &[f64], east_m_s: &[f64]) -> f64 {
+        let mut area = vec![0.0; self.bands];
+        let mut sum = vec![0.0; self.bands];
+        for (i, &k) in self.band.iter().enumerate() {
+            area[k as usize] += areas_sr[i];
+            sum[k as usize] += areas_sr[i] * east_m_s[i];
+        }
+        let (mut north, mut south) = (0.0_f64, 0.0_f64);
+        let (mut any_north, mut any_south) = (false, false);
+        for k in 0..self.bands {
+            if area[k] > 0.0 {
+                let mean = sum[k] / area[k];
+                if self.north[k] && (!any_north || mean < north) {
+                    north = mean;
+                    any_north = true;
+                }
+                if self.south[k] && (!any_south || mean < south) {
+                    south = mean;
+                    any_south = true;
+                }
+            }
+        }
+        let trades = 0.5 * (north + south);
+        if trades < 0.0 { trades } else { 0.0 }
+    }
 }
 
 impl CirculationModel {
@@ -1009,18 +1190,28 @@ impl CirculationModel {
             let ratio = params.smoothing_length_m / params.radius_m;
             Multigrid::new(Laplacian::new(grid).matrix(&areas_sr, ratio * ratio))
         });
+        let cells = Cells::new(params);
+        let lat_rad: Vec<f64> = positions.iter().map(|&p| coords::lat_lon(p).0).collect();
+        let easterly = (params.equatorial_easterly_width_rad > 0.0).then(|| {
+            Easterly::new(
+                &lat_rad,
+                cells.hadley_edge_rad(),
+                params.equatorial_easterly_width_rad,
+            )
+        });
         Self {
             params: *params,
-            cells: Cells::new(params),
+            cells,
             gradient: Gradient::new(grid),
             areas_sr,
             sin_lat: positions.iter().map(|p| p.z).collect(),
-            lat_rad: positions.iter().map(|&p| coords::lat_lon(p).0).collect(),
+            lat_rad,
             coriolis_per_s: positions
                 .iter()
                 .map(|p| 2.0 * params.rotation_rate_rad_s * p.z)
                 .collect(),
             smoothing,
+            easterly,
         }
     }
 
@@ -1079,7 +1270,9 @@ impl CirculationModel {
     /// documentation, "The temperature bound"): the thermal equator of
     /// their Legendre fit, the pressure of the belts and the thermal
     /// anomalies scaled to the mean pressure, and the winds of its gradient
-    /// (module documentation).
+    /// (module documentation), with the equatorial easterly where
+    /// [`CirculationParams::equatorial_easterly_width_rad`] is positive
+    /// ("The equatorial easterly"; ticket M4-41).
     ///
     /// # Panics
     ///
@@ -1197,6 +1390,16 @@ impl CirculationModel {
             );
             wind_east_m_s.push(u);
             wind_north_m_s.push(v);
+        }
+        // The equatorial easterly (module documentation, "The equatorial
+        // easterly"; ticket M4-41).
+        if let Some(easterly) = &self.easterly {
+            let trades = easterly.trades_m_s(&self.areas_sr, &wind_east_m_s);
+            if trades < 0.0 {
+                for (u, w) in wind_east_m_s.iter_mut().zip(&easterly.weight) {
+                    *u += trades * w;
+                }
+            }
         }
         debug_assert!(
             pressure_pa.iter().all(|x| x.is_finite() && *x > 0.0),

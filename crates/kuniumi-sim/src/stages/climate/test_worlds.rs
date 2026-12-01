@@ -15,15 +15,19 @@
 //! 40,000 cells about 230 s, 28 years); the sea surface with the single
 //! layer of tickets M4-05 to M4-34 is shared too, for the tests of its
 //! machinery and the comparisons, and so are the sea surface and the coupled
-//! loop without the overturning ([`coastal`]).
+//! loop without the overturning ([`coastal`]) and the coupled loop with the
+//! equatorial easterly and the thermocline of ticket M4-41 ([`warm_pool`]),
+//! with the helpers that find the large ocean along the equator.
 
 use std::sync::OnceLock;
 
 use kuniumi_sphere::{SphereGrid, coords};
 use kuniumi_world::{PlanetParams, Settings, World};
 
-use super::circulation::monthly_circulation;
-use super::coupling::{Control, Coupled, RELAXATION, coupled_run, coupled_sea_surface};
+use super::circulation::{CirculationParams, monthly_circulation};
+use super::coupling::{
+    Control, Coupled, RELAXATION, coupled_run, coupled_run_with, coupled_sea_surface,
+};
 use super::energy_balance::{
     EnergyBalance, EnergyBalanceParams, MAX_YEARS, PERIODIC_TOLERANCE_K, Temperature,
 };
@@ -343,6 +347,125 @@ fn earth_coastal_coupled(run: &Run) -> Coupled {
 pub(crate) fn earth_coastal_coupled_reference() -> &'static Coupled {
     static COUPLED: OnceLock<Coupled> = OnceLock::new();
     COUPLED.get_or_init(|| earth_coastal_coupled(earth_reference()))
+}
+
+/// The sea surface's parameters of the warm pool of ticket M4-41: those of
+/// the Climate stage ([`SeaSurfaceParams::earth`]) with the thermocline
+/// (`sea_surface`, "The thermocline"), with the circulation of
+/// [`warm_pool_circulation`].
+pub(crate) fn warm_pool() -> SeaSurfaceParams {
+    SeaSurfaceParams {
+        thermocline: true,
+        ..SeaSurfaceParams::earth()
+    }
+}
+
+/// The circulation's parameters of the warm pool of ticket M4-41: Earth's
+/// with the equatorial easterly (`circulation`, "The equatorial
+/// easterly").
+pub(crate) fn warm_pool_circulation() -> CirculationParams {
+    CirculationParams::for_planet(&PlanetParams::earth()).with_equatorial_easterly()
+}
+
+/// The coupled loop of the run `run` with the warm pool's parameters
+/// ([`warm_pool`], [`warm_pool_circulation`]), with the controls of
+/// [`coupled_sea_surface`].
+fn earth_warm_pool_coupled(run: &Run) -> Coupled {
+    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+    coupled_run_with(
+        &PlanetParams::earth(),
+        &run.world.grid,
+        heights,
+        run.world.sea_level_m,
+        &run.temperature,
+        Control {
+            tolerance_k: PERIODIC_TOLERANCE_K,
+            max_years: MAX_YEARS,
+            relaxation: RELAXATION,
+            stabilised: true,
+        },
+        (&warm_pool(), &warm_pool_circulation()),
+    )
+}
+
+/// The coupled loop with the warm pool's parameters of the run of the
+/// criteria: 40,000 cells in release builds, 10,000 in debug builds; once.
+pub(crate) fn earth_warm_pool_coupled_reference() -> &'static Coupled {
+    static COUPLED: OnceLock<Coupled> = OnceLock::new();
+    COUPLED.get_or_init(|| earth_warm_pool_coupled(earth_reference()))
+}
+
+/// The latitude and longitude of cell `i` (degrees).
+fn lat_lon_deg(grid: &SphereGrid, i: usize) -> (f64, f64) {
+    let (lat, lon) = coords::lat_lon(grid.position(i as u32));
+    (
+        lat * 180.0 / core::f64::consts::PI,
+        lon * 180.0 / core::f64::consts::PI,
+    )
+}
+
+/// The large ocean of `grid` along the equator: the longest stretch of 5°
+/// bins of longitude (degrees, from −180°) whose cells within 3° of the
+/// equator are all ocean, as its first and last bin's western edges
+/// (ticket M4-36).
+pub(crate) fn large_ocean(grid: &SphereGrid, ocean: &[bool]) -> (f64, f64) {
+    let mut wet = [true; 72];
+    let mut seen = [false; 72];
+    for (i, &sea) in ocean.iter().enumerate() {
+        let (lat, lon) = lat_lon_deg(grid, i);
+        if lat.abs() < 3.0 {
+            let b = (((lon + 180.0) / 5.0) as usize).min(71);
+            seen[b] = true;
+            wet[b] &= sea;
+        }
+    }
+    let wet: Vec<bool> = wet.iter().zip(&seen).map(|(w, s)| *w && *s).collect();
+    // The longest circular run.
+    let (mut best, mut best_start) = (0, 0);
+    for start in 0..72 {
+        if wet[start] && !wet[(start + 71) % 72] {
+            let mut len = 0;
+            while len < 72 && wet[(start + len) % 72] {
+                len += 1;
+            }
+            if len > best {
+                best = len;
+                best_start = start;
+            }
+        }
+    }
+    assert!(best > 0 && best < 72, "an ocean between coasts");
+    let lo = best_start as f64 * 5.0 - 180.0;
+    (lo, lo + (best - 1) as f64 * 5.0)
+}
+
+/// Whether longitude `lon` (degrees) lies in the bins from `lo` to `hi`
+/// (their western edges), going east, across 180° if need be.
+pub(crate) fn within(lon: f64, (lo, hi): (f64, f64)) -> bool {
+    let east = |x: f64| (x - lo).rem_euclid(360.0);
+    east(lon) < east(hi) + 5.0
+}
+
+/// The area-weighted annual-mean water temperature (K) of the ocean cells
+/// between the latitudes `lat0` and `lat1` (degrees) within the longitudes
+/// `stretch` (as [`within`]).
+pub(crate) fn band_mean(
+    grid: &SphereGrid,
+    ocean: &[bool],
+    water_k: &[f64],
+    (lat0, lat1): (f64, f64),
+    stretch: (f64, f64),
+) -> f64 {
+    let (mut area, mut sum) = (0.0, 0.0);
+    for i in 0..grid.len() {
+        let (lat, lon) = lat_lon_deg(grid, i);
+        if ocean[i] && lat >= lat0 && lat < lat1 && within(lon, stretch) {
+            let a = grid.area_sr(i as u32);
+            area += a;
+            sum += a * water_k[i];
+        }
+    }
+    sum / area
 }
 
 /// Whether ocean cell `i` has a land neighbour within 60° of due west

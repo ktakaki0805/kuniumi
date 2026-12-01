@@ -1,0 +1,846 @@
+//! Tests of the equatorial thermocline and the warm pool (ticket M4-41).
+//! Reference values are closed forms (the equatorial balance, the `tanh`
+//! of Timmermann, Jin & Abshagen 2003, computed in Python in the comments),
+//! conservation identities and the ticket's prototype; the coupled loop of
+//! the warm pool is that of [`crate::stages::climate::test_worlds`]: 40,000
+//! cells in release builds, 10,000 (another world) in debug builds.
+#![allow(clippy::disallowed_methods)]
+
+use core::f64::consts::PI;
+use std::sync::OnceLock;
+
+use kuniumi_world::PlanetParams;
+
+use super::super::*;
+use crate::stages::climate::circulation::monthly_circulation;
+use crate::stages::climate::energy_balance;
+use crate::stages::climate::insolation::monthly_zenith_cosine;
+use crate::stages::climate::ocean::ocean_currents;
+use crate::stages::climate::test_worlds::{
+    band_mean, earth_10k, earth_reference, earth_warm_pool_coupled_reference, large_ocean,
+    warm_pool, water, within,
+};
+use crate::stages::crust::SURFACE_HEIGHT;
+
+/// One degree in radians.
+const DEG: f64 = PI / 180.0;
+
+/// The 10,000-cell grid of seed 1, built once.
+fn grid_10k() -> &'static SphereGrid {
+    static GRID: OnceLock<SphereGrid> = OnceLock::new();
+    GRID.get_or_init(|| SphereGrid::fibonacci(10_000, 1).expect("grid"))
+}
+
+/// The latitude and longitude of cell `i` (degrees).
+fn lat_lon_deg(grid: &SphereGrid, i: usize) -> (f64, f64) {
+    let (lat, lon) = coords::lat_lon(grid.position(i as u32));
+    (lat / DEG, lon / DEG)
+}
+
+/// An ocean with a meridional continent between 10° W and 10° E.
+fn strip(grid: &SphereGrid) -> Vec<bool> {
+    (0..grid.len())
+        .map(|i| lat_lon_deg(grid, i).1.abs() > 10.0)
+        .collect()
+}
+
+#[test]
+fn the_wave_speed_and_the_rossby_radius_of_earth() {
+    // `c = √(ε g H)` with Earth's `g′ = ε g` = 0.03 m/s² and `H` = 100 m:
+    // √3 = 1.7320508 m/s; `L_R = √(c/β)`, `β = 2Ω/a` with Earth's sidereal
+    // day 86,164.0905 s and 6,371 km: 275,069 m, 2.474° (Python:
+    // math.sqrt(math.sqrt(3) / (2 * 2 * math.pi / 86164.0905 / 6.371e6))).
+    let params = warm_pool();
+    let ocean = OceanParams::earth();
+    let c = thermocline_wave_speed_m_s(&params, &ocean);
+    assert!((c - 3.0_f64.sqrt()).abs() <= 1e-12, "{c}");
+    let radius = equatorial_radius_m(&params, &ocean);
+    assert!((radius - 275_069.436_845_550_9).abs() <= 1e-6, "{radius}");
+    let still = OceanParams {
+        rotation_rate_rad_s: 0.0,
+        ..ocean
+    };
+    assert_eq!(
+        equatorial_radius_m(&params, &still).to_bits(),
+        f64::INFINITY.to_bits()
+    );
+}
+
+#[test]
+fn the_contrast_follows_the_thermocline() {
+    // `κ(h) = κ (1 + e^{2(H − z₀)/h*}) / (1 + e^{2(h − z₀)/h*})` with `κ` =
+    // 0.3, `H` = 100 m, `z₀` = 75 m, `h*` = 62 m (Python, the same
+    // formula): 0.3 at 100 m (bit for bit), 0.485992 at 75 m (half the
+    // largest), 0.671984 at 50 m, 0.079419 at 150 m, 0.016937 at 200 m,
+    // towards 0.971984 under a thermocline at the surface and 0 under a
+    // deep one, decreasing with the depth.
+    let params = warm_pool();
+    assert_eq!(
+        upwelled_contrast(&params, 100.0).to_bits(),
+        0.3_f64.to_bits()
+    );
+    for (h, expected) in [
+        (-1e4, 0.971_983_702_206_014),
+        (0.0, 0.892_564_225_721_501_1),
+        (50.0, 0.671_983_702_206_014),
+        (75.0, 0.485_991_851_103_007),
+        (150.0, 0.079_419_476_484_513_03),
+        (200.0, 0.016_937_026_621_910_045),
+    ] {
+        let kappa = upwelled_contrast(&params, h);
+        assert!((kappa - expected).abs() <= 1e-14, "{h}: {kappa}");
+    }
+    assert!(upwelled_contrast(&params, 1e4) < 1e-100);
+    let mut last = f64::INFINITY;
+    for k in -10..=40 {
+        let kappa = upwelled_contrast(&params, 10.0 * f64::from(k));
+        assert!(kappa < last && kappa > 0.0 && kappa <= 1.0, "{k}");
+        last = kappa;
+    }
+}
+
+#[test]
+fn the_parameters_of_the_thermocline() {
+    // The option is off in the Climate stage's sea surface and in the
+    // single layer until ticket M4-52; it needs the overturning and a
+    // largest contrast `κ (1 + e^{2(H − z₀)/h*})` of at most 1.
+    assert!(!SeaSurfaceParams::earth().thermocline);
+    assert!(!SeaSurfaceParams::single_layer().thermocline);
+    assert!(warm_pool().is_valid());
+    let without = SeaSurfaceParams {
+        ekman_overturning: false,
+        ..warm_pool()
+    };
+    assert!(!without.is_valid());
+    let strong = SeaSurfaceParams {
+        upwelling_contrast: 0.31,
+        ..warm_pool()
+    };
+    assert!(!strong.is_valid(), "0.31 × 3.24 > 1");
+    // Off, the thermocline's parameters are not checked.
+    let off = SeaSurfaceParams {
+        thermocline_sharpness_m: -1.0,
+        ..SeaSurfaceParams::earth()
+    };
+    assert!(off.is_valid());
+}
+
+#[test]
+fn a_uniform_easterly_tilts_the_thermocline_linearly() {
+    // The equatorial balance `c² ∂h/∂x = τ/ρ₀` under a uniform easterly
+    // `τ` = −0.05 Pa between the coasts of a meridional continent at 10° W
+    // and 10° E (one run of ocean from 10° E eastwards to 10° W): a linear
+    // tilt of `τ a / (ρ₀ c²)` = −0.05 × 6.371 × 10⁶ / (1025 × 3) =
+    // −103.6 m per radian, deep in the west and shallow in the east, with
+    // the mean depth `H` in the middle of the run (180°), within 1 % of its
+    // range (about 614 m) at the equator; off the equator the tilt falls
+    // with `g = exp(−φ²/(2 L_R²))`; on land `h = H`.
+    let grid = grid_10k();
+    let params = warm_pool();
+    let ocean_params = OceanParams::earth();
+    let ocean = strip(grid);
+    let tau = -0.05;
+    let east = vec![tau; grid.len()];
+    let t = equatorial_thermocline(&params, &ocean_params, grid, &ocean, &east);
+    let c2 = 3.0;
+    let slope = tau * ocean_params.radius_m / (ocean_params.seawater_density_kg_m3 * c2);
+    let range = slope.abs() * (340.0 * DEG);
+    let width_deg = equatorial_radius_m(&params, &ocean_params) / ocean_params.radius_m / DEG;
+    let (mut worst, mut checked, mut far) = (0.0_f64, 0, 0.0_f64);
+    for (i, &sea) in ocean.iter().enumerate() {
+        let (lat, lon) = lat_lon_deg(grid, i);
+        let g = (-0.5 * (lat / width_deg) * (lat / width_deg)).exp();
+        assert!((t.weight[i] - g).abs() <= 1e-12, "{i}");
+        if !sea {
+            assert_eq!(t.depth_m[i].to_bits(), params.thermocline_depth_m.to_bits());
+            continue;
+        }
+        // The distance east of 180° (rad), from −170° to +170°.
+        let x = (lon.rem_euclid(360.0) - 180.0) * DEG;
+        if lat.abs() < 0.5 {
+            let expected = params.thermocline_depth_m + t.weight[i] * slope * x;
+            worst = worst.max((t.depth_m[i] - expected).abs());
+            checked += 1;
+        }
+        if lat.abs() > 3.0 * width_deg {
+            far = far.max((t.depth_m[i] - params.thermocline_depth_m).abs());
+        }
+    }
+    println!(
+        "uniform easterly: {checked} equatorial cells, worst {worst:.3} m of a range of \
+         {range:.1} m; beyond 3 L_R at most {far:.3} m"
+    );
+    assert!(checked > 20);
+    assert!(worst <= 0.01 * range, "{worst}");
+    assert!(far <= (-4.5_f64).exp() * 0.5 * range * 1.01, "{far}");
+    // Deep in the west, shallow in the east.
+    let near = |lon: f64| {
+        (0..grid.len())
+            .filter(|&i| ocean[i] && lat_lon_deg(grid, i).0.abs() < 0.5)
+            .min_by(|&a, &b| {
+                let d = |i: usize| (lat_lon_deg(grid, i).1 - lon).abs();
+                d(a).total_cmp(&d(b))
+            })
+            .expect("a cell")
+    };
+    assert!(t.depth_m[near(20.0)] > params.thermocline_depth_m + 250.0);
+    assert!(t.depth_m[near(-20.0)] < params.thermocline_depth_m - 250.0);
+}
+
+#[test]
+fn a_ring_of_ocean_or_no_zonal_stress_keeps_the_thermocline_flat() {
+    // Around a ring of ocean a uniform stress piles no water against a
+    // coast: the thermocline stays at `H` (within rounding); without a zonal
+    // stress it is the flat thermocline, bit for bit.
+    let grid = grid_10k();
+    let params = warm_pool();
+    let ocean_params = OceanParams::earth();
+    let ocean = vec![true; grid.len()];
+    let ring = equatorial_thermocline(
+        &params,
+        &ocean_params,
+        grid,
+        &ocean,
+        &vec![-0.05; grid.len()],
+    );
+    let worst = ring
+        .depth_m
+        .iter()
+        .map(|h| (h - params.thermocline_depth_m).abs())
+        .fold(0.0_f64, f64::max);
+    assert!(worst <= 1e-9, "{worst}");
+    let flat = Thermocline::flat(&params, &ocean_params, grid);
+    for mask in [ocean, strip(grid)] {
+        let calm =
+            equatorial_thermocline(&params, &ocean_params, grid, &mask, &vec![0.0; grid.len()]);
+        assert_eq!(calm, flat);
+    }
+}
+
+#[test]
+fn a_stress_that_turns_piles_the_water_where_it_converges() {
+    // An easterly of 0.05 Pa in the western half of the run (10° E to 180°)
+    // and a westerly of 0.05 Pa in its eastern half (180° to 10° W): each
+    // piles the water against its own coast, so the thermocline is
+    // shallowest at 180° and as deep at both coasts, `|x| · 103.6 m/rad`
+    // less its mean (a V; the mean of `|x|` over the run 85°), within 1.5 %
+    // of its range at the equator (half a bin of longitude at the cells and
+    // at each coast).
+    let grid = grid_10k();
+    let params = warm_pool();
+    let ocean_params = OceanParams::earth();
+    let ocean = strip(grid);
+    let east: Vec<f64> = (0..grid.len())
+        .map(|i| {
+            if lat_lon_deg(grid, i).1 > 0.0 {
+                -0.05
+            } else {
+                0.05
+            }
+        })
+        .collect();
+    let t = equatorial_thermocline(&params, &ocean_params, grid, &ocean, &east);
+    let per_rad = 0.05 * ocean_params.radius_m / (ocean_params.seawater_density_kg_m3 * 3.0);
+    let range = per_rad * 170.0 * DEG;
+    let mut worst = 0.0_f64;
+    for (i, &sea) in ocean.iter().enumerate() {
+        let (lat, lon) = lat_lon_deg(grid, i);
+        if sea && lat.abs() < 0.5 {
+            let x = (lon.rem_euclid(360.0) - 180.0).abs() * DEG;
+            let expected = params.thermocline_depth_m + t.weight[i] * per_rad * (x - 85.0 * DEG);
+            worst = worst.max((t.depth_m[i] - expected).abs());
+        }
+    }
+    println!("turning stress: worst {worst:.3} m of a range of {range:.1} m");
+    assert!(worst <= 0.015 * range, "{worst}");
+}
+
+/// The 40,000-cell grid of seed 1, built once.
+fn grid_40k() -> &'static SphereGrid {
+    static GRID: OnceLock<SphereGrid> = OnceLock::new();
+    GRID.get_or_init(|| SphereGrid::fibonacci(40_000, 1).expect("grid"))
+}
+
+#[test]
+fn the_band_s_stress_is_weighted_towards_the_equator() {
+    // The band's stress of a bin is the mean over its ocean cells within
+    // `3 L_R` of the equator weighted by area and `g = exp(−φ²/(2 L_R²))`:
+    // an easterly of 0.05 Pa within `L_R` of the equator, none from `L_R`
+    // to `3 L_R` and a westerly of 10 Pa beyond (outside the band, left
+    // out) tilts the thermocline between the coasts at 10° W and 10° E as a
+    // uniform easterly of 0.05 Pa times the share of the weight within
+    // `L_R`, `erf(1/√2) / erf(3/√2)` = 0.684538 (Python:
+    // math.erf(1 / math.sqrt(2)) / math.erf(3 / math.sqrt(2)); the cells'
+    // `cos φ` within 7.4° of the equator differs from 1 by under 1 %),
+    // within 2 % of the uniform tilt's range at the equator (40,000 cells).
+    let grid = grid_40k();
+    let params = warm_pool();
+    let ocean_params = OceanParams::earth();
+    let ocean = strip(grid);
+    let width_deg = equatorial_radius_m(&params, &ocean_params) / ocean_params.radius_m / DEG;
+    let east: Vec<f64> = (0..grid.len())
+        .map(|i| {
+            let lat = lat_lon_deg(grid, i).0.abs();
+            if lat < width_deg {
+                -0.05
+            } else if lat < 3.0 * width_deg {
+                0.0
+            } else {
+                10.0
+            }
+        })
+        .collect();
+    let t = equatorial_thermocline(&params, &ocean_params, grid, &ocean, &east);
+    let share = 0.684_538_f64;
+    let slope = -0.05 * ocean_params.radius_m / (ocean_params.seawater_density_kg_m3 * 3.0);
+    let range = slope.abs() * (340.0 * DEG);
+    let mut worst = 0.0_f64;
+    for (i, &sea) in ocean.iter().enumerate() {
+        let (lat, lon) = lat_lon_deg(grid, i);
+        if sea && lat.abs() < 0.3 {
+            let x = (lon.rem_euclid(360.0) - 180.0) * DEG;
+            let expected = params.thermocline_depth_m + t.weight[i] * share * slope * x;
+            worst = worst.max((t.depth_m[i] - expected).abs());
+        }
+    }
+    println!("weighted band: worst {worst:.3} m of a range of {range:.1} m");
+    assert!(worst <= 0.02 * range, "{worst}");
+}
+
+#[test]
+fn an_island_is_a_coast_where_it_holds_half_the_band_s_weight() {
+    // A bin is ocean where its ocean cells hold at least half the weight
+    // of its cells in the band: under a uniform easterly of 0.05 Pa an
+    // island between 10° W and 10° E reaching 0.3 `L_R` from the equator
+    // (`erf(0.3/√2)/erf(3/√2)` = 0.237 of the weight) leaves a ring of
+    // ocean, whose thermocline stays at `H`; one reaching 1.5 `L_R` (0.868)
+    // is a coast, against which the easterly piles the water: deep east of
+    // the island and shallow west of it (40,000 cells).
+    let grid = grid_40k();
+    let params = warm_pool();
+    let ocean_params = OceanParams::earth();
+    let width_deg = equatorial_radius_m(&params, &ocean_params) / ocean_params.radius_m / DEG;
+    let island = |reach: f64| -> Vec<bool> {
+        (0..grid.len())
+            .map(|i| {
+                let (lat, lon) = lat_lon_deg(grid, i);
+                !(lon.abs() < 10.0 && lat.abs() < reach * width_deg)
+            })
+            .collect()
+    };
+    let east = vec![-0.05; grid.len()];
+    let small = island(0.3);
+    let ring = equatorial_thermocline(&params, &ocean_params, grid, &small, &east);
+    let flat = ring
+        .depth_m
+        .iter()
+        .map(|h| (h - params.thermocline_depth_m).abs())
+        .fold(0.0_f64, f64::max);
+    assert!(flat <= 1e-9, "{flat}");
+    let large = island(1.5);
+    let coast = equatorial_thermocline(&params, &ocean_params, grid, &large, &east);
+    let near = |lon: f64| {
+        (0..grid.len())
+            .filter(|&i| large[i] && lat_lon_deg(grid, i).0.abs() < 0.3)
+            .min_by(|&a, &b| {
+                let d = |i: usize| (lat_lon_deg(grid, i).1 - lon).abs();
+                d(a).total_cmp(&d(b))
+            })
+            .expect("a cell")
+    };
+    let (east_of, west_of) = (coast.depth_m[near(15.0)], coast.depth_m[near(-15.0)]);
+    println!(
+        "small island: flat within {flat:e} m; large island: {east_of:.1} m east of it, {west_of:.1} m west"
+    );
+    assert!(east_of > params.thermocline_depth_m + 250.0, "{east_of}");
+    assert!(west_of < params.thermocline_depth_m - 250.0, "{west_of}");
+}
+
+#[test]
+fn the_warmest_water_and_the_thermocline_s_water() {
+    // `T_w`: the warmest annual-mean ocean cell, bounded to `[T_fz, T_c]`;
+    // `T_th = T_d + λ max(T_w − T_d, 0)` (λ of the parameters).
+    let params = warm_pool();
+    let t_fz = params.freezing_temperature_k;
+    let ocean = [true, true, false];
+    let months: [Vec<f64>; MONTHS] = core::array::from_fn(|k| vec![290.0 + k as f64, 300.0, 400.0]);
+    // Cell 0: 290 + 5.5 = 295.5 K; cell 1: 300 K; the land's 400 K left out.
+    let bits = |x: f64| x.to_bits();
+    assert_eq!(
+        bits(warmest_water_temperature_k(&params, &ocean, &months)),
+        bits(300.0)
+    );
+    let none = [false; 3];
+    assert_eq!(
+        bits(warmest_water_temperature_k(&params, &none, &months)),
+        bits(t_fz)
+    );
+    let hot: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![900.0]);
+    assert_eq!(
+        bits(warmest_water_temperature_k(&params, &[true], &hot)),
+        bits(crate::stages::climate::circulation::MAX_SEA_LEVEL_TEMPERATURE_K)
+    );
+    let lambda = params.thermocline_water_fraction;
+    let t_th = thermocline_water_temperature_k(&params, t_fz, 306.0);
+    assert!((t_th - (t_fz + lambda * (306.0 - t_fz))).abs() <= 1e-12);
+    assert_eq!(
+        bits(thermocline_water_temperature_k(&params, 310.0, 306.0)),
+        bits(310.0)
+    );
+}
+
+/// The parts of Earth's sea surface on 10,000 cells with the winds and
+/// currents of its energy balance: the energy balance with currents, the
+/// ocean's parameters, the currents' transports and the months' stresses.
+fn earth_parts() -> (EnergyBalance, OceanParams, Vec<f64>, [WindStress; MONTHS]) {
+    let run = earth_10k();
+    let params = PlanetParams::earth();
+    let grid = &run.world.grid;
+    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+    let sea_level = run.world.sea_level_m;
+    let circulation = monthly_circulation(&params, grid, &run.temperature);
+    let currents = ocean_currents(
+        &params,
+        grid,
+        heights,
+        sea_level,
+        &circulation,
+        &run.temperature,
+    );
+    let balance = EnergyBalance::new(
+        &SeaSurfaceParams::energy_balance(&params),
+        grid,
+        heights,
+        sea_level,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(&params, grid),
+    );
+    let ocean_params = OceanParams::for_planet(&params);
+    let stress = monthly_wind_stress(&ocean_params, &circulation, &run.temperature.sea_level_k);
+    (balance, ocean_params, currents.transport_m3_s, stress)
+}
+
+/// The states of a year of sub-steps of `model` from its warm start, each
+/// sub-step's budget (its largest imbalance, W/m²) and its deep ocean's
+/// largest heat (W/m²).
+fn year_of(model: &SeaSurfaceModel) -> (Vec<Vec<f64>>, f64, f64) {
+    let insolation = monthly_insolation(&PlanetParams::earth(), &earth_10k().world.grid);
+    let mut t = model.warm_start(&insolation);
+    let mut states = Vec::new();
+    let (mut worst, mut deep): (f64, f64) = (0.0, 0.0);
+    for (month, ins) in insolation.iter().enumerate() {
+        for _ in 0..energy_balance::SUBSTEPS_PER_MONTH {
+            let b = model.substep(month, &mut t, ins);
+            assert!(b.solve.converged() && b.settled, "{b:?}");
+            worst = worst.max((b.storage_w_m2 - (b.absorbed_w_m2 - b.emitted_w_m2)).abs());
+            deep = deep.max(b.upwelling_w_m2.abs());
+            states.push(t.clone());
+        }
+    }
+    (states, worst, deep)
+}
+
+#[test]
+fn a_flat_thermocline_is_the_model_without_it() {
+    // With a flat thermocline and the deep water as the thermocline's
+    // water, `κ_i = κ` and `T_ref,i = T_d`: the model of the overturning
+    // without the option, bit for bit, over a year of sub-steps (Earth on
+    // 10,000 cells, both layers).
+    let (balance, ocean_params, transport, stress) = earth_parts();
+    let grid = &earth_10k().world.grid;
+    let mask = balance.ocean().to_vec();
+    let ekman: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+        ekman_flux_m3_s(
+            &SeaSurfaceParams::earth(),
+            &ocean_params,
+            grid,
+            &mask,
+            &stress[k],
+        )
+    });
+    let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
+    let without = SeaSurfaceModel::with_overturning_and_deep_water(
+        balance.clone(),
+        &SeaSurfaceParams::earth(),
+        grid,
+        ocean_params.radius_m,
+        &transport,
+        ekman.clone(),
+        t_fz,
+    );
+    let flat = SeaSurfaceModel::with_thermocline(
+        balance,
+        &warm_pool(),
+        grid,
+        ocean_params.radius_m,
+        &transport,
+        ekman,
+        (
+            t_fz,
+            Thermocline::flat(&warm_pool(), &ocean_params, grid),
+            t_fz,
+        ),
+    );
+    let (a, _, _) = year_of(&without);
+    let (b, _, _) = year_of(&flat);
+    for (x, y) in a.iter().zip(&b) {
+        for (u, v) in x.iter().zip(y) {
+            assert_eq!(u.to_bits(), v.to_bits());
+        }
+    }
+    let n = grid.len();
+    let annual: [Vec<f64>; MONTHS] = core::array::from_fn(|k| a[4 * k + 3][..n].to_vec());
+    assert_eq!(
+        without.ocean_heat_convergence_w(&annual),
+        flat.ocean_heat_convergence_w(&annual)
+    );
+}
+
+#[test]
+fn the_thermocline_closes_the_budgets() {
+    // With the thermocline of the energy balance's winds and the
+    // thermocline's water at 20 °C (Earth on 10,000 cells, both layers, a
+    // year from the warm start): the storage equals the sunlight absorbed
+    // less the radiation emitted in every sub-step within 10⁻⁵ W/m², as
+    // without it, while the deep ocean takes and returns several W/m²; the
+    // ocean heat convergence is 0 on land and sums to 0 within 10⁻¹² of the
+    // heat it moves; the thermocline tilts (its depths differ). The sign
+    // and the place of the warmer water are those of
+    // `the_thermocline_s_water_warms_the_equator_s_upwelled_water`.
+    let (balance, ocean_params, transport, stress) = earth_parts();
+    let grid = &earth_10k().world.grid;
+    let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
+    let model = SeaSurfaceModel::from_stress_with_waters(
+        balance,
+        &warm_pool(),
+        &ocean_params,
+        grid,
+        &transport,
+        &stress,
+        (t_fz, 293.15),
+    );
+    let (thermocline, t_th) = model.thermocline().expect("the thermocline");
+    assert_eq!(t_th.to_bits(), 293.15_f64.to_bits());
+    let (lo, hi) = thermocline
+        .depth_m
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &h| {
+            (a.min(h), b.max(h))
+        });
+    println!("the thermocline from {lo:.1} m to {hi:.1} m");
+    assert!(hi - lo > 1.0);
+    let (states, worst, deep) = year_of(&model);
+    println!("largest imbalance {worst:e} W/m², the deep ocean's heat up to {deep:.3} W/m²");
+    assert!(worst <= 1e-5);
+    assert!(deep > 1.0);
+    let n = grid.len();
+    let months: [Vec<f64>; MONTHS] = core::array::from_fn(|k| states[4 * k + 3][..n].to_vec());
+    let convergence = model.ocean_heat_convergence_w(&months);
+    let ocean = model.balance().ocean();
+    let (mut sum, mut moved) = (0.0, 0.0);
+    for (i, c) in convergence.iter().enumerate() {
+        assert!(ocean[i] || *c == 0.0, "{i}");
+        sum += c;
+        moved += c.abs();
+    }
+    println!("convergence sums to {sum:e} W of {moved:e} W");
+    assert!(sum.abs() <= 1e-12 * moved, "{sum:e}");
+}
+
+#[test]
+fn the_thermocline_s_water_warms_the_equator_s_upwelled_water() {
+    // With the thermocline's water 20 K above the deep water (Earth on
+    // 10,000 cells, the energy balance's winds): in every month each cell's
+    // coupling is `κ_i max(δ_i, 0) − δ_i` with `κ_i = κ + g_i (κ(h_i) − κ)`
+    // and its heat beyond `T_d` is `κ_i max(δ_i, 0) g_i (T_th − T_d)`; over
+    // a year of sub-steps from the warm start the upwelling cells of the
+    // equatorial band (`g > 0.5`) end warmer than with `T_th = T_d`, and
+    // the ocean cells beyond it (`g < 10⁻⁶`), which only the return of the
+    // deep ocean's heat and the transports reach, cool on average: the
+    // warmer water's heat (0.36 PW in the annual mean under these winds)
+    // is the deep ocean's, which returns that much less over the whole
+    // ocean. The band warms by more than 1 K against the rest (measured: 62
+    // cells, +1.38 K against −0.51 K). With the sign of `T_th − T_d`
+    // reversed (a mutant) the coupling's check fails at once.
+    let (balance, ocean_params, transport, stress) = earth_parts();
+    let grid = &earth_10k().world.grid;
+    let n = grid.len();
+    let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
+    let params = warm_pool();
+    let build = |t_th: f64| {
+        SeaSurfaceModel::from_stress_with_waters(
+            balance.clone(),
+            &params,
+            &ocean_params,
+            grid,
+            &transport,
+            &stress,
+            (t_fz, t_th),
+        )
+    };
+    let warm = build(t_fz + 20.0);
+    let cold = build(t_fz);
+    let (thermocline, _) = warm.thermocline().expect("the thermocline");
+    let overturning = warm.overturning.as_ref().expect("the overturning");
+    let reference = overturning.reference.as_ref().expect("the reference");
+    let kappa = params.upwelling_contrast;
+    for m in 0..MONTHS {
+        for i in 0..n {
+            let (h, g) = (thermocline.depth_m[i], thermocline.weight[i]);
+            let kappa_i = kappa + g * (upwelled_contrast(&params, h) - kappa);
+            let d = overturning.divergence[m][i];
+            let c = warm.upwelling_coupling[m][i];
+            let r = reference.months[m][i];
+            if d > 0.0 {
+                let scale = d.abs();
+                assert!((c - (kappa_i * d - d)).abs() <= 1e-12 * scale, "{m} {i}");
+                assert!(
+                    (r - kappa_i * d * g * 20.0).abs() <= 1e-12 * 20.0 * scale,
+                    "{m} {i}"
+                );
+            } else {
+                assert!(c.to_bits() == (-d).to_bits() && r == 0.0, "{m} {i}");
+            }
+        }
+    }
+    let mean = |states: &[Vec<f64>]| -> Vec<f64> {
+        (0..n)
+            .map(|i| states.iter().map(|s| s[i]).sum::<f64>() / states.len() as f64)
+            .collect()
+    };
+    let (a, _, _) = year_of(&warm);
+    let (b, _, _) = year_of(&cold);
+    let (ta, tb) = (mean(&a), mean(&b));
+    let upwelling = |i: usize| overturning.mean_divergence[i] > 0.0;
+    let (mut band, mut warmer, mut sum) = (0, 0, 0.0);
+    let (mut far, mut far_sum, mut far_cells) = (0.0_f64, 0.0, 0);
+    for i in 0..n {
+        let g = thermocline.weight[i];
+        let diff = ta[i] - tb[i];
+        if warm.balance().ocean()[i] && g > 0.5 && upwelling(i) {
+            band += 1;
+            sum += diff;
+            if diff > 0.0 {
+                warmer += 1;
+            }
+        }
+        if warm.balance().ocean()[i] && g < 1e-6 {
+            far = far.max(diff.abs());
+            far_sum += diff;
+            far_cells += 1;
+        }
+    }
+    let band_mean = sum / f64::from(band);
+    let far_mean = far_sum / f64::from(far_cells);
+    let r2 = ocean_params.radius_m * ocean_params.radius_m;
+    println!(
+        "the warmer water's heat: {:.3} PW in the annual mean",
+        reference.mean_sum * r2 / 1e15
+    );
+    println!(
+        "the thermocline's water 20 K warmer: {warmer} of {band} upwelling equatorial cells \
+         warmer, by {band_mean:.3} K on average; the {far_cells} ocean cells beyond the band \
+         {far_mean:+.4} K on average, at most {far:.3} K"
+    );
+    assert!(band > 50);
+    assert_eq!(warmer, band);
+    assert!(band_mean > 0.5, "{band_mean}");
+    assert!(far_mean < 0.0, "{far_mean}");
+    assert!(band_mean - far_mean > 1.0, "{band_mean} {far_mean}");
+}
+
+#[test]
+#[should_panic(expected = "the thermocline takes `SeaSurfaceModel::with_thermocline`")]
+fn the_thermocline_needs_its_constructor() {
+    let (balance, ocean_params, transport, _) = earth_parts();
+    let grid = &earth_10k().world.grid;
+    let n = transport.len();
+    SeaSurfaceModel::with_overturning(
+        balance,
+        &warm_pool(),
+        grid,
+        ocean_params.radius_m,
+        &transport,
+        core::array::from_fn(|_| vec![0.0; n]),
+    );
+}
+
+/// The ocean heat convergence (W per cell) of the warm pool's coupled state
+/// `coupled` of the run of the criteria: its last circulation and currents,
+/// the stress of that circulation over its air temperatures, the deep water
+/// and the thermocline's water of its loop, at its monthly sea-level
+/// temperatures.
+fn warm_pool_convergence(coupled: &crate::stages::climate::coupling::Coupled) -> Vec<f64> {
+    let run = earth_reference();
+    let params = PlanetParams::earth();
+    let grid = &run.world.grid;
+    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+    let balance = EnergyBalance::new(
+        &SeaSurfaceParams::energy_balance(&params),
+        grid,
+        heights,
+        run.world.sea_level_m,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(&params, grid),
+    );
+    let sea = warm_pool();
+    let warmest = warmest_water_temperature_k(&sea, balance.ocean(), &run.temperature.sea_level_k);
+    let t_th = thermocline_water_temperature_k(&sea, coupled.deep_water_k, warmest);
+    let ocean_params = OceanParams::for_planet(&params);
+    let stress = monthly_wind_stress(
+        &ocean_params,
+        &coupled.circulation,
+        &coupled.air_temperature_k,
+    );
+    let model = SeaSurfaceModel::from_stress_with_waters(
+        balance,
+        &sea,
+        &ocean_params,
+        grid,
+        &coupled.currents.transport_m3_s,
+        &stress,
+        (coupled.deep_water_k, t_th),
+    );
+    model.ocean_heat_convergence_w(&coupled.sea_surface.temperature.sea_level_k)
+}
+
+#[test]
+fn earth_has_a_warm_pool_with_the_easterly_and_the_thermocline() {
+    // Ticket M4-41's criterion: the coupled loop of the Climate stage's sea
+    // surface with the thermocline and the circulation with the equatorial
+    // easterly (`test_worlds::warm_pool`). Release, 40,000 cells (the
+    // calibration world, its large ocean at 55–160° E on the equator): the
+    // equator (|φ| < 3°) at least 4 K warmer in its western third than in
+    // its eastern third, the western third at least 28 °C and the eastern
+    // at most 25 °C (observed about 29–30 °C and 24–25 °C in the Pacific);
+    // M4-36's criteria kept (the equator at least 2 K colder than its
+    // 5–10° N and S; at least 1.3 PW northwards at 10°, 15° and 20° N and as
+    // much southwards at 10–20° S); the coldest annual equatorial water at
+    // least 15 °C (11.05 °C without the options, the narrow ocean); the loop
+    // settled within 35 years. The prototype of the ticket (`tr_c20_40k`,
+    // the thermocline's water fixed at 20 °C): 29.49 and 23.41 °C, 6.08 K;
+    // 4.40 and 4.72 K; 1.43, 1.42, 1.34 PW and −1.49, −1.57, −1.53; 17.74
+    // °C; 25 years. Debug, 10,000 cells (another world, its large ocean 60°
+    // wide, where the prototype's contrast was +0.48 K): the loop settled,
+    // every value finite. Measured (the thermocline's water at 20.003 °C, λ =
+    // 0.625): 29.48 and 23.40 °C, 6.08 K; the equator 26.52 °C, 4.40 and
+    // 4.72 K colder than its 5–10° N and S; 1.43, 1.42, 1.34 PW and −1.49,
+    // −1.57, −1.53; 17.74 °C at 168° E; 25 years, accelerated from year 13;
+    // the zonal wind −3.22 m/s in the western third and −4.32 m/s in the
+    // eastern. Debug: 23 years, accelerated from year 12; 23.98 and
+    // 23.57 °C (+0.41 K); 2.44 and 5.39 K; 1.20, 1.22, 1.15 PW and −1.51,
+    // −1.53, −1.50; 19.55 °C.
+    let run = earth_reference();
+    let grid = &run.world.grid;
+    let coupled = earth_warm_pool_coupled_reference();
+    let t = &coupled.sea_surface.temperature;
+    let ocean = &coupled.sea_surface.ocean;
+    let finite = t
+        .sea_level_k
+        .iter()
+        .chain(&t.surface_k)
+        .chain(&coupled.air_temperature_k)
+        .chain(&coupled.circulation.wind_east_m_s)
+        .all(|m| m.iter().all(|v| v.is_finite()));
+    let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
+    let w = water(&t.sea_level_k, t_fz);
+    let stretch = large_ocean(grid, ocean);
+    let width = (stretch.1 - stretch.0).rem_euclid(360.0) + 5.0;
+    let third = width / 3.0;
+    let west = band_mean(
+        grid,
+        ocean,
+        &w,
+        (-3.0, 3.0),
+        (stretch.0, stretch.0 + third - 5.0),
+    );
+    let east = band_mean(
+        grid,
+        ocean,
+        &w,
+        (-3.0, 3.0),
+        (stretch.0 + 2.0 * third, stretch.1),
+    );
+    let equator = band_mean(grid, ocean, &w, (-3.0, 3.0), stretch);
+    let north = band_mean(grid, ocean, &w, (5.0, 10.0), stretch);
+    let south = band_mean(grid, ocean, &w, (-10.0, -5.0), stretch);
+    let mut coldest = (f64::INFINITY, 0.0);
+    for i in 0..grid.len() {
+        let (lat, lon) = lat_lon_deg(grid, i);
+        if ocean[i] && lat.abs() < 3.0 && w[i] < coldest.0 {
+            coldest = (w[i], lon);
+        }
+    }
+    let lats: Vec<f64> = [-20.0, -15.0, -10.0, 10.0, 15.0, 20.0]
+        .iter()
+        .map(|d| d * DEG)
+        .collect();
+    let transport: Vec<f64> =
+        northward_heat_transport_w(grid, &warm_pool_convergence(coupled), &lats)
+            .iter()
+            .map(|f| f / 1e15)
+            .collect();
+    let u = {
+        let n = grid.len();
+        (0..n)
+            .map(|i| {
+                let mut s = 0.0;
+                for m in &coupled.circulation.wind_east_m_s {
+                    s += m[i];
+                }
+                s / MONTHS as f64
+            })
+            .collect::<Vec<f64>>()
+    };
+    let wind = |stretch: (f64, f64)| {
+        let (mut area, mut sum) = (0.0, 0.0);
+        for i in 0..grid.len() {
+            let (lat, lon) = lat_lon_deg(grid, i);
+            if ocean[i] && lat.abs() < 3.0 && within(lon, stretch) {
+                let a = grid.area_sr(i as u32);
+                area += a;
+                sum += a * u[i];
+            }
+        }
+        sum / area
+    };
+    println!(
+        "the warm pool: {} years, converged {}, relaxed {:?}; the large ocean {stretch:?}: \
+         west third {:.2} °C, east third {:.2} °C ({:+.2} K); equator {:.2} °C, {:+.2} K to \
+         5–10° N, {:+.2} K to 5–10° S; zonal wind {:+.2} m/s in the west third, {:+.2} m/s in \
+         the east; the coldest equatorial water {:.2} °C at {:.1}° E; deep water {:.2} K; \
+         northward transport 20° S..20° N {transport:.2?} PW",
+        t.years,
+        t.converged,
+        coupled.relaxed_from_year,
+        west - 273.15,
+        east - 273.15,
+        west - east,
+        equator - 273.15,
+        north - equator,
+        south - equator,
+        wind((stretch.0, stretch.0 + third - 5.0)),
+        wind((stretch.0 + 2.0 * third, stretch.1)),
+        coldest.0 - 273.15,
+        coldest.1,
+        coupled.deep_water_k,
+    );
+    assert!(finite);
+    assert!(t.converged, "{} years, {} K", t.years, t.change_k);
+    if cfg!(debug_assertions) {
+        return;
+    }
+    assert!(t.years <= 35, "{}", t.years);
+    assert!(west - east >= 4.0, "{}", west - east);
+    assert!(west >= 273.15 + 28.0, "{west}");
+    assert!(east <= 273.15 + 25.0, "{east}");
+    assert!(north - equator >= 2.0 && south - equator >= 2.0);
+    for (k, f) in transport.iter().enumerate() {
+        if k < 3 {
+            assert!(*f <= -1.3, "{transport:?}");
+        } else {
+            assert!(*f >= 1.3, "{transport:?}");
+        }
+    }
+    assert!(coldest.0 >= 273.15 + 15.0, "{coldest:?}");
+}

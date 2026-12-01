@@ -387,6 +387,11 @@ pub struct OceanParams {
     pub rotation_rate_rad_s: f64,
     /// `a`, the radius (m); Earth 6,371 km.
     pub radius_m: f64,
+    /// `g`, the surface gravity (m/s²), for the reduced gravity of the
+    /// equatorial thermocline of the sea surface
+    /// ([`super::sea_surface`], "The thermocline"; ticket M4-41); Earth
+    /// 9.806 65.
+    pub surface_gravity_m_s2: f64,
 }
 
 impl OceanParams {
@@ -407,7 +412,8 @@ impl OceanParams {
     }
 
     /// The parameters of the planet `params`: the ocean's constants, the
-    /// air's gas constant, `Ω = 2π / P` and the radius.
+    /// air's gas constant, `Ω = 2π / P`, the radius and the surface
+    /// gravity.
     pub fn for_planet(params: &PlanetParams) -> Self {
         Self {
             friction_rate_per_s: Self::FRICTION_RATE_PER_S,
@@ -417,6 +423,7 @@ impl OceanParams {
             gas_constant_j_kg_k: CirculationParams::DRY_AIR_GAS_CONSTANT_J_KG_K,
             rotation_rate_rad_s: 2.0 * PI / params.rotation_period_s,
             radius_m: params.radius_m,
+            surface_gravity_m_s2: params.surface_gravity_m_s2,
         }
     }
 
@@ -431,6 +438,7 @@ impl OceanParams {
             && self.rotation_rate_rad_s >= 0.0
             && self.rotation_rate_rad_s.is_finite()
             && positive(self.radius_m)
+            && positive(self.surface_gravity_m_s2)
     }
 }
 

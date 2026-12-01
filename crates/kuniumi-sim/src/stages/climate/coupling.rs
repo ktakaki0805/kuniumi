@@ -16,7 +16,10 @@
 //! `y` = 1, 2, …:
 //!
 //! 1. the monthly circulation ([`CirculationModel::monthly`], ticket M4-03,
-//!    with its thermal anomaly smoothed over 1,000 km) of the monthly
+//!    with its thermal anomaly smoothed over 1,000 km; with the equatorial
+//!    easterly of ticket M4-41 where its parameters ask for it,
+//!    `coupled_run_with`, [`super::circulation`], "The equatorial
+//!    easterly") of the monthly
 //!    sea-level air temperatures of year `y − 1` (of `start` for `y` = 1;
 //!    with a single layer the sea surface's sea-level temperatures, below,
 //!    "The drive"), or of their relaxation once the loop oscillates (below,
@@ -33,10 +36,15 @@
 //!    overturning [`SeaSurfaceModel::from_stress_with_deep_water`], whose
 //!    deep water is that of the monthly means of year `y − 1`, of `start` for
 //!    `y` = 1, [`super::sea_surface::deep_water_temperature_k`],
-//!    [`super::sea_surface`], "The deep water"; ticket M4-44): twelve months from
-//!    the state at the end of year `y − 1`, or from the sea surface's warm
-//!    start for `y` = 1, so that the first year is the first year of the
-//!    sea surface of ticket M4-07, bit for bit;
+//!    [`super::sea_surface`], "The deep water"; ticket M4-44; with the
+//!    thermocline of ticket M4-41, an option of the sea surface's
+//!    parameters, [`SeaSurfaceModel::from_stress_with_waters`], whose
+//!    thermocline follows the year's annual-mean zonal stress and whose
+//!    thermocline water is made of the year's deep water and the warmest
+//!    water of `start`, [`super::sea_surface`], "The thermocline"): twelve
+//!    months from the state at the end of year `y − 1`, or from the sea
+//!    surface's warm start for `y` = 1, so that the first year is the first
+//!    year of the sea surface of ticket M4-07, bit for bit;
 //! 4. the loop stops when no monthly mean sea-level temperature has
 //!    changed by more than [`PERIODIC_TOLERANCE_K`] (10⁻³ K, the models'
 //!    own tolerance) from year `y − 1` and none differs by more than it
@@ -568,7 +576,10 @@ use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{
     OceanCurrents, OceanModel, OceanParams, annual_wind_stress, monthly_wind_stress,
 };
-use super::sea_surface::{SeaSurface, SeaSurfaceModel, SeaSurfaceParams, deep_water_temperature_k};
+use super::sea_surface::{
+    SeaSurface, SeaSurfaceModel, SeaSurfaceParams, deep_water_temperature_k,
+    thermocline_water_temperature_k, warmest_water_temperature_k,
+};
 use crate::stages::climate::circulation::MAX_SEA_LEVEL_TEMPERATURE_K;
 use anderson::{Anderson, AndersonStep};
 
@@ -761,7 +772,7 @@ fn replace_residual(
 /// [`SeaSurfaceParams::earth`], or the single layer of
 /// [`SeaSurfaceParams::single_layer`]; tickets M4-35 and M4-49): to its
 /// tolerance within its years, relaxed by its factor once the loop
-/// oscillates.
+/// oscillates; the circulation of [`CirculationParams::for_planet`].
 pub(crate) fn coupled_run(
     params: &PlanetParams,
     grid: &SphereGrid,
@@ -770,6 +781,31 @@ pub(crate) fn coupled_run(
     start: &Temperature,
     control: Control,
     sea: &SeaSurfaceParams,
+) -> Coupled {
+    coupled_run_with(
+        params,
+        grid,
+        heights_m,
+        sea_level_m,
+        start,
+        control,
+        (sea, &CirculationParams::for_planet(params)),
+    )
+}
+
+/// [`coupled_run`] with the sea surface's parameters `sea` and the
+/// circulation's `circulation` (`models`), for the equatorial easterly and
+/// the thermocline of ticket M4-41 (module documentation, "The loop",
+/// step 3): with [`CirculationParams::for_planet`] the loop of
+/// [`coupled_run`], bit for bit.
+pub(crate) fn coupled_run_with(
+    params: &PlanetParams,
+    grid: &SphereGrid,
+    heights_m: &[f64],
+    sea_level_m: f64,
+    start: &Temperature,
+    control: Control,
+    (sea, circulation): (&SeaSurfaceParams, &CirculationParams),
 ) -> Coupled {
     let balance = EnergyBalance::new(
         &SeaSurfaceParams::energy_balance(params),
@@ -782,7 +818,7 @@ pub(crate) fn coupled_run(
     let ocean = balance.ocean().to_vec();
     let ocean_params = OceanParams::for_planet(params);
     let ocean_model = OceanModel::new(&ocean_params, grid, &ocean);
-    let circulation_model = CirculationModel::new(&CirculationParams::for_planet(params), grid);
+    let circulation_model = CirculationModel::new(circulation, grid);
     let insolation = monthly_insolation(params, grid);
     let n = grid.len();
     let areas_sr: Vec<f64> = (0..n as u32).map(|i| grid.area_sr(i)).collect();
@@ -814,6 +850,12 @@ pub(crate) fn coupled_run(
     } else {
         freezing
     };
+    // With the thermocline (ticket M4-41; `sea_surface`, "The
+    // thermocline"), the warmest water of the energy balance's state, fixed
+    // through the loop, of which each year's thermocline water is made.
+    let warmest_water_k = sea
+        .thermocline
+        .then(|| warmest_water_temperature_k(sea, &ocean, &start.sea_level_k));
     let mut anderson = Anderson::coupled_loop();
     let mut weights: Option<Vec<f64>> = None;
     // The year that settled, kept after its final extrapolation or its
@@ -850,15 +892,29 @@ pub(crate) fn coupled_run(
         let currents =
             ocean_model.currents(&annual_wind_stress(&ocean_params, &circulation, drive));
         let stress = monthly_wind_stress(&ocean_params, &circulation, drive);
-        let model = SeaSurfaceModel::from_stress_with_deep_water(
-            balance.clone(),
-            sea,
-            &ocean_params,
-            grid,
-            &currents.transport_m3_s,
-            &stress,
-            deep_water_k,
-        );
+        let model = match warmest_water_k {
+            None => SeaSurfaceModel::from_stress_with_deep_water(
+                balance.clone(),
+                sea,
+                &ocean_params,
+                grid,
+                &currents.transport_m3_s,
+                &stress,
+                deep_water_k,
+            ),
+            Some(warmest) => SeaSurfaceModel::from_stress_with_waters(
+                balance.clone(),
+                sea,
+                &ocean_params,
+                grid,
+                &currents.transport_m3_s,
+                &stress,
+                (
+                    deep_water_k,
+                    thermocline_water_temperature_k(sea, deep_water_k, warmest),
+                ),
+            ),
+        };
         let upwelling_m3_s = model.upwelling_m3_s().clone();
         let annual = model.annual();
         let mut temperature_k = match state_k.take() {

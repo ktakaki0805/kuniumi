@@ -2,8 +2,10 @@
 //! module's documentation, "The Ekman overturning"): the Ekman flux through
 //! each Voronoi edge with the friction of the grid (ticket M4-45; "The
 //! friction of the grid"), the months' transports of the surface layer with
-//! their divergence, the ocean's implied northward heat transport, and the
-//! deep water's temperature (ticket M4-44; "The deep water").
+//! their divergence and, with the thermocline, the heat of the water upwelled
+//! from it (ticket M4-41; "The thermocline"), the ocean's implied northward
+//! heat transport, and the deep water's temperature (ticket M4-44; "The
+//! deep water").
 
 use kuniumi_math::{Vec3, det};
 use kuniumi_sphere::{SphereGrid, coords};
@@ -232,6 +234,25 @@ pub(super) struct Overturning {
     pub(super) mean_divergence: Vec<f64>,
     /// `Σ_i δ̄_i T_d`.
     pub(super) mean_deep: f64,
+    /// With the thermocline of ticket M4-41, the upwelled water's heat beyond
+    /// `T_d` (the parent module's documentation, "The thermocline").
+    pub(super) reference: Option<Reference>,
+}
+
+/// The heat that the water upwelled from the thermocline brings beyond that
+/// of water at `T_d`, `u_i (T_ref,i − T_d)` with `u_i = κ_i max(δ_i, 0)`, in
+/// the units of the rows (the parent module's documentation, "The
+/// thermocline"; ticket M4-41).
+#[derive(Clone, Debug)]
+pub(super) struct Reference {
+    /// Of each month and cell.
+    pub(super) months: [Vec<f64>; MONTHS],
+    /// Of each month, summed over the cells in index order.
+    pub(super) sums: [f64; MONTHS],
+    /// The annual mean of each cell (its months summed in order, over 12).
+    pub(super) mean: Vec<f64>,
+    /// The annual means summed over the cells in index order.
+    pub(super) mean_sum: f64,
 }
 
 impl Overturning {
@@ -292,7 +313,50 @@ impl Overturning {
             deep,
             mean_divergence,
             mean_deep: sum * t_d,
+            reference: None,
         }
+    }
+
+    /// The upwelled water of the thermocline (the parent module's
+    /// documentation, "The thermocline"; ticket M4-41) with each cell's
+    /// contrast `kappas` (`κ_i`) and `excess_k` (`T_ref,i − T_d`, K): the heat
+    /// `κ_i max(δ_i, 0) (T_ref,i − T_d)` of each month and cell, which the
+    /// rows' right-hand sides and the deep ocean's constant take.
+    pub(super) fn set_reference(&mut self, kappas: &[f64], excess_k: &[f64]) {
+        let months: [Vec<f64>; MONTHS] = core::array::from_fn(|m| {
+            self.divergence[m]
+                .iter()
+                .zip(kappas.iter().zip(excess_k))
+                .map(|(&d, (&k, &e))| if d > 0.0 { k * d * e } else { 0.0 })
+                .collect()
+        });
+        let sums = core::array::from_fn(|m| {
+            let mut sum = 0.0;
+            for &x in &months[m] {
+                sum += x;
+            }
+            sum
+        });
+        let n = kappas.len();
+        let mut mean = vec![0.0; n];
+        for month in &months {
+            for (m, x) in mean.iter_mut().zip(month) {
+                *m += x;
+            }
+        }
+        for m in &mut mean {
+            *m /= MONTHS as f64;
+        }
+        let mut mean_sum = 0.0;
+        for &x in &mean {
+            mean_sum += x;
+        }
+        self.reference = Some(Reference {
+            months,
+            sums,
+            mean,
+            mean_sum,
+        });
     }
 }
 

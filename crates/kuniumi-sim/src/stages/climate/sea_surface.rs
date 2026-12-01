@@ -728,7 +728,95 @@
 //! (126, 126 and 128 with the coldest month, 124, 124 and 127 with `T_fz`;
 //! M4-40's fitted `A` and `D`, the ticket's prototype). Zebiak & Cane's
 //! `T_sub(h)` of a thermocline that follows the zonal stress (ticket M4-41)
-//! is the other law the ticket considered.
+//! is the other law the ticket considered; it is now an option in the
+//! equatorial band (below, "The thermocline").
+//!
+//! # The thermocline
+//!
+//! (Ticket M4-41, the owner's choice; an option,
+//! [`SeaSurfaceParams::thermocline`], off in [`SeaSurfaceParams::earth`]
+//! until the Climate stage takes it, ticket M4-52.) The upwelled water of
+//! the deep water above, `θ − κ (θ − T_d)`, follows the local water down:
+//! under strong upwelling the sea relaxes towards `T_d` (on Earth `T_fz`),
+//! and with the equatorial easterly of the circulation
+//! ([`super::circulation`], "The equatorial easterly") the whole equator of
+//! the Earth-parameter world cools to about 17.6 °C, its coldest water to
+//! 7 °C (ticket M4-41's prototype). In the tropical oceans the water below
+//! the mixed layer is the thermocline's, whose depth follows the zonal
+//! stress along the equator: deep in the west of an ocean under the
+//! easterlies, where the upwelled water is nearly the mixed layer's, shallow
+//! in the east, where it is the thermocline's cold water (S. E. Zebiak &
+//! M. A. Cane 1987, "A model El Niño–Southern Oscillation", Mon. Wea. Rev.
+//! 115, 2262–2278, `T_sub(h)`; F.-F. Jin 1997, "An equatorial ocean
+//! recharge paradigm for ENSO. Part I: Conceptual model", J. Atmos. Sci. 54,
+//! 811–829). With the option:
+//!
+//! - **The thermocline's depth** ([`equatorial_thermocline`]): along the
+//!   equator, the Sverdrup balance of the reduced-gravity models,
+//!   `c² ∂h/∂x = τ / ρ₀` (`c = √(g′ H)` the thermocline's wave speed,
+//!   [`thermocline_wave_speed_m_s`], `g′ = ε g`), from the annual-mean zonal
+//!   stress of the months (the currents' year) averaged over the band within
+//!   `3 L_R` of the equator, in bins of longitude of the grid's mean
+//!   spacing, with the mean depth `H` over each run of ocean bins (a ring of
+//!   ocean around the planet takes its stress less its mean); off the
+//!   equator the depth returns to `H` with the weight
+//!   `g = exp(−φ² / (2 L_R²))`, `L_R = √(c/β)` the equatorial Rossby radius
+//!   ([`equatorial_radius_m`]; Earth 275 km, 2.47°): `h = H + g Δh(λ)`.
+//! - **The contrast** ([`upwelled_contrast`]): `κ(h) = κ F₁(h) / F₁(H)`,
+//!   `F₁(h) = (1 − tanh((h − z₀)/h*))/2`, the `tanh` of Jin (1997) and of
+//!   A. Timmermann, F.-F. Jin & J. Abshagen (2003, "A nonlinear theory for
+//!   El Niño bursting", J. Atmos. Sci. 60, 152–165), with their `z₀` = 75 m
+//!   and `h*` = 62 m and their reference depth `H` = 100 m of the eastern
+//!   thermocline (Table 1, as reproduced by A. Roberts, E. Widiasih, A.
+//!   Timmermann, C. K. R. T. Jones & J. Guckenheimer 2016, "Mixed mode
+//!   oscillations of the El Niño–Southern Oscillation", arXiv:1511.07472):
+//!   M4-05's `κ` = 0.3 at `h = H`, 0.08 at 150 m, 0.67 at 50 m, at most
+//!   0.972 under a thermocline at the surface.
+//! - **The water**: each cell's upwelled water is
+//!   `θ_i − κ_i (θ_i − T_ref,i)` with `κ_i = κ + g_i (κ(h_i) − κ)` and
+//!   `T_ref,i = T_d + g_i (T_th − T_d)`: in the equatorial band the
+//!   thermocline's water `T_th` bounds the cooling of strong upwelling,
+//!   elsewhere the deep water's law above. `T_th = T_d + λ (T_w − T_d)`
+//!   ([`thermocline_water_temperature_k`]), `T_w` the warmest annual-mean
+//!   sea-level temperature of an ocean cell of the energy balance's state
+//!   that starts the coupled loop ([`warmest_water_temperature_k`], fixed
+//!   through the loop) and `λ` = 0.625
+//!   ([`SeaSurfaceParams::THERMOCLINE_WATER_FRACTION`]), Earth's 20 °C
+//!   isotherm, the conventional middle of the tropical thermocline, on the
+//!   calibration world.
+//!
+//! The form stays linear in `θ_i`, so the rows, the return and the budgets
+//! keep the structure of "The Ekman overturning" above with `κ_i` in place
+//! of `κ` (`u_i = κ_i max(δ_i, 0)`) and the heat `u_i (T_ref,i − T_d)` of
+//! the warmer water on each row's right-hand side and in the deep ocean's
+//! constant ([`SeaSurfaceModel::with_thermocline`]); a flat thermocline with
+//! `T_th = T_d` is the model without the option, bit for bit. The coupled
+//! loop ([`super::coupling`]) builds each year's thermocline from the
+//! year's stress ([`SeaSurfaceModel::from_stress_with_waters`]) with the
+//! circulation's equatorial easterly.
+//!
+//! **Measured** (ticket M4-41; the coupled loop of the Climate stage's sea
+//! surface with the option and the circulation's equatorial easterly, the
+//! Earth-parameter world of seed 1 on 40,000 cells, release; the stage's
+//! loop in brackets): the loop settles in 25 years, accelerated from year
+//! 13 (28, from year 11); the large ocean's equator (55–160° E, |φ| < 3°)
+//! is at 29.48 °C in its western third and 23.40 °C in its eastern third,
+//! 6.08 K warmer in the west (24.79 and 22.60 °C, 2.20 K; the Pacific's warm
+//! pool about 29–30 °C, its cold tongue about 24–25 °C), under an annual
+//! zonal wind of −3.22 m/s in the west and −4.32 m/s in the east, the
+//! thermocline from about 137 m in the west to 60 m in the east; the
+//! equator is at 26.52 °C, 4.40 and 4.72 K colder than its 5–10° N and S
+//! (24.29 °C, 5.44 and 6.33 K); the coldest annual equatorial water is
+//! 17.74 °C (11.05 °C, the narrow ocean between the continents); the ocean
+//! carries 1.43, 1.42 and 1.34 PW northwards at 10°, 15° and 20° N (1.90,
+//! 1.86, 1.73) and 1.49, 1.57 and 1.53 PW southwards at 10–20° S, the
+//! equator being warmer; its thermocline water is at 20.003 °C, `T_w`
+//! 306.234 K. On the 10,000 cells of the debug builds (another world, its
+//! large ocean 60° wide): 23 years, 23.98 and 23.57 °C (+0.41 K), the
+//! equator 2.44 and 5.39 K colder than its 5–10° N and S, 1.20, 1.22 and
+//! 1.15 PW, the coldest equatorial water 19.55 °C. The coupled state's
+//! mean and `P₂` move (the ticket's prototype: 287.70 K, −30.17 K), for
+//! ticket M4-52 to fit `A` and `D` again.
 //!
 //! # The friction of the grid
 //!
@@ -928,11 +1016,15 @@
 //!   gradient, so over the large ocean the winds converge meridionally on
 //!   the thermal equator), so with its winds the water sinks along the
 //!   equator and rises at 5–10°, and in the coupled loop the equator cools
-//!   across the whole large ocean, with no warm pool in its west (ticket
-//!   M4-41); `T_sub` follows the local water down, so strong upwelling
+//!   across the whole large ocean, with no warm pool in its west (the
+//!   circulation's equatorial easterly and the thermocline above make one,
+//!   ticket M4-41, options until the Climate stage takes them in ticket
+//!   M4-52); `T_sub` follows the local water down, so strong upwelling
 //!   relaxes the sea towards `T_d` (on Earth `T_fz`: the narrow ocean between
-//!   the continents of the Earth-parameter world cools to 15–19 °C on the
-//!   equator, Earth's coldest equatorial water about 23–24 °C); the
+//!   the continents of the Earth-parameter world cools to 11–19 °C on the
+//!   equator, Earth's coldest equatorial water about 23–24 °C; the
+//!   thermocline above bounds it, ticket M4-41, an option until ticket
+//!   M4-52); the
 //!   currents' own transport is still at the surface temperature over the
 //!   whole layer (next item), and the return of the Ekman transport below
 //!   the mixed layer appears only in the deep ocean's heat, returned by
@@ -1024,14 +1116,31 @@
 //! - The currents are annual and do not feel the sea ice: the wind drives
 //!   them under the ice as over open water, and the ice does not move.
 //!   The ice has no thickness (`super::energy_balance`, "Limitations").
+//! - With the thermocline (above, "The thermocline"; an option until ticket
+//!   M4-52): the equatorial balance is linear and unbounded, so under strong
+//!   stresses on a small or slow ocean the thermocline reaches the surface
+//!   and beyond (a negative `h`), where `κ(h)` saturates at its largest
+//!   value: in the review of ticket M4-41, on seven extreme planets of the
+//!   v1 range with both options (1,000 cells, seed 1), from −216 m to
+//!   +362 m on a planet under 2,500 W/m² with 10 bar and down to −26 m on
+//!   the smallest (`g` = 1.3 m/s², 8-hour days, `c` = 0.63 m/s), every loop
+//!   settling and every value finite (ticket M4-52 takes the bounds
+//!   planets). Where the mixed layer is colder than `T_ref,i` the upwelled
+//!   water warms it (in the review, on the calibration world, 1.3 % of the
+//!   upwelled volume, about 3 TW of warming against 2.7 PW of cooling). The thermocline is one
+//!   reduced-gravity layer in a band of the Rossby radius: no off-equatorial
+//!   Sverdrup depth, no seasonal adjustment (the annual stress), no Kelvin or
+//!   Rossby waves, and `T_th` one temperature for the planet.
 //!
 //! Everything runs sequentially over the cells in index order with IEEE
-//! arithmetic; transcendental functions are not needed; there is no
-//! randomness.
+//! arithmetic; the thermocline's exponentials (above, "The thermocline")
+//! come from [`kuniumi_math::det`], and no other transcendental function is
+//! needed; there is no randomness.
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
+use kuniumi_math::det;
 use kuniumi_math::units::ZERO_CELSIUS_K;
 use kuniumi_sphere::{SphereGrid, coords};
 use kuniumi_world::PlanetParams;
@@ -1108,6 +1217,38 @@ pub struct SeaSurfaceParams {
     /// [`earth`](Self::earth); 0 keeps `r_E` on every grid. The coastal
     /// upwelling of ticket M4-05 keeps `r_E` whatever it is.
     pub ekman_layer_spacings: f64,
+    /// Whether the Ekman overturning's upwelled water rises from an
+    /// equatorial thermocline that follows the zonal stress along the
+    /// equator (module documentation, "The thermocline"; ticket M4-41;
+    /// [`SeaSurfaceModel::with_thermocline`]); it needs
+    /// `ekman_overturning`. False in [`earth`](Self::earth) and
+    /// [`single_layer`](Self::single_layer) until the Climate stage takes it
+    /// (ticket M4-52).
+    pub thermocline: bool,
+    /// `H`, the mean depth of the equatorial thermocline (m; "The
+    /// thermocline"):
+    /// [`THERMOCLINE_DEPTH_M`](Self::THERMOCLINE_DEPTH_M) = 100.
+    pub thermocline_depth_m: f64,
+    /// `ε = g′ / g`, the reduced gravity of the thermocline over the
+    /// planet's gravity, the density step across it over the water's
+    /// density (dimensionless; "The thermocline"):
+    /// [`THERMOCLINE_STRATIFICATION`](Self::THERMOCLINE_STRATIFICATION),
+    /// Earth's `g′` = 0.03 m/s², provisional.
+    pub thermocline_stratification: f64,
+    /// `z₀`, the depth from which the upwelled water rises (m; "The
+    /// thermocline"):
+    /// [`THERMOCLINE_ENTRAINMENT_DEPTH_M`](Self::THERMOCLINE_ENTRAINMENT_DEPTH_M)
+    /// = 75.
+    pub thermocline_entrainment_depth_m: f64,
+    /// `h*`, the sharpness of the thermocline (m; "The thermocline"):
+    /// [`THERMOCLINE_SHARPNESS_M`](Self::THERMOCLINE_SHARPNESS_M) = 62.
+    pub thermocline_sharpness_m: f64,
+    /// `λ`, the fraction of the way from the deep water `T_d` to the
+    /// warmest water `T_w` at which the thermocline's water lies
+    /// (dimensionless, 0 to 1; "The thermocline"):
+    /// [`THERMOCLINE_WATER_FRACTION`](Self::THERMOCLINE_WATER_FRACTION),
+    /// provisional.
+    pub thermocline_water_fraction: f64,
 }
 
 impl SeaSurfaceParams {
@@ -1122,6 +1263,39 @@ impl SeaSurfaceParams {
 
     /// `r_E` (1/s): (2 days)⁻¹, Zebiak & Cane (1987).
     pub const EKMAN_FRICTION_RATE_PER_S: f64 = 1.0 / 172_800.0;
+
+    /// `H` (m; module documentation, "The thermocline"): 100 m, the
+    /// reference depth of the eastern equatorial thermocline of A.
+    /// Timmermann, F.-F. Jin & J. Abshagen (2003, "A nonlinear theory for El
+    /// Niño bursting", J. Atmos. Sci. 60, 152–165, Table 1), at which
+    /// `κ(h)` is `κ`.
+    pub const THERMOCLINE_DEPTH_M: f64 = 100.0;
+
+    /// `ε` (module documentation, "The thermocline"): Earth's reduced gravity
+    /// `g′` = 0.03 m/s² over its gravity 9.806 65 m/s², a density step of
+    /// about 3 kg/m³ across the thermocline, so that `c = √(g′ H)` =
+    /// 1.73 m/s (provisional; the owner's choice in ticket M4-41: the first
+    /// baroclinic mode of the equatorial Pacific, about 2.4–2.9 m/s, tilts
+    /// the thermocline less).
+    pub const THERMOCLINE_STRATIFICATION: f64 = 0.03 / 9.806_65;
+
+    /// `z₀` (m; module documentation, "The thermocline"): 75 m,
+    /// Timmermann, Jin & Abshagen (2003), Table 1.
+    pub const THERMOCLINE_ENTRAINMENT_DEPTH_M: f64 = 75.0;
+
+    /// `h*` (m; module documentation, "The thermocline"): 62 m,
+    /// Timmermann, Jin & Abshagen (2003), Table 1.
+    pub const THERMOCLINE_SHARPNESS_M: f64 = 62.0;
+
+    /// `λ` (module documentation, "The thermocline"): 0.625, fitted so
+    /// that the thermocline's water is at 20 °C (20.003 °C), Earth's 20 °C
+    /// isotherm, the conventional middle of the tropical thermocline, on
+    /// the Earth-parameter world of seed 1 on 40,000 cells, whose energy
+    /// balance's warmest annual-mean sea is at 306.234 K (33.08 °C; ticket
+    /// M4-41, the owner's choice; provisional, with `κ`, for ticket M4-08).
+    /// Timmermann, Jin & Abshagen's 16 °C under a surfaced thermocline
+    /// between `T_fz` and their 29.5 °C would give 0.57.
+    pub const THERMOCLINE_WATER_FRACTION: f64 = 0.625;
 
     /// `T_fz` (K): −1.8 °C, the conventional freezing point of sea water in
     /// climate models: by the formula of N. P. Fofonoff & R. C. Millard
@@ -1185,6 +1359,12 @@ impl SeaSurfaceParams {
             air_sea_coupling_w_m2_k: Self::AIR_SEA_COUPLING_W_M2_K,
             ekman_overturning: true,
             ekman_layer_spacings: Self::EKMAN_LAYER_SPACINGS,
+            thermocline: false,
+            thermocline_depth_m: Self::THERMOCLINE_DEPTH_M,
+            thermocline_stratification: Self::THERMOCLINE_STRATIFICATION,
+            thermocline_entrainment_depth_m: Self::THERMOCLINE_ENTRAINMENT_DEPTH_M,
+            thermocline_sharpness_m: Self::THERMOCLINE_SHARPNESS_M,
+            thermocline_water_fraction: Self::THERMOCLINE_WATER_FRACTION,
         }
     }
 
@@ -1224,17 +1404,37 @@ impl SeaSurfaceParams {
     }
 
     /// Whether `κ` is in `[0, 1]`, `γ` positive (infinite for the single
-    /// layer), `s` finite and at least 0 and the others finite and positive.
-    fn is_valid(&self) -> bool {
+    /// layer), `s` finite and at least 0 and the others finite and positive;
+    /// with the thermocline, the Ekman overturning too, `H`, `ε` and `h*`
+    /// finite and positive, `z₀` finite, `λ` in `[0, 1]` and the largest
+    /// contrast `κ (1 + exp(2 (H − z₀)/h*))` at most 1 (module
+    /// documentation, "The thermocline").
+    pub(crate) fn is_valid(&self) -> bool {
         let positive = |x: f64| x > 0.0 && x.is_finite();
-        (0.0..=1.0).contains(&self.upwelling_contrast)
+        let base = (0.0..=1.0).contains(&self.upwelling_contrast)
             && positive(self.ekman_friction_rate_per_s)
             && positive(self.freezing_temperature_k)
             && positive(self.volumetric_heat_capacity_j_m3_k)
             // Written so that NaN fails.
             && self.air_sea_coupling_w_m2_k > 0.0
             && self.ekman_layer_spacings >= 0.0
-            && self.ekman_layer_spacings.is_finite()
+            && self.ekman_layer_spacings.is_finite();
+        if !self.thermocline {
+            return base;
+        }
+        let shape = positive(self.thermocline_depth_m)
+            && positive(self.thermocline_stratification)
+            && positive(self.thermocline_sharpness_m)
+            && self.thermocline_entrainment_depth_m.is_finite()
+            && (0.0..=1.0).contains(&self.thermocline_water_fraction);
+        // Written so that NaN fails.
+        let largest = self.upwelling_contrast
+            * (1.0
+                + det::exp(
+                    2.0 * (self.thermocline_depth_m - self.thermocline_entrainment_depth_m)
+                        / self.thermocline_sharpness_m,
+                ));
+        base && self.ekman_overturning && shape && largest <= 1.0
     }
 }
 
@@ -1438,9 +1638,11 @@ struct IcedSystem {
 enum Vertical {
     /// The coastal upwelling of each month (m³/s per cell; ticket M4-05).
     Coastal([Vec<f64>; MONTHS]),
-    /// The Ekman fluxes of each month (m³/s per CSR entry; ticket M4-36)
-    /// and the deep water's temperature `T_d` (K; ticket M4-44).
-    Ekman([Vec<f64>; MONTHS], f64),
+    /// The Ekman fluxes of each month (m³/s per CSR entry; ticket M4-36),
+    /// the deep water's temperature `T_d` (K; ticket M4-44) and, with the
+    /// thermocline, the thermocline and its water's temperature `T_th` (K;
+    /// ticket M4-41).
+    Ekman([Vec<f64>; MONTHS], f64, Option<(Thermocline, f64)>),
 }
 
 /// The diffusion of `balance` and the upwind advection `advection` (the
@@ -1542,6 +1744,9 @@ pub struct SeaSurfaceModel {
     /// water of the Ekman overturning rises (K; module documentation, "The
     /// deep water"; ticket M4-44): `T_fz` with the coastal upwelling.
     deep_water_k: f64,
+    /// The thermocline and its water's temperature `T_th` (K; module
+    /// documentation, "The thermocline"; ticket M4-41), none without it.
+    thermocline: Option<(Thermocline, f64)>,
 }
 
 impl SeaSurfaceModel {
@@ -1605,9 +1810,10 @@ impl SeaSurfaceModel {
     /// # Panics
     ///
     /// As [`new`](Self::new), but if `params` does not ask for the Ekman
-    /// overturning; and if a month's Ekman fluxes do not hold one finite
-    /// value per CSR entry, are not antisymmetric or are not zero at an edge
-    /// of a land cell.
+    /// overturning, or asks for the thermocline (which takes
+    /// [`with_thermocline`](Self::with_thermocline)); and if a month's Ekman
+    /// fluxes do not hold one finite value per CSR entry, are not
+    /// antisymmetric or are not zero at an edge of a land cell.
     pub fn with_overturning(
         balance: EnergyBalance,
         params: &SeaSurfaceParams,
@@ -1637,8 +1843,9 @@ impl SeaSurfaceModel {
     ///
     /// # Panics
     ///
-    /// As [`with_overturning`](Self::with_overturning), and if
-    /// `deep_water_k` is not finite or below `T_fz`.
+    /// As [`with_overturning`](Self::with_overturning) (so also if `params`
+    /// asks for the thermocline), and if `deep_water_k` is not finite or
+    /// below `T_fz`.
     pub fn with_overturning_and_deep_water(
         balance: EnergyBalance,
         params: &SeaSurfaceParams,
@@ -1653,6 +1860,10 @@ impl SeaSurfaceModel {
             "the overturning needs `ekman_overturning`: the coastal upwelling takes \
              `SeaSurfaceModel::new`"
         );
+        assert!(
+            !params.thermocline,
+            "the thermocline takes `SeaSurfaceModel::with_thermocline`"
+        );
         // Written so that NaN fails.
         assert!(
             deep_water_k >= params.freezing_temperature_k && deep_water_k.is_finite(),
@@ -1666,7 +1877,74 @@ impl SeaSurfaceModel {
             grid,
             radius_m,
             transport_m3_s,
-            Vertical::Ekman(ekman_m3_s, deep_water_k),
+            Vertical::Ekman(ekman_m3_s, deep_water_k, None),
+        )
+    }
+
+    /// [`with_overturning_and_deep_water`](Self::with_overturning_and_deep_water)
+    /// with the thermocline of ticket M4-41 (module documentation, "The
+    /// thermocline"), whose parameters `params` must ask for it: `waters`
+    /// holds the deep water's temperature `T_d` (K), the thermocline
+    /// ([`equatorial_thermocline`]) and its water's temperature `T_th` (K;
+    /// [`thermocline_water_temperature_k`]). Each cell's upwelled water is
+    /// `θ − κ_i (θ − T_ref,i)`, `κ_i = κ + g_i (κ(h_i) − κ)` and
+    /// `T_ref,i = T_d + g_i (T_th − T_d)`; with a flat thermocline
+    /// ([`Thermocline::flat`]) and `T_th = T_d` it is the model of
+    /// [`with_overturning_and_deep_water`](Self::with_overturning_and_deep_water)
+    /// without the option, bit for bit.
+    ///
+    /// # Panics
+    ///
+    /// As [`with_overturning_and_deep_water`](Self::with_overturning_and_deep_water)
+    /// (but that `params` must ask for the thermocline); if the thermocline
+    /// does not hold one finite depth and one weight in `[0, 1]` per cell, or
+    /// `T_th` is not finite or below `T_fz`.
+    pub fn with_thermocline(
+        balance: EnergyBalance,
+        params: &SeaSurfaceParams,
+        grid: &SphereGrid,
+        radius_m: f64,
+        transport_m3_s: &[f64],
+        ekman_m3_s: [Vec<f64>; MONTHS],
+        (deep_water_k, thermocline, thermocline_water_k): (f64, Thermocline, f64),
+    ) -> Self {
+        assert!(
+            params.ekman_overturning && params.thermocline,
+            "the thermocline needs `ekman_overturning` and `thermocline`"
+        );
+        let freezing = params.freezing_temperature_k;
+        // Written so that NaN fails.
+        assert!(
+            deep_water_k >= freezing && deep_water_k.is_finite(),
+            "the deep water needs a finite temperature of at least the freezing point {freezing} K, \
+             got {deep_water_k} K"
+        );
+        assert!(
+            thermocline_water_k >= freezing && thermocline_water_k.is_finite(),
+            "the thermocline's water needs a finite temperature of at least the freezing point \
+             {freezing} K, got {thermocline_water_k} K"
+        );
+        let n = grid.len();
+        assert!(
+            thermocline.depth_m.len() == n && thermocline.weight.len() == n,
+            "the thermocline needs one depth and one weight per cell"
+        );
+        assert!(
+            thermocline.depth_m.iter().all(|h| h.is_finite())
+                && thermocline.weight.iter().all(|g| (0.0..=1.0).contains(g)),
+            "the thermocline needs finite depths and weights in [0, 1]"
+        );
+        Self::build(
+            balance,
+            params,
+            grid,
+            radius_m,
+            transport_m3_s,
+            Vertical::Ekman(
+                ekman_m3_s,
+                deep_water_k,
+                Some((thermocline, thermocline_water_k)),
+            ),
         )
     }
 
@@ -1708,7 +1986,10 @@ impl SeaSurfaceModel {
     /// where `params` asks for the Ekman overturning; the coastal upwelling
     /// without it does not take it (its upwelled water keeps `T_fz`, ticket
     /// M4-05), so that the model is [`from_stress`](Self::from_stress)'s, bit
-    /// for bit, whatever `deep_water_k` (ticket M4-44).
+    /// for bit, whatever `deep_water_k` (ticket M4-44). Where `params` asks
+    /// for the thermocline it is
+    /// [`from_stress_with_waters`](Self::from_stress_with_waters) with the
+    /// deep water as the thermocline's water.
     ///
     /// # Panics
     ///
@@ -1723,6 +2004,17 @@ impl SeaSurfaceModel {
         stress: &[WindStress; MONTHS],
         deep_water_k: f64,
     ) -> Self {
+        if params.thermocline {
+            return Self::from_stress_with_waters(
+                balance,
+                params,
+                ocean,
+                grid,
+                transport_m3_s,
+                stress,
+                (deep_water_k, deep_water_k),
+            );
+        }
         let mask = balance.ocean().to_vec();
         if params.ekman_overturning {
             let ekman: [Vec<f64>; MONTHS] =
@@ -1749,6 +2041,70 @@ impl SeaSurfaceModel {
                 upwelling,
             )
         }
+    }
+
+    /// [`from_stress_with_deep_water`](Self::from_stress_with_deep_water)
+    /// with the waters `(T_d, T_th)` (K) of the overturning's upwelled water:
+    /// where `params` asks for the thermocline (module documentation, "The
+    /// thermocline"; ticket M4-41), [`with_thermocline`](Self::with_thermocline)
+    /// with the thermocline of the months' mean zonal stress
+    /// ([`equatorial_thermocline`]), the deep water `T_d` and the
+    /// thermocline's water `T_th`; otherwise
+    /// [`from_stress_with_deep_water`](Self::from_stress_with_deep_water)
+    /// with `T_d`, bit for bit, whatever `T_th`.
+    ///
+    /// # Panics
+    ///
+    /// As [`from_stress_with_deep_water`](Self::from_stress_with_deep_water)
+    /// and [`with_thermocline`](Self::with_thermocline).
+    pub fn from_stress_with_waters(
+        balance: EnergyBalance,
+        params: &SeaSurfaceParams,
+        ocean: &OceanParams,
+        grid: &SphereGrid,
+        transport_m3_s: &[f64],
+        stress: &[WindStress; MONTHS],
+        (deep_water_k, thermocline_water_k): (f64, f64),
+    ) -> Self {
+        if !params.thermocline {
+            return Self::from_stress_with_deep_water(
+                balance,
+                params,
+                ocean,
+                grid,
+                transport_m3_s,
+                stress,
+                deep_water_k,
+            );
+        }
+        let mask = balance.ocean().to_vec();
+        let ekman: [Vec<f64>; MONTHS] =
+            core::array::from_fn(|k| ekman_flux_m3_s(params, ocean, grid, &mask, &stress[k]));
+        let n = grid.len();
+        let mut east_pa = vec![0.0; n];
+        for month in stress {
+            assert_eq!(
+                month.east_pa.len(),
+                n,
+                "the thermocline needs one stress per cell"
+            );
+            for (e, t) in east_pa.iter_mut().zip(&month.east_pa) {
+                *e += t;
+            }
+        }
+        for e in &mut east_pa {
+            *e /= MONTHS as f64;
+        }
+        let thermocline = equatorial_thermocline(params, ocean, grid, &mask, &east_pa);
+        Self::with_thermocline(
+            balance,
+            params,
+            grid,
+            ocean.radius_m,
+            transport_m3_s,
+            ekman,
+            (deep_water_k, thermocline, thermocline_water_k),
+        )
     }
 
     /// [`new`](Self::new) and [`with_overturning`](Self::with_overturning)
@@ -1806,7 +2162,7 @@ impl SeaSurfaceModel {
             "the sea surface needs finite transports"
         );
         let ocean = balance.ocean();
-        if let Vertical::Ekman(ekman, _) = &vertical {
+        if let Vertical::Ekman(ekman, _, _) = &vertical {
             for (k, month) in ekman.iter().enumerate() {
                 assert_eq!(
                     month.len(),
@@ -1838,7 +2194,7 @@ impl SeaSurfaceModel {
                     (ocean[i] && ocean[j]) || transport_m3_s[k] == 0.0,
                     "the sea surface needs no transport at a land cell: cell {i} to {j}"
                 );
-                if let Vertical::Ekman(ekman, _) = &vertical {
+                if let Vertical::Ekman(ekman, _, _) = &vertical {
                     for month in ekman {
                         assert!(
                             month[back] + month[k] == 0.0,
@@ -1874,6 +2230,12 @@ impl SeaSurfaceModel {
         let r2 = radius_m * radius_m;
         let capacity = params.volumetric_heat_capacity_j_m3_k;
         let kappa = params.upwelling_contrast;
+        // With the thermocline of ticket M4-41, the thermocline and its water.
+        let mut vertical = vertical;
+        let thermocline = match &mut vertical {
+            Vertical::Ekman(_, _, thermocline) => thermocline.take(),
+            Vertical::Coastal(_) => None,
+        };
         let (heat_flow_w_k, upwelling_coupling, upwelling_m3_s, overturning, deep_water_k) =
             match vertical {
                 Vertical::Coastal(upwelling_m3_s) => {
@@ -1893,7 +2255,7 @@ impl SeaSurfaceModel {
                         params.freezing_temperature_k,
                     )
                 }
-                Vertical::Ekman(ekman_m3_s, deep_water_k) => {
+                Vertical::Ekman(ekman_m3_s, deep_water_k, _) => {
                     // The annual-mean transport of the surface layer.
                     let heat_flow_w_k: Vec<f64> = (0..neighbors.len())
                         .map(|k| {
@@ -1904,17 +2266,37 @@ impl SeaSurfaceModel {
                             capacity * (transport_m3_s[k] + sum / MONTHS as f64)
                         })
                         .collect();
-                    let overturning = Overturning::new(
+                    let mut overturning = Overturning::new(
                         &offsets,
                         transport_m3_s,
                         ekman_m3_s,
                         (capacity, radius_m, deep_water_k),
                     );
+                    // With the thermocline, each cell's `κ_i` and
+                    // `T_ref,i − T_d` (module documentation, "The
+                    // thermocline"), and the upwelled water's heat beyond
+                    // `T_d`.
+                    let kappas: Option<Vec<f64>> = thermocline.as_ref().map(|(t, t_th)| {
+                        let kappas: Vec<f64> = t
+                            .depth_m
+                            .iter()
+                            .zip(&t.weight)
+                            .map(|(&h, &g)| kappa + g * (upwelled_contrast(params, h) - kappa))
+                            .collect();
+                        let excess: Vec<f64> =
+                            t.weight.iter().map(|g| g * (t_th - deep_water_k)).collect();
+                        overturning.set_reference(&kappas, &excess);
+                        kappas
+                    });
                     // `c = u − δ` with `u = κ max(δ, 0)`, and the rising water.
                     let upwelling_coupling: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
                         overturning.divergence[k]
                             .iter()
-                            .map(|&d| if d > 0.0 { kappa * d - d } else { -d })
+                            .enumerate()
+                            .map(|(i, &d)| {
+                                let kappa = kappas.as_ref().map_or(kappa, |c| c[i]);
+                                if d > 0.0 { kappa * d - d } else { -d }
+                            })
                             .collect()
                     });
                     let upwelling_m3_s: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
@@ -1979,6 +2361,7 @@ impl SeaSurfaceModel {
             radius_m,
             overturning,
             deep_water_k,
+            thermocline,
         };
         if params.has_mixed_layer() {
             model.two_layer = Some(TwoLayer::new(&model, params.air_sea_coupling_w_m2_k));
@@ -2027,10 +2410,14 @@ impl SeaSurfaceModel {
     /// none (module documentation, "The Ekman overturning"; `T_d` the deep
     /// water's temperature, "The deep water"); none otherwise.
     fn deep_heat(&self, month: Option<usize>) -> Option<f64> {
-        self.overturning.as_ref().map(|o| match month {
-            Some(m) => o.deep[m],
-            None => o.mean_deep,
-        })
+        self.overturning
+            .as_ref()
+            .map(|o| match (month, &o.reference) {
+                (Some(m), None) => o.deep[m],
+                (None, None) => o.mean_deep,
+                (Some(m), Some(r)) => o.deep[m] + r.sums[m],
+                (None, Some(r)) => o.mean_deep + r.mean_sum,
+            })
     }
 
     /// With the Ekman overturning, `δ_i T_d` of cell `i` in month `month`,
@@ -2038,10 +2425,14 @@ impl SeaSurfaceModel {
     /// of its row; none otherwise.
     fn divergence_heat(&self, month: Option<usize>, i: usize) -> Option<f64> {
         let t_d = self.deep_water_k;
-        self.overturning.as_ref().map(|o| match month {
-            Some(m) => o.divergence[m][i] * t_d,
-            None => o.mean_divergence[i] * t_d,
-        })
+        self.overturning
+            .as_ref()
+            .map(|o| match (month, &o.reference) {
+                (Some(m), None) => o.divergence[m][i] * t_d,
+                (None, None) => o.mean_divergence[i] * t_d,
+                (Some(m), Some(r)) => o.divergence[m][i] * t_d + r.months[m][i],
+                (None, Some(r)) => o.mean_divergence[i] * t_d + r.mean[i],
+            })
     }
 
     /// `T_d − T_fz` where the deep water is warmer than the freezing point
@@ -2061,6 +2452,13 @@ impl SeaSurfaceModel {
     /// `T_fz` with the coastal upwelling of [`new`](Self::new) and by default.
     pub fn deep_water_k(&self) -> f64 {
         self.deep_water_k
+    }
+
+    /// The thermocline and its water's temperature `T_th` (K) of
+    /// [`with_thermocline`](Self::with_thermocline) (module documentation,
+    /// "The thermocline"; ticket M4-41), none without it.
+    pub fn thermocline(&self) -> Option<(&Thermocline, f64)> {
+        self.thermocline.as_ref().map(|(t, t_th)| (t, *t_th))
     }
 
     /// The energy balance.
@@ -2190,9 +2588,19 @@ impl SeaSurfaceModel {
             let c = &self.upwelling_coupling[month];
             let divergence = self.overturning.as_ref().map(|o| &o.divergence[month]);
             let delta = |i: usize| divergence.map_or(0.0, |d| d[i]);
+            // With the thermocline, the upwelled water's heat beyond `T_d`
+            // (module documentation, "The thermocline").
+            let reference = self
+                .overturning
+                .as_ref()
+                .and_then(|o| o.reference.as_ref())
+                .map(|r| &r.months[month]);
             let mut deep = 0.0;
             for i in 0..n {
-                deep += c[i] * (water[i] - t_d) - delta(i) * t_d;
+                deep += match reference {
+                    None => c[i] * (water[i] - t_d) - delta(i) * t_d,
+                    Some(r) => c[i] * (water[i] - t_d) - delta(i) * t_d - r[i],
+                };
             }
             for (i, total) in convergence_w.iter_mut().enumerate() {
                 let mut x = 0.0;
@@ -2205,7 +2613,12 @@ impl SeaSurfaceModel {
                     };
                     x -= q * upwind;
                 }
-                x += delta(i) * t_d - c[i] * (water[i] - t_d) + self.share[i] * deep;
+                x += match reference {
+                    None => delta(i) * t_d - c[i] * (water[i] - t_d) + self.share[i] * deep,
+                    Some(r) => {
+                        delta(i) * t_d - c[i] * (water[i] - t_d) + r[i] + self.share[i] * deep
+                    }
+                };
                 *total += x * r2;
             }
         }
@@ -3391,11 +3804,16 @@ pub fn monthly_sea_surface_temperature(
 }
 
 mod overturning;
+mod thermocline;
 mod two_layer;
 
 pub use overturning::{
     deep_water_temperature_k, ekman_flux_m3_s, northward_heat_transport_w,
     overturning_friction_rate_per_s,
+};
+pub use thermocline::{
+    Thermocline, equatorial_radius_m, equatorial_thermocline, thermocline_water_temperature_k,
+    thermocline_wave_speed_m_s, upwelled_contrast, warmest_water_temperature_k,
 };
 
 #[cfg(test)]

@@ -1533,6 +1533,128 @@ fn circulation_fingerprint(c: &Circulation) -> u64 {
 const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x7AA0_8692_111C_7FF1;
 
 // ---------------------------------------------------------------------------
+// The equatorial easterly (ticket M4-41).
+
+#[test]
+fn the_equatorial_easterly_s_width() {
+    // `L = min(φ_H, π/2) / 6`: Earth 5°, an 8-hour day 30°/√3 / 6 = 2.89°,
+    // a 240-hour day (its cell to the pole) 15°; off in `for_planet`.
+    let earth = CirculationParams::earth();
+    assert_same(earth.equatorial_easterly_width_rad, 0.0);
+    assert_near(
+        earth
+            .with_equatorial_easterly()
+            .equatorial_easterly_width_rad,
+        5.0 * DEG,
+        1e-15,
+        "Earth",
+    );
+    let fast = CirculationParams::for_planet(&PlanetParams {
+        rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
+        ..PlanetParams::earth()
+    });
+    let fast_width = 30.0 * DEG / (EARTH_DAY_S / PlanetParams::MIN_ROTATION_PERIOD_S).sqrt() / 6.0;
+    assert_near(
+        fast.with_equatorial_easterly()
+            .equatorial_easterly_width_rad,
+        fast_width,
+        1e-15,
+        "8 hours",
+    );
+    let slow = CirculationParams::for_planet(&PlanetParams {
+        rotation_period_s: PlanetParams::MAX_ROTATION_PERIOD_S,
+        ..PlanetParams::earth()
+    });
+    assert!(slow.hadley_edge_rad > FRAC_PI_2);
+    assert_near(
+        slow.with_equatorial_easterly()
+            .equatorial_easterly_width_rad,
+        15.0 * DEG,
+        1e-15,
+        "240 hours",
+    );
+}
+
+/// The strongest zonal-mean trades of the two hemispheres within the Hadley
+/// cell (edge `hadley_rad`), averaged and at most 0, of the zonal winds
+/// `east` of `grid`: the documented rule, with the bands of the grid's mean
+/// spacing (an independent implementation for the test).
+fn trades_of(grid: &SphereGrid, east: &[f64], hadley_rad: f64) -> f64 {
+    let bands = (PI / (4.0 * PI / grid.len() as f64).sqrt()).floor() as usize;
+    let height = PI / bands as f64;
+    let mut sums = vec![(0.0, 0.0); bands];
+    for (i, u) in east.iter().enumerate() {
+        let lat = latitude_rad(grid, i);
+        let k = (((lat + FRAC_PI_2) / height) as usize).min(bands - 1);
+        sums[k].0 += grid.area_sr(i as u32);
+        sums[k].1 += grid.area_sr(i as u32) * u;
+    }
+    let (mut north, mut south) = (f64::INFINITY, f64::INFINITY);
+    for (k, (area, sum)) in sums.iter().enumerate() {
+        let centre = -FRAC_PI_2 + (k as f64 + 0.5) * height;
+        if *area > 0.0 {
+            if (0.0..=hadley_rad).contains(&centre) {
+                north = north.min(sum / area);
+            }
+            if (-hadley_rad..=0.0).contains(&centre) {
+                south = south.min(sum / area);
+            }
+        }
+    }
+    (0.5 * (north + south)).min(0.0)
+}
+
+#[test]
+fn the_equatorial_easterly_carries_the_trades() {
+    // Module documentation, "The equatorial easterly": on the 10,000-cell
+    // Earth's energy balance (each month), the easterly adds to every cell's
+    // zonal wind `U_t exp(−φ²/(2 L²))`, `U_t` the mean of the hemispheres'
+    // strongest zonal-mean trades of the balance's own winds (the rule in
+    // `trades_of`), and changes neither the pressure nor the meridional
+    // wind; Earth's trades are a few m/s (the ticket's prototype: about
+    // −2.6 m/s in the coupled state's annual mean).
+    let run = earth_10k();
+    let grid = &run.world.grid;
+    let params = CirculationParams::earth();
+    let with = params.with_equatorial_easterly();
+    let (plain, easterly) = (
+        CirculationModel::new(&params, grid),
+        CirculationModel::new(&with, grid),
+    );
+    let width = with.equatorial_easterly_width_rad;
+    for (k, month) in run.temperature.sea_level_k.iter().enumerate() {
+        let a = plain.month(month);
+        let b = easterly.month(month);
+        assert_eq!(a.pressure_pa, b.pressure_pa);
+        assert_eq!(a.wind_north_m_s, b.wind_north_m_s);
+        assert_same(a.thermal_equator_rad, b.thermal_equator_rad);
+        let trades = trades_of(grid, &a.wind_east_m_s, params.hadley_edge_rad);
+        println!("month {}: U_t {trades:+.3} m/s", k + 1);
+        assert!((-5.0..=-1.0).contains(&trades), "{trades}");
+        for i in 0..grid.len() {
+            let x = latitude_rad(grid, i) / width;
+            let added = trades * (-0.5 * x * x).exp();
+            assert_near(
+                b.wind_east_m_s[i] - a.wind_east_m_s[i],
+                added,
+                1e-12,
+                "the added easterly",
+            );
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "finite positive parameters")]
+fn the_model_needs_a_non_negative_easterly_width() {
+    let params = CirculationParams {
+        equatorial_easterly_width_rad: -1.0,
+        ..CirculationParams::earth()
+    };
+    CirculationModel::new(&params, &SphereGrid::octahedron());
+}
+
+// ---------------------------------------------------------------------------
 // Golden fingerprint.
 
 #[test]

@@ -706,6 +706,27 @@ section: every change after which an existing seed produces a different world
   the hot, fast water worlds of the bounds tests (M4-40) and M4-48 made
   Earth's loop settle on finer grids (M4-43's finding), and the warm pool
   needs the equatorial easterlies of M4-41.
+- The warm pool, two options off in the Climate stage until M4-52 (M4-41):
+  the circulation's equatorial easterly
+  (`CirculationParams::equatorial_easterly_width_rad`,
+  `with_equatorial_easterly`; `circulation`, "The equatorial easterly"),
+  the planet's strongest zonal-mean trades of each month carried into a
+  Gaussian band of `φ_H / 6` (Earth 5°) about the equator, where the
+  frictional balance has no Coriolis turning; and the sea surface's
+  equatorial thermocline (`SeaSurfaceParams::thermocline`;
+  `sea_surface`, "The thermocline"; `equatorial_thermocline`,
+  `upwelled_contrast`, `warmest_water_temperature_k`,
+  `thermocline_water_temperature_k`, `SeaSurfaceModel::with_thermocline`
+  and `from_stress_with_waters`), whose depth follows the equator's
+  annual-mean zonal stress (`c² ∂h/∂x = τ/ρ₀`, `c` = 1.73 m/s) and whose
+  water bounds the cooling of the equatorial upwelling (the `tanh` of
+  Timmermann, Jin & Abshagen 2003, `T_th` 20 °C on the calibration world);
+  `OceanParams::surface_gravity_m_s2`. In the coupled loop with both on
+  (the 40,000-cell Earth-parameter world) the large ocean's equator is at
+  29.48 °C in its western third and 23.40 °C in its eastern third (24.79
+  and 22.60 °C without), the coldest equatorial water at 17.74 °C instead
+  of 11.05 °C, with the tropical heat transport of M4-36 kept (1.34–1.43 PW
+  at 10–20° N).
 
 ### Changed
 

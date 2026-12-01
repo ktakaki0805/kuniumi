@@ -53,9 +53,9 @@ use crate::stages::climate::coupling::Coupled;
 use crate::stages::climate::energy_balance::{self, monthly_temperature};
 use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::test_worlds::{
-    coastal, earth_10k, earth_coastal_coupled_reference, earth_coastal_sea_10k,
+    band_mean, coastal, earth_10k, earth_coastal_coupled_reference, earth_coastal_sea_10k,
     earth_coastal_sea_reference, earth_coupled_reference, earth_reference, earth_sea_10k,
-    earth_sea_reference, sea_model_deep, sea_model_with, water,
+    earth_sea_reference, large_ocean, sea_model_deep, sea_model_with, water,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -794,69 +794,6 @@ fn without_the_option_the_model_is_m4_05_s() {
 
 // ---------------------------------------------------------------------------
 // Earth.
-
-/// The large ocean of `grid` along the equator: the longest stretch of 5°
-/// bins of longitude (degrees, from −180°) whose cells within 3° of the
-/// equator are all ocean, as its first and last bin's western edges.
-fn large_ocean(grid: &SphereGrid, ocean: &[bool]) -> (f64, f64) {
-    let mut wet = [true; 72];
-    let mut seen = [false; 72];
-    for (i, &sea) in ocean.iter().enumerate() {
-        let (lat, lon) = lat_lon_deg(grid, i);
-        if lat.abs() < 3.0 {
-            let b = (((lon + 180.0) / 5.0) as usize).min(71);
-            seen[b] = true;
-            wet[b] &= sea;
-        }
-    }
-    let wet: Vec<bool> = wet.iter().zip(&seen).map(|(w, s)| *w && *s).collect();
-    // The longest circular run.
-    let (mut best, mut best_start) = (0, 0);
-    for start in 0..72 {
-        if wet[start] && !wet[(start + 71) % 72] {
-            let mut len = 0;
-            while len < 72 && wet[(start + len) % 72] {
-                len += 1;
-            }
-            if len > best {
-                best = len;
-                best_start = start;
-            }
-        }
-    }
-    assert!(best > 0 && best < 72, "an ocean between coasts");
-    let lo = best_start as f64 * 5.0 - 180.0;
-    (lo, lo + (best - 1) as f64 * 5.0)
-}
-
-/// Whether longitude `lon` (degrees) lies in the bins from `lo` to `hi`
-/// (their western edges), going east, across 180° if need be.
-fn within(lon: f64, (lo, hi): (f64, f64)) -> bool {
-    let east = |x: f64| (x - lo).rem_euclid(360.0);
-    east(lon) < east(hi) + 5.0
-}
-
-/// The area-weighted annual-mean water temperature (K) of the ocean cells
-/// between the latitudes `lat0` and `lat1` (degrees) within the longitudes
-/// `stretch` (as [`within`]).
-fn band_mean(
-    grid: &SphereGrid,
-    ocean: &[bool],
-    water_k: &[f64],
-    (lat0, lat1): (f64, f64),
-    stretch: (f64, f64),
-) -> f64 {
-    let (mut area, mut sum) = (0.0, 0.0);
-    for i in 0..grid.len() {
-        let (lat, lon) = lat_lon_deg(grid, i);
-        if ocean[i] && lat >= lat0 && lat < lat1 && within(lon, stretch) {
-            let a = grid.area_sr(i as u32);
-            area += a;
-            sum += a * water_k[i];
-        }
-    }
-    sum / area
-}
 
 /// The ocean heat convergence (W per cell) of a coupled state: the
 /// sea surface with the parameters `sea` of its last circulation and
