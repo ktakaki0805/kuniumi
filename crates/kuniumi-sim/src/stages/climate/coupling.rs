@@ -294,6 +294,45 @@
 //! relaxed and settles in 32 years, the 10,000-cell loop oscillates and is
 //! relaxed from year 21, settling in 26).
 //!
+//! Earth's slow mode is the coupling's own, on the equator (ticket M4-47;
+//! traces of the ticket's scratch probe on the world of seed 1). Without the
+//! stall and the relaxation the largest residual falls by about 0.75 a year
+//! on 40,000 cells and 0.74 on 10,000 (years 12 to 46 and 12 to 42; the
+//! year's change from 10⁻³ K to 10⁻⁵ K in 16 and 15 years, against 32 on
+//! 40,000 cells before the equatorial easterly and the thermocline, about
+//! 0.87 a year, ticket M4-43, and 6 without the overturning, about 0.46,
+//! ticket M4-38). 57 to 79 % of its area-weighted square lies within 15° of
+//! the equator and its largest value within 3.4° of it: warm and cold
+//! anomalies of the annual mean, centred on the equator, drift westwards by
+//! about 15–25° of longitude a year, a new one of the other sign rising in
+//! the east (on 40,000 cells in the large ocean, about 55–60° apart, from
+//! about 145° E to 60° E; on 10,000 in the ocean between 95° E and 150° E;
+//! years 24 to 27). The residuals of two years running are so far from
+//! parallel (their cosine −0.21 to 0.47, about 0.15 on average), and the
+//! extrapolation of the year's change of ticket M4-29, which takes a mode
+//! whose changes keep their direction, is never taken in those loops (48 and
+//! 43 years). The deep water stays at the freezing point throughout, the
+//! upwelling's volume is constant from about year 10 on 40,000 cells (185 Sv)
+//! and year 8 on 10,000 (166 Sv), at most 5 and 12 % of the residual's square
+//! lies poleward of 60°, and with the drive held at that of year 12 (its
+//! circulation, currents, upwelling and thermocline fixed) the sea surface's
+//! own years settle: the year's change falls below the tolerance within 4
+//! years on 10,000 cells (by 0.17 to 0.4 a year) and 9 on 40,000 (by 0.3 to
+//! 0.65, then the extrapolation of the year's change after year 19, its
+//! changes now parallel). So the slow mode is the circulation's answer to the
+//! equatorial temperatures, the Bjerknes feedback above, which decays slowly,
+//! not the deep water, the upwelling's volume or the frozen seas' partial
+//! years. The stall takes it only just: its factor lies below the stall's
+//! `2^{−1/3}` ≈ 0.79, but the largest residual, whose cell moves along the
+//! equator, falls by 0.54 to 1.04 in single years from year 10 on 40,000
+//! cells (0.43 to 1.23 on 10,000) and by 0.31 to 0.57 in three years from
+//! year 12 (0.23 to 0.63), about the stall's half, and the loop stalls in the
+//! first year whose three years fall by less than a half (year 19 on 40,000
+//! cells, to 0.504 of year 16's, after three-year factors of 0.18 to 0.49;
+//! year 13 on 10,000, 0.588, after 0.09 to 0.43). Earth's bound of 30 years
+//! (`earth_reaches_its_coupled_periodic_state`, the goal of ticket M4-47)
+//! holds with the stall only: without it the 40,000-cell loop takes 32.
+//!
 //! The relaxation alone did not settle a planet whose thermal equator, then
 //! the warmest latitude, jumped between two latitudes from one year to the
 //! next (ticket M4-20): the argument of a maximum is a discontinuous
@@ -329,7 +368,9 @@
 //! and 650,000 cells. With the Ekman overturning in the stage (ticket
 //! M4-49) it still never oscillates, but it stalls and is relaxed, and
 //! accelerated, from the year after ("Relaxation", "The stall"); so it does
-//! with the equatorial easterly and the thermocline (ticket M4-52).
+//! with the equatorial easterly and the thermocline (ticket M4-52). Its
+//! slow mode, the coupling's on the equator, is described with the stall
+//! ("Relaxation", "The stall"; ticket M4-47).
 //!
 //! The 135 planets of the bounds tests (Earth, the 128 corners of the v1
 //! range and 6 planets at the bounds of the orbit; 1,000 cells, seed 3):

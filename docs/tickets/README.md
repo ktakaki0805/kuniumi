@@ -170,7 +170,7 @@ parallel with later milestones.
 | [M4-41](M4-41-warm-pool.md) | The warm pool: equatorial easterlies and a tilted thermocline | M4-49 |
 | [M4-52](M4-52-climate-stage-warm-pool.md) | The Climate stage with the warm pool | M4-41 |
 | [M4-46](M4-46-overturning-fine-grids.md) | The Ekman overturning on the hot, fast water worlds: finer grids | M4-45 |
-| [M4-47](M4-47-overturning-slow-earth-loop.md) | The slow mode of Earth's coupled loop with the Ekman overturning | M4-49 |
+| [M4-47](M4-47-overturning-slow-earth-loop.md) | The slow mode of Earth's coupled loop with the Ekman overturning | M4-49, M4-52 |
 | [M4-50](M4-50-overturning-strength-other-worlds.md) | The Ekman overturning's strength on generated worlds | M4-49 |
 | [M4-51](M4-51-off-box-coupled-loops.md) | The coupled loops newly unsettled off the bounds tests' box | M4-49 |
 | [M4-53](M4-53-thermocline-bounds-hot-water-worlds.md) | The thermocline's bounds and the hot water worlds under the easterly | M4-52 |

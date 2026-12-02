@@ -1631,6 +1631,15 @@ section: every change after which an existing seed produces a different world
   energy balance's parameters too), their values unchanged. The stage takes
   0.86, 0.88 and 0.82 times as long as before on 10,000, 40,000 and
   160,000 cells (fewer years).
+- M4-47: `earth_reaches_its_coupled_periodic_state`'s bound on Earth's
+  coupled loop with the overturning is brought back from 35 to 30 years
+  and checked on both the 10,000- and the 40,000-cell worlds (20 and 25
+  years, accelerated from the stall of M4-48; 26 and 32 without it);
+  M4-52's `earth_has_a_warm_pool` keeps its 35. The loop's slow mode is documented
+  (`coupling`, "Relaxation"; the design document): the circulation's
+  answer to the equatorial sea-surface temperatures, falling by about
+  0.75 a year with the residual moving along the equator, not the deep
+  water or the frozen seas. No world changes.
 
 ### Removed
 

@@ -222,14 +222,30 @@ fn earth_reaches_its_coupled_periodic_state() {
     // 22 on 10,000, relaxed from years 11 and 12; 56 and 46 without the
     // stall, ticket M4-43's implementation). Since the equatorial easterly
     // and the thermocline of ticket M4-52: 25 and 20 years, relaxed from
-    // years 20 and 14.
+    // years 20 and 14. Since ticket M4-47 (the owner's decision) within 30
+    // years again, the goal of that ticket, on both runs in release builds
+    // (the 10,000-cell run is the shared one that
+    // `earth_s_loop_is_accelerated_from_its_stall` takes too; in debug
+    // builds both are that run); without the stall the 40,000-cell loop
+    // takes 32 years (a mutant of the ticket's scratch probe). The slow
+    // mode that the stall accelerates is described in the module
+    // documentation ("Relaxation", after "The stall").
     let run = earth_reference();
     let coupled = earth_coupled_reference();
+    for (cells, each) in [
+        (run.world.grid.len(), coupled),
+        (earth_10k().world.grid.len(), earth_coupled_10k()),
+    ] {
+        let t = &each.sea_surface.temperature;
+        println!(
+            "{cells} cells: {} years, last change {:e} K, relaxed from {:?}",
+            t.years, t.change_k, each.relaxed_from_year
+        );
+        assert!(t.converged, "{cells} cells");
+        assert!(t.change_k <= PERIODIC_TOLERANCE_K, "{cells} cells");
+        assert!(t.years <= 30, "{cells} cells: {} years", t.years);
+    }
     let t = &coupled.sea_surface.temperature;
-    println!("{} years, last change {:e} K", t.years, t.change_k);
-    assert!(t.converged);
-    assert!(t.change_k <= PERIODIC_TOLERANCE_K);
-    assert!(t.years <= 35);
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
         assert!(month.iter().all(|v| v.is_finite() && *v > 0.0));
     }
@@ -295,7 +311,10 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     // of ticket M4-52 (`A`, `D` and the gust speed fitted again), accelerated
     // from year 20: to 10⁻⁵ K in 38 years (25 to 10⁻³ K), 3.75 × 10⁻⁴ K
     // away, the air 6.4 × 10⁻⁵ K, the winds 6.3 × 10⁻⁵ m/s, the currents and
-    // the upwelling 5.9 × 10⁻⁸ and 1.3 × 10⁻⁷ of their largest.
+    // the upwelling 5.9 × 10⁻⁸ and 1.3 × 10⁻⁷ of their largest; on 10,000
+    // cells to 10⁻⁵ K in 29 years (20 to 10⁻³ K), relaxed from year 14 as
+    // the stage's loop, 3.80 × 10⁻⁴ K away, the air 9.1 × 10⁻⁵ K (ticket
+    // M4-47's scratch probe).
     if cfg!(debug_assertions) {
         return;
     }
