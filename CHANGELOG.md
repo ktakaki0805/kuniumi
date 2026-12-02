@@ -1640,6 +1640,22 @@ section: every change after which an existing seed produces a different world
   answer to the equatorial sea-surface temperatures, falling by about
   0.75 a year with the residual moving along the equator, not the deep
   water or the frozen seas. No world changes.
+- M4-50: the Ekman overturning's strength on the Earth-parameter worlds of
+  other seeds is measured and documented (`sea_surface`, "Limitations";
+  the design document): on 41 worlds of 10,000 and 40,000 cells every
+  coupled loop settles and the ocean carries 0.91 to 2.86 PW at 10–20° N
+  and S (1.79 ± 0.36 PW in each hemisphere's mean; observed about 1.5–2),
+  following the ocean's share of the band within 5° of the equator, with
+  the large oceans' equators at 21.0 to 30.7 °C (M4-48's 160,000-cell
+  world of seed 1 had 13 °C before the warm pool of M4-52, now 21.7 °C);
+  finer grids carry 7–18 % more and cool the equator (the default grid's
+  world of seed 1, 650,000 cells: 2.00–2.32 PW, its large ocean's equator
+  at 19.6 °C). The transport is carried
+  by the deep ocean's heat returned by area, not by the Ekman transport,
+  which the weak trades keep small (follow-up M4-55). A new release test,
+  `the_overturning_carries_heat_on_other_worlds`, holds three such worlds
+  within 0.8–2.9 PW and their equators at 20–31 °C, colder than either
+  side. No world changes.
 
 ### Removed
 

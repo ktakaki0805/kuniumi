@@ -41,6 +41,10 @@
 //! compare them with those without the overturning (`coastal`): 40,000
 //! cells in release builds, 10,000 (another world) in debug builds, where
 //! the bounds stated in the tests apply.
+//!
+//! The Earth-parameter worlds of other seeds (ticket M4-50):
+//! `the_overturning_carries_heat_on_other_worlds`, on three 10,000-cell
+//! worlds in release builds only.
 #![allow(clippy::disallowed_methods)]
 
 use core::f64::consts::PI;
@@ -53,9 +57,9 @@ use crate::stages::climate::energy_balance::{self, monthly_temperature};
 use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::test_worlds::{
     band_mean, coastal, coupled_heat_convergence, earth_10k, earth_coastal_coupled_reference,
-    earth_coastal_sea_10k, earth_coastal_sea_reference, earth_coupled_reference, earth_reference,
-    earth_sea_10k, earth_sea_reference, large_ocean, overturning, sea_model_deep, sea_model_with,
-    water,
+    earth_coastal_sea_10k, earth_coastal_sea_reference, earth_coupled, earth_coupled_reference,
+    earth_reference, earth_run_of, earth_sea_10k, earth_sea_reference, large_ocean, overturning,
+    sea_model_deep, sea_model_with, water,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -980,6 +984,123 @@ fn earth_s_equator_is_cold_in_the_coupled_loop() {
     assert!(north - equator >= 2.0, "{}", north - equator);
     assert!(south - equator >= 2.0, "{}", south - equator);
     assert!(e0 > n0 - 2.0 && e0 > s0 - 2.0);
+}
+
+/// The ocean's share of the area within 5° of the equator of `grid` with
+/// the ocean cells `ocean` (ticket M4-50's `f_eq`).
+fn equatorial_ocean_fraction(grid: &SphereGrid, ocean: &[bool]) -> f64 {
+    let (mut area, mut wet) = (0.0, 0.0);
+    for (i, &sea) in ocean.iter().enumerate() {
+        if lat_lon_deg(grid, i).0.abs() < 5.0 {
+            let a = grid.area_sr(i as u32);
+            area += a;
+            if sea {
+                wet += a;
+            }
+        }
+    }
+    wet / area
+}
+
+#[test]
+fn the_overturning_carries_heat_on_other_worlds() {
+    // Ticket M4-50. The Climate stage's coupled loop on the 10,000-cell
+    // Earth-parameter worlds of seeds 7, 14 and 18, among the 32 of seeds 1
+    // to 32 of the ticket's scan those with the least transport southwards
+    // (0.91 PW at 20° S), the most northwards (2.62 PW at 10° N) and the
+    // largest single value southwards (2.64 PW at 10° S); each world is
+    // pinned by its `f_eq`, the ocean's share of the band within 5° of the
+    // equator (within 0.005 of the probe's). The ocean's transport at 10°,
+    // 15° and 20° N and S stays between 0.8 and 2.9 PW: the observed
+    // 1.5–2 PW at 10–20° N (Trenberth & Caron 2001) widened to what the scan
+    // measures with a margin (0.91 to 2.86 PW on the 41 worlds of 10,000
+    // and 40,000 cells; the transport follows `f_eq`, about
+    // 0.18 + 2.22 `f_eq` PW, 1.9 PW at Earth's three quarters; the
+    // calibration world, whose equatorial ocean is the narrowest of its scan
+    // with seed 2's, `f_eq` 0.60, carries the least northwards).
+    // The equator of each large ocean (as in
+    // `earth_s_equator_is_cold_in_the_coupled_loop`) lies between 20 and
+    // 31 °C (the scan: 21.0 to 30.7 °C; before the equatorial easterly and
+    // the thermocline of ticket M4-52 the 160,000-cell world of seed 1 had
+    // 13.2 °C, ticket M4-48) and at least 1 K below its 5–10° N and S (the
+    // scan: 1.5 to 5.8 K). Measured (the ticket's probe, the same loop):
+    // - seed 7: 28 years, relaxed from year 27; 1.79, 1.80, 1.75 PW
+    //   northwards and 1.18, 1.07, 0.91 PW southwards; `f_eq` 0.657, 135.5 Sv
+    //   rising within 5° of the equator; the large ocean 60–155° E, its
+    //   equator at 26.37 °C, 4.41 and 1.90 K below its 5–10° N and S;
+    // - seed 14: 21 years, never relaxed; 2.62, 2.47, 2.25 and 2.14, 2.00,
+    //   1.83 PW; `f_eq` 0.746, 238.5 Sv; 25–125° E, 25.48 °C, 5.77 and
+    //   3.11 K;
+    // - seed 18: 24 years, never relaxed; 2.29, 2.15, 1.91 and 2.64, 2.43,
+    //   2.19 PW; `f_eq` 0.876, 274.8 Sv; 175° W–20° E, 25.54 °C, 2.97 and
+    //   5.61 K.
+    // The transport is that of the deep ocean's heat returned by area (the
+    // parent module's documentation, "Limitations"): with it returned where
+    // the water rises the world of seed 1 carries 0.02–0.06 PW and has no
+    // cold tongue (the ticket's hook). Release builds only (about 100 s);
+    // the debug builds' 10,000-cell world of seed 1 is in the tests above.
+    if cfg!(debug_assertions) {
+        println!("release builds only: three coupled loops of 10,000 cells");
+        return;
+    }
+    let sea = SeaSurfaceParams::earth();
+    let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
+    for (seed, f_eq) in [(7, 0.657), (14, 0.746), (18, 0.876)] {
+        let run = earth_run_of(10_000, seed);
+        let grid = &run.world.grid;
+        let coupled = earth_coupled(&run);
+        let t = &coupled.sea_surface.temperature;
+        let ocean = &coupled.sea_surface.ocean;
+        let transports = transports_pw(grid, &coupled_heat_convergence(&run, &coupled, &sea));
+        let w = water(&t.sea_level_k, t_fz);
+        let stretch = large_ocean(grid, ocean);
+        let equator = band_mean(grid, ocean, &w, (-3.0, 3.0), stretch);
+        let north = band_mean(grid, ocean, &w, (5.0, 10.0), stretch);
+        let south = band_mean(grid, ocean, &w, (-10.0, -5.0), stretch);
+        let up = annual(&coupled.sea_surface.upwelling_m3_s);
+        let fraction = equatorial_ocean_fraction(grid, ocean);
+        let rising: f64 = (0..grid.len())
+            .filter(|&i| lat_lon_deg(grid, i).0.abs() < 5.0)
+            .map(|i| up[i])
+            .sum();
+        println!(
+            "seed {seed}: {} years, relaxed from {:?}; transports (PW) {}; f_eq {:.3}, {:.1} Sv \
+             within 5°; the large ocean {stretch:?}: equator {:.2} °C, {:.2} and {:.2} K below \
+             5–10° N and S",
+            t.years,
+            coupled.relaxed_from_year,
+            [-20.0, -15.0, -10.0, 10.0, 15.0, 20.0]
+                .iter()
+                .map(|&l| format!("{l:+.0}: {:+.2}", at(&transports, l)))
+                .collect::<Vec<_>>()
+                .join(", "),
+            fraction,
+            rising / 1e6,
+            equator - 273.15,
+            north - equator,
+            south - equator
+        );
+        assert!(
+            (fraction - f_eq).abs() < 0.005,
+            "seed {seed}: f_eq {fraction}"
+        );
+        assert!(
+            t.converged,
+            "seed {seed}: {} years, {} K",
+            t.years, t.change_k
+        );
+        for lat in [10.0, 15.0, 20.0] {
+            let (n, s) = (at(&transports, lat), -at(&transports, -lat));
+            assert!((0.8..=2.9).contains(&n), "seed {seed}, {lat}° N: {n} PW");
+            assert!((0.8..=2.9).contains(&s), "seed {seed}, {lat}° S: {s} PW");
+        }
+        assert!(
+            (293.15..=304.15).contains(&equator),
+            "seed {seed}: the equator at {equator} K"
+        );
+        assert!(north - equator >= 1.0, "seed {seed}: {}", north - equator);
+        assert!(south - equator >= 1.0, "seed {seed}: {}", south - equator);
+    }
 }
 
 #[test]

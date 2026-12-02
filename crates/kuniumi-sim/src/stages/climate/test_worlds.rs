@@ -55,13 +55,20 @@ pub(crate) struct Run {
 /// The Earth-parameter world of seed 1 on `cells` cells through the Crust
 /// stage, and its periodic state with Earth's parameters.
 pub(crate) fn earth_run(cells: u32) -> Run {
+    earth_run_of(cells, 1)
+}
+
+/// The Earth-parameter world of seed `seed` on `cells` cells through the
+/// Crust stage, and its periodic state with Earth's parameters: the worlds
+/// of other seeds of ticket M4-50.
+pub(crate) fn earth_run_of(cells: u32, seed: u64) -> Run {
     let params = PlanetParams::earth();
     let settings = Settings {
         cells,
         allow_partial: true,
         ..Settings::default()
     };
-    let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
+    let world = crate::generate_through_crust(&params, &settings, seed).expect("a partial world");
     let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let model = EnergyBalance::new(
         &EnergyBalanceParams::earth(),
@@ -308,9 +315,11 @@ pub(crate) fn earth_single_sea_reference() -> &'static EarthSea {
 
 /// The coupled state of the sea surface, the winds and the currents of the
 /// run `run` with Earth's parameters (ticket M4-17): the Climate stage's,
-/// with the mixed layer since ticket M4-37 and the Ekman overturning since
-/// ticket M4-49.
-fn earth_coupled(run: &Run) -> Coupled {
+/// with the mixed layer since ticket M4-37, the Ekman overturning since
+/// ticket M4-49 and the equatorial easterly and the thermocline since
+/// ticket M4-52; also of the worlds of other seeds ([`earth_run_of`],
+/// ticket M4-50).
+pub(crate) fn earth_coupled(run: &Run) -> Coupled {
     let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
     coupled_sea_surface(
         &PlanetParams::earth(),

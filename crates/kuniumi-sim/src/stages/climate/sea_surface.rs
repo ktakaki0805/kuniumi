@@ -694,7 +694,11 @@
 //! thermocline (below, "The thermocline"), with `A` and `D` fitted again:
 //! the equator is warmer in the west of the large ocean, the ocean carries
 //! 1.35, 1.35 and 1.26 PW northwards at 10°, 15° and 20° N, and the rain
-//! returns to the equator.
+//! returns to the equator. On the Earth-parameter worlds of other seeds
+//! (ticket M4-50) the transport follows the extent of the equatorial ocean,
+//! which on the calibration world is narrow: 0.91 to 2.86 PW at 10–20° N
+//! and S on 41 worlds of 10,000 and 40,000 cells, carried by the deep
+//! ocean's heat returned by area (below, "Limitations").
 //!
 //! # The deep water
 //!
@@ -1163,13 +1167,12 @@
 //!   once it stalls ([`super::coupling`], "Relaxation") and settles (the
 //!   world of seed 1 in 22, 28, 28, 39 and 34 years on 10,000, 40,000,
 //!   80,000, 160,000 and 650,000 cells; the Climate stage's loop the
-//!   same 39 years on 160,000, ticket M4-49). On the
-//!   worlds of other seeds the
-//!   overturning is stronger than on the calibration world: 1.4–4.2 PW
-//!   northwards at 10–20° N on the 10,000-cell worlds of seeds 1 to 16,
-//!   seed 1's 1.4–1.5 PW the least, 2.8–4.3 PW on the 160,000- and
-//!   650,000-cell worlds of seed 1, their large oceans' equators at about
-//!   13 °C (follow-up M4-50).
+//!   same 39 years on 160,000, ticket M4-49). With the Climate stage's
+//!   models of ticket M4-52 every one of the Earth-parameter worlds of
+//!   ticket M4-50's scan settles (seeds 1 to 32 on 10,000 cells in 20 to 28
+//!   years, 1 to 9 on 40,000 in 23 to 27, 1 to 3 on 160,000 in 25 to 28),
+//!   and the overturning's strength on them follows their equatorial ocean
+//!   (below, the return of the upwelled heat).
 //!   Where the grid does not resolve the equatorial frictional layer the
 //!   friction weakens the equatorial upwelling (above). Without it the
 //!   overturning upwells hundreds to thousands of sverdrups on those
@@ -1205,7 +1208,57 @@
 //!   over-states the heat of water that cools with depth; the gyres of
 //!   ticket M4-04 are weak (about 13 Sv against 30–50 Sv observed).
 //! - The upwelled heat is returned evenly over the ocean, not where the
-//!   water sinks; `κ` is provisional.
+//!   water sinks; `κ` is provisional. This return, not the Ekman transport
+//!   across the tropics, carries the overturning's tropical heat transport
+//!   (ticket M4-50: the Climate stage's coupled loop on the Earth-parameter
+//!   worlds of other seeds, its scratch probe's split of the implied
+//!   transport). The deep ocean gains 4.9 to 9.0 PW on the worlds of 10,000
+//!   and 40,000 cells, its water rising at 16–20 °C and sinking at
+//!   21–27 °C, mostly within 5° of the equator, where a line of upwelling on
+//!   the equator is flanked by sinking at 2–5°; returned by area it carries
+//!   1.8 to 3.9 PW across 10° N and S, 1.3 to 1.9 times the whole transport,
+//!   while the advection across the latitude and the vertical exchange
+//!   poleward of it carry −0.6 to −1.3 PW. The Ekman volume across 10–20° is
+//!   2 to 15 Sv, under the circulation's weak trades (−1.3 to −3.0 m/s over
+//!   the ocean at 10–20°; [`super::circulation`], "Limitations"). Returned
+//!   where the water rises, the deep ocean's heat leaves the world of seed 1
+//!   on 10,000 cells 0.02–0.06 PW at 10–20° N and no cold tongue (its large
+//!   ocean's equator at 32.7 °C, warmer than its 5–10° N and S); returned
+//!   where it sinks, 0.31–0.53 PW and 29.4 °C. So the transport follows the
+//!   volume upwelled near the equator, and with it the ocean's share of the
+//!   band within 5° of the equator, `f_eq` (the upwelling's correlation
+//!   with it 0.81 and 0.91 on 10,000 and 40,000 cells): the 41 worlds of
+//!   seeds 1 to 32 on 10,000 cells and 1 to 9 on 40,000 carry 0.91 to
+//!   2.86 PW at 10°, 15° and 20° N and S (their hemispheres' means
+//!   1.79 ± 0.36 PW, about 0.18 + 2.22 `f_eq` PW, 1.9 PW at Earth's `f_eq`
+//!   of about three quarters; observed about 1.5–2 PW at 10–20° N), with
+//!   106 to 275 Sv rising within 5° of the equator (K. Wyrtki 1981, "An
+//!   estimate of equatorial upwelling in the Pacific", J. Phys. Oceanogr.
+//!   11, 1205–1214: about 50 Sv in the central and eastern Pacific), and
+//!   their large oceans' equators lie at 21.0 to 30.7 °C, 1.5 to 5.8 K
+//!   below their 5–10° N and S (ticket M4-48's 13 °C was before the
+//!   easterly and the thermocline). The calibration world, whose equatorial
+//!   ocean is the narrowest of its scan with that of seed 2 (`f_eq` 0.60),
+//!   carries the least of the 40,000-cell worlds northwards in the mean of
+//!   10–20° N (1.26–1.35 PW; seed 2, with the same `f_eq`, 1.69–1.82 PW, so
+//!   the narrow equatorial ocean is only part of it); the worlds of seeds 1
+//!   to 3 on 160,000 cells carry 1.34 to 2.71 PW, their large oceans'
+//!   equators at 20.1 to 24.5 °C, and the world of seed 1 on the default
+//!   650,000 cells 2.00 to 2.32 PW (`f_eq` 0.63, 258 Sv rising within 5°;
+//!   another geography than the 160,000-cell world of seed 1, `f_eq` 0.71,
+//!   351 Sv), its large ocean's equator at 19.6 °C. Finer grids resolve the
+//!   frictional layer of `r_E` and upwell more, their equators colder: the
+//!   160,000-cell world of seed 1 carries 7 % and 18 % more than itself
+//!   resampled onto 40,000 and 10,000 cells (its upwelling within 5° 12 %
+//!   and 46 % more, its equator 0.5 and 1.9 K colder). A smaller `κ`
+//!   (0.2), a larger `r_E` ((1 day)⁻¹) or a warmer thermocline water
+//!   (`λ` = 0.75) lowers every world together, the spread staying (the
+//!   worlds of seeds 1 and 14 on 10,000 cells, 1.10–1.16 and 2.25–2.62 PW
+//!   northwards, then 0.73–1.01 and 1.83–2.22 PW). Carrying
+//!   the transport by the Ekman transport needs trades as strong as
+//!   observed and the deep ocean's heat returned where it physically goes
+//!   (follow-up M4-55, after the calibration on Earth's topography of
+//!   ticket M4-08).
 //! - The currents are annual and do not feel the sea ice: the wind drives
 //!   them under the ice as over open water, and the ice does not move.
 //!   The ice has no thickness (`super::energy_balance`, "Limitations").
