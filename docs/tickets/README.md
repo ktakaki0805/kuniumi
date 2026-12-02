@@ -174,6 +174,7 @@ parallel with later milestones.
 | [M4-50](M4-50-overturning-strength-other-worlds.md) | The Ekman overturning's strength on generated worlds | M4-49 |
 | [M4-51](M4-51-off-box-coupled-loops.md) | The coupled loops newly unsettled off the bounds tests' box | M4-49 |
 | [M4-53](M4-53-thermocline-bounds-hot-water-worlds.md) | The thermocline's bounds and the hot water worlds under the easterly | M4-52 |
+| [M4-54](M4-54-hot-thick-water-worlds-fine-grids.md) | The hot 10-bar water worlds on finer grids: fronts and several periodic states | M4-53 |
 | [M4-13](M4-13-latent-heat.md) | Latent heat: evaporation paid by the energy balance | M4-06 |
 | [M4-18](M4-18-climate-maps.md) | Climate maps on shared scales | M4-07 |
 | [M4-08](M4-08-earth-calibration.md) | Earth calibration harness | M4-07 |

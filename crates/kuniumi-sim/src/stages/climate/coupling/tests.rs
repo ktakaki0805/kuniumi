@@ -2102,3 +2102,64 @@ fn the_stall_needs_the_overturning() {
     assert_eq!(c.relaxed_from_year, None);
     assert_eq!(state_hash(&c), 0xC1C6_E616_5D78_A288);
 }
+
+// ---------------------------------------------------------------------------
+// The hot water worlds on finer grids (ticket M4-46).
+
+/// The Climate stage's coupled loop ([`coupled_sea_surface`]) of the planet
+/// `params` on `cells` cells at seed `seed`, from its energy balance alone.
+fn stage_run_on(params: &PlanetParams, cells: u32, seed: u64) -> Coupled {
+    let settings = Settings {
+        cells,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(params, &settings, seed).expect("a partial world");
+    let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let start = monthly_temperature(params, &world.grid, h, world.sea_level_m);
+    coupled_sea_surface(params, &world.grid, h, world.sea_level_m, &start)
+}
+
+#[test]
+fn the_hot_water_worlds_settle_on_finer_grids() {
+    // Ticket M4-46, criterion 2: M4-45's regressions on 10,000 cells, the
+    // water worlds of 13,000 km, 8-hour days, a 10-year orbit, 2,500 W/m² and
+    // 0.1 bar among the corners of the bounds tests, with frozen seas (corner
+    // 57; corner 59 with the most gravity). With the overturning in ticket
+    // M4-45's loop (that ticket's prototype at seed 3, the stage's `A` and
+    // `D` of then) they ended 0.75 and 0.46 K from settling after 100 years
+    // without the friction of the grid and became chaotic with it, their
+    // equatorial cells swinging by about 117 K a year, never relaxed. In the
+    // Climate stage since ticket M4-52 (the overturning, the equatorial
+    // easterly and the thermocline) they settle in 23 and 20 years (corner 57
+    // relaxed, and so accelerated, from year 6, corner 59 never; with `β` =
+    // 1, never relaxed, 28 and 20; without the friction of the grid,
+    // `ekman_layer_spacings` 0, in 35 and 27), their monthly sea-level
+    // temperatures within 177.7–466.0 and 177.6–466.0 K; with the models of
+    // ticket M4-49 (`test_worlds::m4_49_coupled_run`, a mutant here) they are
+    // not periodic after 100 years, changing by 69 and 18 K in their last
+    // year (the ticket's prototype, `out/M4-46/proto/scan/base_*`).
+    //
+    // The ticket's scan of the 11 hot water worlds of the bounds tests on
+    // 10,000 cells at seeds 1 to 3: the stage settles 27 of the 33 loops
+    // (M4-49's models 14), every value finite; the six left, not periodic
+    // after 100 years, are those of corners 112 (seeds 1 and 2), 113 (seed 2)
+    // and 114 (seeds 1 to 3), the 10-bar water worlds of 8-hour days and a
+    // 90-day orbit, whose loops take about 1,000 s each and are not tested
+    // here (`sea_surface`, "Limitations"; follow-up M4-54).
+    // Release builds only (about 2 minutes); a 10,000-cell loop is about ten
+    // times slower in debug builds.
+    if cfg!(debug_assertions) {
+        return;
+    }
+    for corner in [57, 59] {
+        let c = stage_run_on(&bounds_corner(corner), 10_000, 3);
+        let name = format!("corner {corner} at seed 3 on 10,000 cells");
+        let years = assert_settled(&name, &c, 40);
+        let range = check_finite(&c, (150.0, 650.0));
+        println!(
+            "{name}: {years} years, relaxed from {:?}, {range:?} K",
+            c.relaxed_from_year
+        );
+    }
+}

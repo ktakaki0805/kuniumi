@@ -1539,10 +1539,12 @@ section: every change after which an existing seed produces a different world
   value, and with the overturning the loop settles only once the deep
   water's own residual is within the tolerance (`coupling`, "Relaxation";
   neither changes a loop of the bounds planets). The hot water worlds on
-  10,000 cells are M4-46's: at seed 3 7 of the 11 settle (4 without the
-  friction), but corner 122, which settles without it, did not end within
-  30 minutes, and corners 57 and 59 swing by about 117 K a year. Without the
-  overturning nothing changes.
+  10,000 cells were M4-46's: at seed 3 7 of the 11 settled (4 without the
+  friction), but corner 122, which settled without it, did not end within
+  30 minutes, and corners 57 and 59 swung by about 117 K a year; with the
+  stage's models since M4-52, 27 of their 33 loops at seeds 1 to 3 settle,
+  corners 57, 59 and 122 among them, and the six left, of corners 112–114,
+  are M4-54's (M4-46). Without the overturning nothing changes.
 - M4-48: with the Ekman overturning the coupled loop is relaxed, and so
   accelerated, also from the year after it stalls, a year whose largest
   residual exceeds half that of three years before (`STALL_YEARS`,

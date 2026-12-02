@@ -896,7 +896,18 @@
 //! cells: 1.6 to 1.9 PW), and its large ocean's equator lies 0.87 K below
 //! its 5–10° N instead of 3.14 K; corner 112's upwelling, a ragged band of
 //! single cells many above 30 m/day on either side of the equator, becomes a
-//! narrower continuous band at the equator.
+//! narrower continuous band at the equator. Since the stall of ticket M4-48
+//! and the stage's models (tickets M4-49 and M4-52) corner 49 at seed 4
+//! settles too (27 years). On 10,000 cells (ticket M4-46's prototype, the
+//! stage's models; below, "Limitations") a wider layer moves which hot
+//! water worlds settle without settling all: with `s` = 1.5, 30 of the 33
+//! loops of their scan at seeds 1 to 3 (27 with `s` = 1), the six left by
+//! `s` = 1 settled but three others not; with `s` = 2, three of those six.
+//! On Earth `s` = 1.5 is `r_E` from 17,949 cells, but on the 10,000 cells of
+//! the debug builds it weakens the overturning: 74.6 Sv within 5° of the
+//! equator instead of 106.4, the large ocean's equator 1.20 K below its
+//! 5–10° N instead of 2.37 K, 0.97–1.03 PW northwards at 10–20° N instead of
+//! 1.10–1.16.
 //!
 //! # Calibration
 //!
@@ -1092,12 +1103,33 @@
 //!   2,500 W/m² among the corners of the bounds tests (`lib.rs`; 1,000
 //!   cells) until the friction of the grid (above; ticket M4-45), with which
 //!   every planet of the bounds tests settles at seeds 1 to 3; on 10,000
-//!   cells at seed 3 7 of the 11 hot water worlds settle (corners 48, 50,
+//!   cells at seed 3 7 of the 11 hot water worlds settled (corners 48, 50,
 //!   113–115, 120 and orbit 0; without it 115, 120, 122 and orbit 0), but
 //!   corner 122, settled in 23 years without it, did not end within the 30
-//!   minutes its run was given, and corners 57 and 59 (13,000 km, a 10-year orbit,
-//!   0.1 bar, frozen seas), 0.75 and 0.46 K from settling without it, swing
-//!   by about 117 K a year, never relaxed (follow-up M4-46). The Climate
+//!   minutes its run was given, and corners 57 and 59 (13,000 km, a 10-year
+//!   orbit, 0.1 bar, frozen seas), 0.75 and 0.46 K from settling without it,
+//!   swung by about 117 K a year, never relaxed. With the stage's models
+//!   since ticket M4-52 (the overturning, the equatorial easterly and the
+//!   thermocline) 27 of the 33 loops of the 11 hot water worlds on 10,000
+//!   cells at seeds 1 to 3 settle, corners 57 and 59 in 20 to 25 years and
+//!   corner 122 in 18 to 19 among them (with the models of ticket M4-49, 14
+//!   of the 33), every value finite (ticket M4-46's scan). The six left are
+//!   those of corners 112 (seeds 1 and 2, 0.54 K and 3.6 × 10⁻³ K in their
+//!   last year), 113 (seed 2, 2.3 K) and 114 (seeds 1 to 3, 0.39 to 1.25 K),
+//!   the water worlds of 10 bar, 8-hour days and a 90-day orbit, relaxed and
+//!   accelerated from year 4 or 5; on 40,000 cells at seed 1 the same three
+//!   corners do not settle (4.8, 0.012 and 0.36 K) and the others tried do
+//!   (corners 48, 50, 57, 59, 115 and orbit 0). On corners 112 and 114
+//!   (1,500 km) the sea surface lies in zonal bands with sharp fronts at
+//!   the subtropical convergences of the Ekman transport, where the zonal
+//!   wind changes sign (on corner 112 at seed 1 6.5 K across about 4° at
+//!   37–41° S and 4 K at 29–31° N), and one or two rows of cells along them
+//!   change by up to 5.7 K from one year to the next; corner 113 (13,000 km)
+//!   has a planet-wide mode, its equatorial band against the rest of the
+//!   ocean, and at least two periodic states (the deep water at 369.72 and
+//!   at 359.58 K). Run on to 300 years corner 112 settles at seeds 1 and 2
+//!   (216 and 114 years) and corner 113 at seed 2 (158), corner 114 at none
+//!   (follow-up M4-54). The Climate
 //!   stage, which takes the overturning since ticket M4-49, warns of such a
 //!   loop ([`super::Climate::warnings`]); of the 864 planets of ticket
 //!   M4-38's scan (1,000 cells, off the bounds tests' box) 34 have a coupled

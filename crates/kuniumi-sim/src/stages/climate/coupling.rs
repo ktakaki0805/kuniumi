@@ -449,9 +449,9 @@
 //! ticket M4-40's fit, in 1,558, 1,425 and 1,415 and in 1,591, 1,458 and
 //! 1,433 years summed (2,038, 1,760 and 1,731 and 2,034, 1,871 and 1,836
 //! before), Earth's loop on 10,000 and 40,000 cells the same bit for bit;
-//! on 10,000 cells 7 of the 11 hot water worlds settle at seed 3 (4
+//! on 10,000 cells 7 of the 11 hot water worlds settled at seed 3 (4
 //! without it), but corner 122, which settled without it, did not end within
-//! 30 minutes (ticket M4-46; a scratch scan of the ticket). Earth's own
+//! 30 minutes (a scratch scan of the ticket; below, ticket M4-46). Earth's own
 //! loop with the overturning and M4-40's `A` and `D` settled in 46 and 56
 //! years on 10,000 and 40,000 cells, never relaxed, but on 160,000 changed
 //! by 15–26 K a year from its third year to its hundredth, never relaxed
@@ -505,6 +505,17 @@
 //! 1, 0.56 K in its last year, and corner 123 at seed 2, 0.083 K; follow-up
 //! M4-53), the other loops in 1,455, 1,484 and 1,412 years summed with
 //! those two (the ticket's scratch scan of the stage).
+//! On 10,000 cells (ticket M4-46's scratch scan of the stage's loop at
+//! seeds 1 to 3) 27 of the 33 loops of the 11 hot water worlds of the
+//! bounds tests settle, corners 57, 59 and 122 among them, every value
+//! finite; the six left, those of the 10-bar water worlds of 8-hour days
+//! and a 90-day orbit (corners 112 at seeds 1 and 2, 113 at seed 2 and 114
+//! at seeds 1 to 3), are accelerated from year 4 or 5 but keep changing,
+//! at fronts of the sea surface one or two cells wide or in a planet-wide
+//! mode with several periodic states ([`super::sea_surface`],
+//! "Limitations"; follow-up M4-54); neither a deeper acceleration (10 or
+//! 20 iterates) nor a wider frictional layer settles every hot water world
+//! (1.5 spacings settles the six but unsettles three others).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!
