@@ -12,13 +12,14 @@ use std::sync::OnceLock;
 use kuniumi_world::PlanetParams;
 
 use super::super::*;
-use crate::stages::climate::circulation::monthly_circulation;
+use crate::stages::climate::circulation::CirculationModel;
 use crate::stages::climate::energy_balance;
 use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::ocean::ocean_currents;
 use crate::stages::climate::test_worlds::{
-    band_mean, earth_10k, earth_reference, earth_warm_pool_coupled_reference, large_ocean,
-    warm_pool, water, within,
+    band_mean, coupled_heat_convergence, earth_10k, earth_coupled_reference,
+    earth_overturning_coupled_reference, earth_reference, large_ocean, overturning, water, within,
+    without_easterly,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -50,7 +51,7 @@ fn the_wave_speed_and_the_rossby_radius_of_earth() {
     // √3 = 1.7320508 m/s; `L_R = √(c/β)`, `β = 2Ω/a` with Earth's sidereal
     // day 86,164.0905 s and 6,371 km: 275,069 m, 2.474° (Python:
     // math.sqrt(math.sqrt(3) / (2 * 2 * math.pi / 86164.0905 / 6.371e6))).
-    let params = warm_pool();
+    let params = SeaSurfaceParams::earth();
     let ocean = OceanParams::earth();
     let c = thermocline_wave_speed_m_s(&params, &ocean);
     assert!((c - 3.0_f64.sqrt()).abs() <= 1e-12, "{c}");
@@ -74,7 +75,7 @@ fn the_contrast_follows_the_thermocline() {
     // largest), 0.671984 at 50 m, 0.079419 at 150 m, 0.016937 at 200 m,
     // towards 0.971984 under a thermocline at the surface and 0 under a
     // deep one, decreasing with the depth.
-    let params = warm_pool();
+    let params = SeaSurfaceParams::earth();
     assert_eq!(
         upwelled_contrast(&params, 100.0).to_bits(),
         0.3_f64.to_bits()
@@ -101,26 +102,28 @@ fn the_contrast_follows_the_thermocline() {
 
 #[test]
 fn the_parameters_of_the_thermocline() {
-    // The option is off in the Climate stage's sea surface and in the
-    // single layer until ticket M4-52; it needs the overturning and a
-    // largest contrast `κ (1 + e^{2(H − z₀)/h*})` of at most 1.
-    assert!(!SeaSurfaceParams::earth().thermocline);
+    // The option is on in the Climate stage's sea surface since ticket
+    // M4-52 and off in the single layer, which has no overturning; it needs
+    // the overturning and a largest contrast `κ (1 + e^{2(H − z₀)/h*})` of
+    // at most 1.
+    assert!(SeaSurfaceParams::earth().thermocline);
     assert!(!SeaSurfaceParams::single_layer().thermocline);
-    assert!(warm_pool().is_valid());
+    assert!(SeaSurfaceParams::earth().is_valid());
+    assert!(SeaSurfaceParams::single_layer().is_valid());
     let without = SeaSurfaceParams {
         ekman_overturning: false,
-        ..warm_pool()
+        ..SeaSurfaceParams::earth()
     };
     assert!(!without.is_valid());
     let strong = SeaSurfaceParams {
         upwelling_contrast: 0.31,
-        ..warm_pool()
+        ..SeaSurfaceParams::earth()
     };
     assert!(!strong.is_valid(), "0.31 × 3.24 > 1");
     // Off, the thermocline's parameters are not checked.
     let off = SeaSurfaceParams {
         thermocline_sharpness_m: -1.0,
-        ..SeaSurfaceParams::earth()
+        ..overturning()
     };
     assert!(off.is_valid());
 }
@@ -136,7 +139,7 @@ fn a_uniform_easterly_tilts_the_thermocline_linearly() {
     // range (about 614 m) at the equator; off the equator the tilt falls
     // with `g = exp(−φ²/(2 L_R²))`; on land `h = H`.
     let grid = grid_10k();
-    let params = warm_pool();
+    let params = SeaSurfaceParams::earth();
     let ocean_params = OceanParams::earth();
     let ocean = strip(grid);
     let tau = -0.05;
@@ -193,7 +196,7 @@ fn a_ring_of_ocean_or_no_zonal_stress_keeps_the_thermocline_flat() {
     // coast: the thermocline stays at `H` (within rounding); without a zonal
     // stress it is the flat thermocline, bit for bit.
     let grid = grid_10k();
-    let params = warm_pool();
+    let params = SeaSurfaceParams::earth();
     let ocean_params = OceanParams::earth();
     let ocean = vec![true; grid.len()];
     let ring = equatorial_thermocline(
@@ -227,7 +230,7 @@ fn a_stress_that_turns_piles_the_water_where_it_converges() {
     // of its range at the equator (half a bin of longitude at the cells and
     // at each coast).
     let grid = grid_10k();
-    let params = warm_pool();
+    let params = SeaSurfaceParams::earth();
     let ocean_params = OceanParams::earth();
     let ocean = strip(grid);
     let east: Vec<f64> = (0..grid.len())
@@ -274,7 +277,7 @@ fn the_band_s_stress_is_weighted_towards_the_equator() {
     // `cos φ` within 7.4° of the equator differs from 1 by under 1 %),
     // within 2 % of the uniform tilt's range at the equator (40,000 cells).
     let grid = grid_40k();
-    let params = warm_pool();
+    let params = SeaSurfaceParams::earth();
     let ocean_params = OceanParams::earth();
     let ocean = strip(grid);
     let width_deg = equatorial_radius_m(&params, &ocean_params) / ocean_params.radius_m / DEG;
@@ -317,7 +320,7 @@ fn an_island_is_a_coast_where_it_holds_half_the_band_s_weight() {
     // is a coast, against which the easterly piles the water: deep east of
     // the island and shallow west of it (40,000 cells).
     let grid = grid_40k();
-    let params = warm_pool();
+    let params = SeaSurfaceParams::earth();
     let ocean_params = OceanParams::earth();
     let width_deg = equatorial_radius_m(&params, &ocean_params) / ocean_params.radius_m / DEG;
     let island = |reach: f64| -> Vec<bool> {
@@ -360,7 +363,7 @@ fn an_island_is_a_coast_where_it_holds_half_the_band_s_weight() {
 fn the_warmest_water_and_the_thermocline_s_water() {
     // `T_w`: the warmest annual-mean ocean cell, bounded to `[T_fz, T_c]`;
     // `T_th = T_d + λ max(T_w − T_d, 0)` (λ of the parameters).
-    let params = warm_pool();
+    let params = SeaSurfaceParams::earth();
     let t_fz = params.freezing_temperature_k;
     let ocean = [true, true, false];
     let months: [Vec<f64>; MONTHS] = core::array::from_fn(|k| vec![290.0 + k as f64, 300.0, 400.0]);
@@ -390,15 +393,18 @@ fn the_warmest_water_and_the_thermocline_s_water() {
 }
 
 /// The parts of Earth's sea surface on 10,000 cells with the winds and
-/// currents of its energy balance: the energy balance with currents, the
-/// ocean's parameters, the currents' transports and the months' stresses.
+/// currents of its energy balance without the equatorial easterly (the
+/// circulation of ticket M4-41's tests, [`without_easterly`]; ticket
+/// M4-52): the energy balance with currents, the ocean's parameters, the
+/// currents' transports and the months' stresses.
 fn earth_parts() -> (EnergyBalance, OceanParams, Vec<f64>, [WindStress; MONTHS]) {
     let run = earth_10k();
     let params = PlanetParams::earth();
     let grid = &run.world.grid;
     let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
     let sea_level = run.world.sea_level_m;
-    let circulation = monthly_circulation(&params, grid, &run.temperature);
+    let circulation = CirculationModel::new(&without_easterly(&params), grid)
+        .monthly(&run.temperature.sea_level_k);
     let currents = ocean_currents(
         &params,
         grid,
@@ -450,18 +456,12 @@ fn a_flat_thermocline_is_the_model_without_it() {
     let grid = &earth_10k().world.grid;
     let mask = balance.ocean().to_vec();
     let ekman: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
-        ekman_flux_m3_s(
-            &SeaSurfaceParams::earth(),
-            &ocean_params,
-            grid,
-            &mask,
-            &stress[k],
-        )
+        ekman_flux_m3_s(&overturning(), &ocean_params, grid, &mask, &stress[k])
     });
     let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
     let without = SeaSurfaceModel::with_overturning_and_deep_water(
         balance.clone(),
-        &SeaSurfaceParams::earth(),
+        &overturning(),
         grid,
         ocean_params.radius_m,
         &transport,
@@ -470,14 +470,14 @@ fn a_flat_thermocline_is_the_model_without_it() {
     );
     let flat = SeaSurfaceModel::with_thermocline(
         balance,
-        &warm_pool(),
+        &SeaSurfaceParams::earth(),
         grid,
         ocean_params.radius_m,
         &transport,
         ekman,
         (
             t_fz,
-            Thermocline::flat(&warm_pool(), &ocean_params, grid),
+            Thermocline::flat(&SeaSurfaceParams::earth(), &ocean_params, grid),
             t_fz,
         ),
     );
@@ -512,7 +512,7 @@ fn the_thermocline_closes_the_budgets() {
     let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
     let model = SeaSurfaceModel::from_stress_with_waters(
         balance,
-        &warm_pool(),
+        &SeaSurfaceParams::earth(),
         &ocean_params,
         grid,
         &transport,
@@ -566,7 +566,7 @@ fn the_thermocline_s_water_warms_the_equator_s_upwelled_water() {
     let grid = &earth_10k().world.grid;
     let n = grid.len();
     let t_fz = SeaSurfaceParams::FREEZING_TEMPERATURE_K;
-    let params = warm_pool();
+    let params = SeaSurfaceParams::earth();
     let build = |t_th: f64| {
         SeaSurfaceModel::from_stress_with_waters(
             balance.clone(),
@@ -657,7 +657,7 @@ fn the_thermocline_needs_its_constructor() {
     let n = transport.len();
     SeaSurfaceModel::with_overturning(
         balance,
-        &warm_pool(),
+        &SeaSurfaceParams::earth(),
         grid,
         ocean_params.radius_m,
         &transport,
@@ -665,74 +665,36 @@ fn the_thermocline_needs_its_constructor() {
     );
 }
 
-/// The ocean heat convergence (W per cell) of the warm pool's coupled state
-/// `coupled` of the run of the criteria: its last circulation and currents,
-/// the stress of that circulation over its air temperatures, the deep water
-/// and the thermocline's water of its loop, at its monthly sea-level
-/// temperatures.
-fn warm_pool_convergence(coupled: &crate::stages::climate::coupling::Coupled) -> Vec<f64> {
-    let run = earth_reference();
-    let params = PlanetParams::earth();
-    let grid = &run.world.grid;
-    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
-    let balance = EnergyBalance::new(
-        &SeaSurfaceParams::energy_balance(&params),
-        grid,
-        heights,
-        run.world.sea_level_m,
-        params.orbital_period_s,
-        &monthly_zenith_cosine(&params, grid),
-    );
-    let sea = warm_pool();
-    let warmest = warmest_water_temperature_k(&sea, balance.ocean(), &run.temperature.sea_level_k);
-    let t_th = thermocline_water_temperature_k(&sea, coupled.deep_water_k, warmest);
-    let ocean_params = OceanParams::for_planet(&params);
-    let stress = monthly_wind_stress(
-        &ocean_params,
-        &coupled.circulation,
-        &coupled.air_temperature_k,
-    );
-    let model = SeaSurfaceModel::from_stress_with_waters(
-        balance,
-        &sea,
-        &ocean_params,
-        grid,
-        &coupled.currents.transport_m3_s,
-        &stress,
-        (coupled.deep_water_k, t_th),
-    );
-    model.ocean_heat_convergence_w(&coupled.sea_surface.temperature.sea_level_k)
-}
-
 #[test]
-fn earth_has_a_warm_pool_with_the_easterly_and_the_thermocline() {
-    // Ticket M4-41's criterion: the coupled loop of the Climate stage's sea
-    // surface with the thermocline and the circulation with the equatorial
-    // easterly (`test_worlds::warm_pool`). Release, 40,000 cells (the
+fn earth_has_a_warm_pool() {
+    // Ticket M4-41's criterion, in the Climate stage since ticket M4-52: the
+    // stage's coupled loop (the sea surface with the thermocline, the
+    // circulation with the equatorial easterly). Release, 40,000 cells (the
     // calibration world, its large ocean at 55–160° E on the equator): the
     // equator (|φ| < 3°) at least 4 K warmer in its western third than in
     // its eastern third, the western third at least 28 °C and the eastern
     // at most 25 °C (observed about 29–30 °C and 24–25 °C in the Pacific);
     // M4-36's criteria kept (the equator at least 2 K colder than its
-    // 5–10° N and S; at least 1.3 PW northwards at 10°, 15° and 20° N and as
-    // much southwards at 10–20° S); the coldest annual equatorial water at
-    // least 15 °C (11.05 °C without the options, the narrow ocean); the loop
-    // settled within 35 years. The prototype of the ticket (`tr_c20_40k`,
-    // the thermocline's water fixed at 20 °C): 29.49 and 23.41 °C, 6.08 K;
-    // 4.40 and 4.72 K; 1.43, 1.42, 1.34 PW and −1.49, −1.57, −1.53; 17.74
-    // °C; 25 years. Debug, 10,000 cells (another world, its large ocean 60°
-    // wide, where the prototype's contrast was +0.48 K): the loop settled,
-    // every value finite. Measured (the thermocline's water at 20.003 °C, λ =
-    // 0.625): 29.48 and 23.40 °C, 6.08 K; the equator 26.52 °C, 4.40 and
-    // 4.72 K colder than its 5–10° N and S; 1.43, 1.42, 1.34 PW and −1.49,
-    // −1.57, −1.53; 17.74 °C at 168° E; 25 years, accelerated from year 13;
-    // the zonal wind −3.22 m/s in the western third and −4.32 m/s in the
-    // eastern. Debug: 23 years, accelerated from year 12; 23.98 and
-    // 23.57 °C (+0.41 K); 2.44 and 5.39 K; 1.20, 1.22, 1.15 PW and −1.51,
-    // −1.53, −1.50; 19.55 °C.
+    // 5–10° N and S; at least 1.2 PW northwards at 10°, 15° and 20° N and as
+    // much southwards at 10–20° S, the owner's bound of ticket M4-52, 1.3 PW
+    // before); the coldest annual equatorial water at least 15 °C; the loop
+    // settled within 35 years. Ticket M4-41 measured it on the coupled loop
+    // with both options and the `A` and `D` of ticket M4-49: 29.48 and
+    // 23.40 °C, 6.08 K; 4.40 and 4.72 K; 1.43, 1.42, 1.34 PW and −1.49,
+    // −1.57, −1.53; 17.74 °C at 168° E; 25 years, accelerated from year 13.
+    // Since ticket M4-52, the stage's, with the `A` and `D` fitted on it
+    // (its scratch prototype, 203.2 W/m² and 0.455 W m⁻² K⁻¹): 29.18 and
+    // 23.36 °C, 5.82 K; 4.08 and 4.36 K; 1.35, 1.35, 1.26 PW and −1.42,
+    // −1.49, −1.45; 17.61 °C; 25 years, accelerated from year 20. Against
+    // the loop of ticket M4-49's models with the same `A` and `D`
+    // (`test_worlds::overturning`, `without_easterly`; printed) the warm
+    // pool is the options': its western third is not warmer than its
+    // eastern by 4 K (24.82 and 22.93 °C, +1.89 K, 27 years). Debug, 10,000 cells (another world, its large ocean
+    // 60° wide; the prototype's contrast +0.67 K): the loop settled, every
+    // value finite.
     let run = earth_reference();
     let grid = &run.world.grid;
-    let coupled = earth_warm_pool_coupled_reference();
+    let coupled = earth_coupled_reference();
     let t = &coupled.sea_surface.temperature;
     let ocean = &coupled.sea_surface.ocean;
     let finite = t
@@ -775,11 +737,15 @@ fn earth_has_a_warm_pool_with_the_easterly_and_the_thermocline() {
         .iter()
         .map(|d| d * DEG)
         .collect();
-    let transport: Vec<f64> =
-        northward_heat_transport_w(grid, &warm_pool_convergence(coupled), &lats)
-            .iter()
-            .map(|f| f / 1e15)
-            .collect();
+    let transport: Vec<f64> = northward_heat_transport_w(
+        grid,
+        &coupled_heat_convergence(run, coupled, &SeaSurfaceParams::earth()),
+        &lats,
+    )
+    .iter()
+    .map(|f| f / 1e15)
+    .collect();
+
     let u = {
         let n = grid.len();
         (0..n)
@@ -830,6 +796,33 @@ fn earth_has_a_warm_pool_with_the_easterly_and_the_thermocline() {
     if cfg!(debug_assertions) {
         return;
     }
+    // Release builds only: the loop of ticket M4-49's models, the same `A` and `D`.
+    let base = earth_overturning_coupled_reference();
+    let wb = water(&base.sea_surface.temperature.sea_level_k, t_fz);
+    let (west0, east0) = (
+        band_mean(
+            grid,
+            ocean,
+            &wb,
+            (-3.0, 3.0),
+            (stretch.0, stretch.0 + third - 5.0),
+        ),
+        band_mean(
+            grid,
+            ocean,
+            &wb,
+            (-3.0, 3.0),
+            (stretch.0 + 2.0 * third, stretch.1),
+        ),
+    );
+    println!(
+        "without the easterly and the thermocline (ticket M4-49's models): west third {:.2} °C, \
+         east third {:.2} °C ({:+.2} K), {} years",
+        west0 - 273.15,
+        east0 - 273.15,
+        west0 - east0,
+        base.sea_surface.temperature.years
+    );
     assert!(t.years <= 35, "{}", t.years);
     assert!(west - east >= 4.0, "{}", west - east);
     assert!(west >= 273.15 + 28.0, "{west}");
@@ -837,10 +830,11 @@ fn earth_has_a_warm_pool_with_the_easterly_and_the_thermocline() {
     assert!(north - equator >= 2.0 && south - equator >= 2.0);
     for (k, f) in transport.iter().enumerate() {
         if k < 3 {
-            assert!(*f <= -1.3, "{transport:?}");
+            assert!(*f <= -1.2, "{transport:?}");
         } else {
-            assert!(*f >= 1.3, "{transport:?}");
+            assert!(*f >= 1.2, "{transport:?}");
         }
     }
     assert!(coldest.0 >= 273.15 + 15.0, "{coldest:?}");
+    assert!(west0 - east0 < 4.0, "{}", west0 - east0);
 }

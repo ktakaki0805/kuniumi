@@ -10,21 +10,24 @@
 //! years each, ticket M4-15; about 40 s for the coupled state, 12 years,
 //! ticket M4-17); on 10,000 cells in debug builds, where the world differs.
 //! The sea surface and the coupled state are those of the Climate stage,
-//! with the mixed layer of ticket M4-12 since ticket M4-37 and the Ekman
-//! overturning of ticket M4-36 since ticket M4-49 (the coupled state on
-//! 40,000 cells about 230 s, 28 years); the sea surface with the single
-//! layer of tickets M4-05 to M4-34 is shared too, for the tests of its
-//! machinery and the comparisons, and so are the sea surface and the coupled
-//! loop without the overturning ([`coastal`]) and the coupled loop with the
-//! equatorial easterly and the thermocline of ticket M4-41 ([`warm_pool`]),
-//! with the helpers that find the large ocean along the equator.
+//! with the mixed layer of ticket M4-12 since ticket M4-37, the Ekman
+//! overturning of ticket M4-36 since ticket M4-49 and the circulation's
+//! equatorial easterly and the thermocline of ticket M4-41 since ticket
+//! M4-52 (the coupled state on 40,000 cells about 230 s, 25 years); the sea
+//! surface with the single layer of tickets M4-05 to M4-34 is shared too,
+//! for the tests of its machinery and the comparisons, and so are the sea
+//! surface and the coupled loop without the overturning ([`coastal`]) and
+//! the coupled loop with the overturning but without the easterly and the
+//! thermocline ([`overturning`], [`without_easterly`]: the Climate stage's
+//! models of ticket M4-49), with the helpers that find the large ocean along
+//! the equator.
 
 use std::sync::OnceLock;
 
 use kuniumi_sphere::{SphereGrid, coords};
 use kuniumi_world::{PlanetParams, Settings, World};
 
-use super::circulation::{CirculationParams, monthly_circulation};
+use super::circulation::{CirculationModel, CirculationParams, monthly_circulation};
 use super::coupling::{
     Control, Coupled, RELAXATION, coupled_run, coupled_run_with, coupled_sea_surface,
 };
@@ -33,7 +36,10 @@ use super::energy_balance::{
 };
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{OceanParams, monthly_wind_stress, ocean_currents};
-use super::sea_surface::{SeaSurfaceModel, SeaSurfaceParams};
+use super::sea_surface::{
+    SeaSurfaceModel, SeaSurfaceParams, standalone_waters_k, thermocline_water_temperature_k,
+    warmest_water_temperature_k,
+};
 use crate::stages::crust::SURFACE_HEIGHT;
 
 /// A world and the periodic state of its energy balance.
@@ -103,8 +109,9 @@ pub(crate) struct EarthSea {
 /// [`super::sea_surface::monthly_sea_surface_temperature`] builds it,
 /// before its periodic state: its energy balance with currents, the
 /// currents of the circulation of `temperature`, and the monthly upwelling,
-/// with the mixed layer and the Ekman overturning of
-/// [`SeaSurfaceParams::earth`].
+/// with the mixed layer, the Ekman overturning and the thermocline of
+/// [`SeaSurfaceParams::earth`] (the thermocline's water of `temperature`,
+/// [`standalone_waters_k`]).
 pub(crate) fn sea_model(
     params: &PlanetParams,
     grid: &SphereGrid,
@@ -162,9 +169,49 @@ pub(crate) fn sea_model_of(
     );
     let ocean_params = OceanParams::for_planet(params);
     let stress = monthly_wind_stress(&ocean_params, &circulation, &temperature.sea_level_k);
-    SeaSurfaceModel::from_stress(
+    let waters = standalone_waters_k(sea, balance.ocean(), &temperature.sea_level_k);
+    SeaSurfaceModel::from_stress_with_waters(
         balance,
         sea,
+        &ocean_params,
+        grid,
+        &currents.transport_m3_s,
+        &stress,
+        waters,
+    )
+}
+
+/// The sea surface alone of the models of ticket M4-49 ([`sea_model`] with
+/// [`overturning`], the circulation [`without_easterly`] and the `A` and `D`
+/// of that ticket, [`M4_49_OLR_AT_FREEZING_W_M2`] and
+/// [`M4_49_DIFFUSION_W_M2_K`]): the sea surface of the machinery tests of
+/// the coupled loop, bit for bit that of ticket M4-49 (ticket M4-52).
+pub(crate) fn m4_49_sea_model(
+    params: &PlanetParams,
+    grid: &SphereGrid,
+    (heights, sea_level): (&[f64], f64),
+    temperature: &Temperature,
+) -> SeaSurfaceModel {
+    let circulation =
+        CirculationModel::new(&without_easterly(params), grid).monthly(&temperature.sea_level_k);
+    let currents = ocean_currents(params, grid, heights, sea_level, &circulation, temperature);
+    let balance = EnergyBalance::new(
+        &EnergyBalanceParams::for_planet_with(
+            params,
+            M4_49_OLR_AT_FREEZING_W_M2,
+            M4_49_DIFFUSION_W_M2_K,
+        ),
+        grid,
+        heights,
+        sea_level,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(params, grid),
+    );
+    let ocean_params = OceanParams::for_planet(params);
+    let stress = monthly_wind_stress(&ocean_params, &circulation, &temperature.sea_level_k);
+    SeaSurfaceModel::from_stress(
+        balance,
+        &overturning(),
         &ocean_params,
         grid,
         &currents.transport_m3_s,
@@ -299,6 +346,7 @@ pub(crate) fn earth_coupled_reference() -> &'static Coupled {
 pub(crate) fn coastal() -> SeaSurfaceParams {
     SeaSurfaceParams {
         ekman_overturning: false,
+        thermocline: false,
         ..SeaSurfaceParams::earth()
     }
 }
@@ -349,31 +397,83 @@ pub(crate) fn earth_coastal_coupled_reference() -> &'static Coupled {
     COUPLED.get_or_init(|| earth_coastal_coupled(earth_reference()))
 }
 
-/// The sea surface's parameters of the warm pool of ticket M4-41: those of
-/// the Climate stage ([`SeaSurfaceParams::earth`]) with the thermocline
-/// (`sea_surface`, "The thermocline"), with the circulation of
-/// [`warm_pool_circulation`].
-pub(crate) fn warm_pool() -> SeaSurfaceParams {
+/// The sea surface's parameters of the Climate stage of ticket M4-49:
+/// [`SeaSurfaceParams::earth`] with the Ekman overturning but without the
+/// thermocline of ticket M4-41 (ticket M4-52), with the circulation of
+/// [`without_easterly`]: the models of the tests of the coupled loop's and
+/// the overturning's machinery (tickets M4-20 to M4-48), whose scenarios were
+/// measured on them, and of the comparisons with the stage's warm pool.
+pub(crate) fn overturning() -> SeaSurfaceParams {
     SeaSurfaceParams {
-        thermocline: true,
+        thermocline: false,
         ..SeaSurfaceParams::earth()
     }
 }
 
-/// The circulation's parameters of the warm pool of ticket M4-41: Earth's
-/// with the equatorial easterly (`circulation`, "The equatorial
-/// easterly").
-pub(crate) fn warm_pool_circulation() -> CirculationParams {
-    CirculationParams::for_planet(&PlanetParams::earth()).with_equatorial_easterly()
+/// The circulation's parameters of the planet `params` without the
+/// equatorial easterly of ticket M4-41 ([`CirculationParams::for_planet`]
+/// with `equatorial_easterly_width_rad` 0): the circulation of tickets
+/// M4-21 to M4-49, with [`overturning`] (ticket M4-52).
+pub(crate) fn without_easterly(params: &PlanetParams) -> CirculationParams {
+    CirculationParams {
+        equatorial_easterly_width_rad: 0.0,
+        ..CirculationParams::for_planet(params)
+    }
 }
 
-/// The coupled loop of the run `run` with the warm pool's parameters
-/// ([`warm_pool`], [`warm_pool_circulation`]), with the controls of
-/// [`coupled_sea_surface`].
-fn earth_warm_pool_coupled(run: &Run) -> Coupled {
-    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+/// `A` (W/m²) of the models of ticket M4-49: the sea surface's, fitted with
+/// the Ekman overturning (ticket M4-40), before ticket M4-52 fitted it again
+/// with the equatorial easterly and the thermocline.
+pub(crate) const M4_49_OLR_AT_FREEZING_W_M2: f64 = 203.0;
+
+/// `D⊕` (W m⁻² K⁻¹) of the models of ticket M4-49 (as
+/// [`M4_49_OLR_AT_FREEZING_W_M2`]).
+pub(crate) const M4_49_DIFFUSION_W_M2_K: f64 = 0.400;
+
+/// The coupled loop of the planet `params` on `grid` (the surface
+/// `heights_m` and `sea_level_m`, from `start`, with `control`) with the
+/// models of ticket M4-49: the sea surface's parameters `sea` (with the
+/// overturning, [`overturning`]), the circulation [`without_easterly`] and
+/// the energy balance with currents of that ticket's `A` and `D`
+/// ([`M4_49_OLR_AT_FREEZING_W_M2`], [`M4_49_DIFFUSION_W_M2_K`]): the loop of
+/// the tests of the coupled loop's and the overturning's machinery (tickets
+/// M4-20 to M4-48), bit for bit that of ticket M4-49 for the same `sea`
+/// (ticket M4-52).
+pub(crate) fn m4_49_coupled_run(
+    params: &PlanetParams,
+    grid: &SphereGrid,
+    (heights_m, sea_level_m): (&[f64], f64),
+    start: &Temperature,
+    control: Control,
+    sea: &SeaSurfaceParams,
+) -> Coupled {
     coupled_run_with(
-        &PlanetParams::earth(),
+        params,
+        grid,
+        heights_m,
+        sea_level_m,
+        start,
+        control,
+        (
+            sea,
+            &without_easterly(params),
+            &EnergyBalanceParams::for_planet_with(
+                params,
+                M4_49_OLR_AT_FREEZING_W_M2,
+                M4_49_DIFFUSION_W_M2_K,
+            ),
+        ),
+    )
+}
+
+/// The coupled loop of the run `run` with the models of ticket M4-49
+/// ([`overturning`], [`without_easterly`]) and the stage's `A` and `D`, with
+/// the controls of [`coupled_sea_surface`].
+fn earth_overturning_coupled(run: &Run) -> Coupled {
+    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+    let params = PlanetParams::earth();
+    coupled_run_with(
+        &params,
         &run.world.grid,
         heights,
         run.world.sea_level_m,
@@ -384,15 +484,68 @@ fn earth_warm_pool_coupled(run: &Run) -> Coupled {
             relaxation: RELAXATION,
             stabilised: true,
         },
-        (&warm_pool(), &warm_pool_circulation()),
+        (
+            &overturning(),
+            &without_easterly(&params),
+            &SeaSurfaceParams::energy_balance(&params),
+        ),
     )
 }
 
-/// The coupled loop with the warm pool's parameters of the run of the
-/// criteria: 40,000 cells in release builds, 10,000 in debug builds; once.
-pub(crate) fn earth_warm_pool_coupled_reference() -> &'static Coupled {
+/// The coupled loop with the models of ticket M4-49 and the stage's `A` and
+/// `D` of the run of the criteria: 40,000 cells in release builds, 10,000 in debug builds; once.
+pub(crate) fn earth_overturning_coupled_reference() -> &'static Coupled {
     static COUPLED: OnceLock<Coupled> = OnceLock::new();
-    COUPLED.get_or_init(|| earth_warm_pool_coupled(earth_reference()))
+    COUPLED.get_or_init(|| earth_overturning_coupled(earth_reference()))
+}
+
+/// The ocean's heat convergence (W per cell; [`SeaSurfaceModel::ocean_heat_convergence_w`])
+/// of the coupled state `coupled` of the run `run` with the sea surface's
+/// parameters `sea`: the year's model made again from the state's
+/// circulation over its air temperatures, its currents, its deep water and,
+/// with the thermocline, the thermocline's water of that deep water and of
+/// the warmest water of the run's energy balance, as the loop made it
+/// ([`super::coupling`], "The loop"), at the state's monthly means.
+pub(crate) fn coupled_heat_convergence(
+    run: &Run,
+    coupled: &Coupled,
+    sea: &SeaSurfaceParams,
+) -> Vec<f64> {
+    let params = PlanetParams::earth();
+    let grid = &run.world.grid;
+    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+    let balance = EnergyBalance::new(
+        &SeaSurfaceParams::energy_balance(&params),
+        grid,
+        heights,
+        run.world.sea_level_m,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(&params, grid),
+    );
+    let deep = coupled.deep_water_k;
+    let thermocline_water = if sea.thermocline {
+        let warmest =
+            warmest_water_temperature_k(sea, balance.ocean(), &run.temperature.sea_level_k);
+        thermocline_water_temperature_k(sea, deep, warmest)
+    } else {
+        deep
+    };
+    let ocean_params = OceanParams::for_planet(&params);
+    let stress = monthly_wind_stress(
+        &ocean_params,
+        &coupled.circulation,
+        &coupled.air_temperature_k,
+    );
+    let model = SeaSurfaceModel::from_stress_with_waters(
+        balance,
+        sea,
+        &ocean_params,
+        grid,
+        &coupled.currents.transport_m3_s,
+        &stress,
+        (deep, thermocline_water),
+    );
+    model.ocean_heat_convergence_w(&coupled.sea_surface.temperature.sea_level_k)
 }
 
 /// The latitude and longitude of cell `i` (degrees).

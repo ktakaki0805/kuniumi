@@ -277,9 +277,9 @@
 //!
 //! # The equatorial easterly
 //!
-//! (Ticket M4-41; an option, [`CirculationParams::equatorial_easterly_width_rad`],
-//! off in [`CirculationParams::for_planet`] until the Climate stage takes
-//! it, ticket M4-52.) The trades' easterly is the Coriolis part of the
+//! (Ticket M4-41; [`CirculationParams::equatorial_easterly_width_rad`], in
+//! [`CirculationParams::for_planet`], the Climate stage's, since ticket
+//! M4-52; 0 turns it off.) The trades' easterly is the Coriolis part of the
 //! balance, `f G_n / (r² + f²)`, which vanishes at the equator: with `r` the
 //! band `|f| < r` reaches 19° on Earth, and at `f = 0` only the zonal
 //! pressure gradient is left, whose mean around a latitude is zero. Its
@@ -324,7 +324,9 @@
 //! `U_t` is about −2.6 m/s and the zonal-mean zonal wind at the equator
 //! −3.2 m/s instead of 0; along the equator of the large ocean −3.2 m/s in
 //! its western third and −4.3 m/s in its eastern third, over the cold
-//! tongue (the Lindzen–Nigam part).
+//! tongue (the Lindzen–Nigam part). In the Climate stage, with `A` and `D`
+//! fitted again (ticket M4-52), −3.19 and −4.29 m/s, the easterly added
+//! along the whole equator up to −4.0 m/s in the annual mean.
 //!
 //! # The temperature bound
 //!
@@ -390,11 +392,18 @@
 //!   whose continents are cooler than the ocean in the annual mean (ticket
 //!   M4-02): continents carry a small permanent high, and summer heat lows
 //!   are weaker than observed.
-//! - Without the equatorial easterly (above) no easterly crosses the
-//!   equator but that of the zonal contrasts: the zonal-mean zonal wind
-//!   there is about 0 (Earth's coupled state of ticket M4-41: −0.01 m/s,
-//!   −2.4 m/s at 18° N and S). With it the band of the easterly is a
-//!   Gaussian of a chosen width rather than the air's own momentum.
+//! - The equatorial easterly (above) is a Gaussian band of a chosen width
+//!   carrying the trades' strength, not the air's own momentum nor a Walker
+//!   circulation of the convective heating; without it no easterly crosses
+//!   the equator but that of the zonal contrasts, the zonal-mean zonal wind
+//!   there about 0 (Earth's coupled state of ticket M4-41: −0.01 m/s, −2.4
+//!   m/s at 18° N and S). On the 1,000 cells of the bounds tests (6.4°
+//!   apart) the band of a fast rotator is narrower than the grid (`L` of
+//!   2.0° and 6.0° on corners 123 and 112), and under it the coupled loops
+//!   of some hot water worlds of 10 bar and 8-hour days are chaotic: in the
+//!   scan of ticket M4-52 corner 112 at seed 1 and corner 123 at seed 2 are
+//!   not periodic after 100 years (every planet settles at seed 3, the
+//!   bounds tests'; follow-up M4-53).
 //! - The trades are weaker than observed (zonal means of about −3 against
 //!   −5 to −7 m/s).
 //! - Far beyond Earth (temperatures of hundreds of kelvin above it, a very
@@ -501,11 +510,11 @@ pub struct CirculationParams {
     /// 0 for none (the circulation of ticket M4-03).
     pub smoothing_length_m: f64,
     /// `L`, the half-width of the band of the equatorial easterly (rad;
-    /// module documentation, "The equatorial easterly"; ticket M4-41): 0
-    /// for none, as in [`for_planet`](Self::for_planet) (the circulation of
-    /// ticket M4-21, bit for bit), `φ_H / 6` with
-    /// [`with_equatorial_easterly`](Self::with_equatorial_easterly) (Earth
-    /// 5°).
+    /// module documentation, "The equatorial easterly"; ticket M4-41):
+    /// `φ_H / 6` with
+    /// [`with_equatorial_easterly`](Self::with_equatorial_easterly), as in
+    /// [`for_planet`](Self::for_planet) since ticket M4-52 (Earth 5°); 0
+    /// for none (the circulation of tickets M4-21 to M4-49, bit for bit).
     pub equatorial_easterly_width_rad: f64,
 }
 
@@ -560,16 +569,18 @@ impl CirculationParams {
     /// over `k = √((P⊕ / P)(a / a⊕))` (`Ω / Ω⊕ = P⊕ / P`; module
     /// documentation, "The cells"), the belts' pressures Earth's times
     /// `p / p⊕`, `Ω = 2π / P`, `a` and `p` the planet's, `ℓ`
-    /// [`SMOOTHING_LENGTH_M`](Self::SMOOTHING_LENGTH_M), and no equatorial
-    /// easterly (until ticket M4-52; [`with_equatorial_easterly`](Self::with_equatorial_easterly)).
-    /// For Earth the ratios are exactly 1.
+    /// [`SMOOTHING_LENGTH_M`](Self::SMOOTHING_LENGTH_M), and the equatorial
+    /// easterly of [`with_equatorial_easterly`](Self::with_equatorial_easterly)
+    /// (since ticket M4-52; none before, which
+    /// `equatorial_easterly_width_rad: 0.0` gives). For Earth the ratios are
+    /// exactly 1.
     pub fn for_planet(params: &PlanetParams) -> Self {
         let earth = PlanetParams::earth();
         let spin_radius = (earth.rotation_period_s / params.rotation_period_s)
             * (params.radius_m / earth.radius_m);
         let k = spin_radius.sqrt();
         let pressure = params.surface_pressure_pa / earth.surface_pressure_pa;
-        Self {
+        let balance = Self {
             hadley_edge_rad: Self::EARTH_HADLEY_EDGE_RAD / k,
             cell_width_rad: Self::EARTH_CELL_WIDTH_RAD / k,
             equatorial_low_pa: Self::EARTH_EQUATORIAL_LOW_PA * pressure,
@@ -584,7 +595,8 @@ impl CirculationParams {
             radius_m: params.radius_m,
             smoothing_length_m: Self::SMOOTHING_LENGTH_M,
             equatorial_easterly_width_rad: 0.0,
-        }
+        };
+        balance.with_equatorial_easterly()
     }
 
     /// These parameters with the equatorial easterly of ticket M4-41

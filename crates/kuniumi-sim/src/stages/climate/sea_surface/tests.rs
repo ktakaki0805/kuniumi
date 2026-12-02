@@ -200,12 +200,15 @@ fn the_parameters() {
     // κ = 0.3, r_E = 1/(2 days), T_fz = −1.8 °C, ρ_w c_w = 1025 × 3990, the
     // mixed layer's γ = 23.4 W m⁻² K⁻¹ (ticket M4-37), the Ekman overturning
     // of ticket M4-36 with the friction of the grid of ticket M4-45 (s = 1),
-    // the Climate stage's since ticket M4-49, and the single layer of tickets
-    // M4-05 to M4-34 with the coastal upwelling; the energy balance with
-    // currents is M4-02's but for A = 203.0 W/m² and D⊕ = 0.400 W m⁻² K⁻¹
-    // (fitted in ticket M4-40 on the coupled state with the overturning and
-    // taken in ticket M4-49; 203.4 and 0.561 before, ticket M4-37), and D
-    // scales with the rotation period as there (× 4 at twice Earth's).
+    // the Climate stage's since ticket M4-49, with the thermocline of ticket
+    // M4-41 since ticket M4-52, and the single layer of tickets M4-05 to
+    // M4-34 with the coastal upwelling, without it; the energy balance with
+    // currents is M4-02's but for A = 203.2 W/m² and D⊕ = 0.455 W m⁻² K⁻¹
+    // (fitted in ticket M4-52 on the coupled state with the equatorial
+    // easterly and the thermocline; 203.0 and 0.400 with the overturning
+    // alone, ticket M4-40, taken in ticket M4-49; 203.4 and 0.561 before,
+    // ticket M4-37), and D scales with the rotation period as there (× 4 at
+    // twice Earth's).
     let p = SeaSurfaceParams::earth();
     assert_same(p.upwelling_contrast, 0.3);
     assert_same(p.ekman_friction_rate_per_s, 1.0 / (2.0 * 86_400.0));
@@ -214,10 +217,11 @@ fn the_parameters() {
     assert_same(p.air_sea_coupling_w_m2_k, 23.4);
     assert!(p.ekman_overturning);
     assert_same(p.ekman_layer_spacings, 1.0);
+    assert!(p.thermocline);
     let single = SeaSurfaceParams::single_layer();
-    assert!(!single.ekman_overturning && !single.has_mixed_layer());
-    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 203.0);
-    assert_same(SeaSurfaceParams::EARTH_DIFFUSION_W_M2_K, 0.400);
+    assert!(!single.ekman_overturning && !single.has_mixed_layer() && !single.thermocline);
+    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 203.2);
+    assert_same(SeaSurfaceParams::EARTH_DIFFUSION_W_M2_K, 0.455);
     let earth = PlanetParams::earth();
     let alone = EnergyBalanceParams::earth();
     let with = SeaSurfaceParams::energy_balance(&earth);
@@ -2055,6 +2059,11 @@ fn earth_west_coasts_are_colder_and_eastern_high_latitudes_warmer() {
     // −3.73, +2.02 and +4.72 K on 40,000 cells, the single layer (the coastal
     // upwelling) −1.17, −2.01, +0.47 and +2.11 K; −2.42, −3.50, +2.76 and
     // +7.01 K on 10,000, the single layer −1.09, −2.67, +1.78 and +3.49 K.
+    // Since the equatorial easterly and the thermocline of ticket M4-52, with
+    // `A` and `D` fitted again: −2.53, −4.07, +2.20 and +4.84 K on 40,000
+    // cells, the single layer −1.06, −2.08, +0.58 and +2.46 K; −2.38, −3.63, +2.88 and +7.20 K, the single layer
+    // −0.85, −2.58, +2.09 and +3.91 K
+    // on 10,000.
     let run = earth_reference();
     let sea = earth_sea_reference();
     let single = earth_single_sea_reference();
@@ -2148,7 +2157,15 @@ fn earth_stays_calibrated() {
     // within 3 K and 1 K of the energy balance alone on 10,000 (287.717 K
     // and −28.627 K against 288.332 K and −26.182 K). Without the
     // overturning (printed) it is further off with these `A` and `D`
-    // (286.564 K, −36.042 K, 11.44 K on 40,000 cells).
+    // (286.564 K, −36.042 K, 11.44 K on 40,000 cells). Since the equatorial
+    // easterly and the thermocline of ticket M4-52 (the energy balance's
+    // winds have the easterly too, and the sea surface alone takes the
+    // thermocline's water of their state; `standalone_waters_k`), with `A`
+    // and `D` fitted again on the coupled state: 287.741 K, −29.735 K,
+    // 4.68 K on 40,000 cells (without the overturning 287.156 K, −32.631 K,
+    // 7.52 K; the single layer 286.854 K, −32.958 K, 10.54 K), 288.025 K and −26.646 K against
+    // the energy balance alone's 288.332 K and −26.182 K on
+    // 10,000.
     let run = earth_reference();
     let sea = earth_sea_reference();
     let grid = &run.world.grid;
@@ -2243,7 +2260,10 @@ fn the_frozen_polar_ocean_swings_as_observed() {
     // overturning of ticket M4-49, with `A` and `D` fitted again: 35.47 K,
     // −34.93 °C and +0.53 °C (land 38.73 K, the south 24.82 K); on 10,000
     // cells 33.29 K, +0.24 °C and −33.05 °C (land 38.10 K, the south
-    // 22.83 K).
+    // 22.83 K). Since the equatorial easterly and the thermocline of ticket
+    // M4-52, with `A` and `D` fitted again: 34.54 K, −33.74 °C and +0.80 °C
+    // (land 36.96 K, the south 24.85 K); on 10,000 cells 31.27 K, +0.60 °C
+    // and −30.66 °C (land 35.68 K, the south 21.83 K).
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let grid = &run.world.grid;
@@ -2285,7 +2305,9 @@ fn earth_converges_to_a_periodic_state() {
     // only and the `A` and `D` of ticket M4-37 21 and 18, the single layer
     // 15 and 14, printed); with the partial years of the two layers (ticket
     // M4-38) 16 and 16; with the Ekman overturning of ticket M4-49 17 and 18
-    // (the single layer, with the coastal upwelling, 15 and 14).
+    // (the single layer, with the coastal upwelling, 15 and 14); with the
+    // equatorial easterly and the thermocline of ticket M4-52 18 and
+    // 16 (the single layer 14 and 14).
     let t = &earth_sea_reference().temperature;
     let single = &earth_single_sea_reference().temperature;
     println!(
@@ -2518,7 +2540,11 @@ fn slow_sea_surfaces_reach_a_stable_periodic_state() {
     // `D` fitted again, within 50 years (the owner's decision in ticket
     // M4-43): Earth at 1,282 W/m² 7 years on 10,000 cells, the 60° planet 41
     // (31 without the overturning), 30 years without the step moving it by
-    // 7.1 × 10⁻⁵ K (the prototype of ticket M4-43).
+    // 7.1 × 10⁻⁵ K (the prototype of ticket M4-43). Since the equatorial
+    // easterly and the thermocline of ticket M4-52, with `A` and `D` fitted
+    // again: Earth at 1,282 W/m² 7 years, the 60° planet 21 on 10,000 cells
+    // and 11 on 2,000, 30 years without the step moving it by
+    // 1.9 × 10⁻⁴ K and 4.6 × 10⁻⁵ K.
     let cells = if cfg!(debug_assertions) {
         2_000
     } else {
@@ -3075,4 +3101,9 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// the same model with the `A` and `D` before) after the other tests passed
 /// and the maps of out/M4-49 were viewed (18 years; the value of ticket
 /// M4-43's implementation).
-const GOLDEN_FINGERPRINT: u64 = 0xA37A_311A_A87C_E451;
+/// Recorded again in ticket M4-52 (the Climate stage's sea surface with the
+/// thermocline, the winds of the energy balance with the equatorial
+/// easterly, and `A` and `D` fitted again; world-breaking; was
+/// 0xA37A_311A_A87C_E451) after the other tests passed and the maps of
+/// out/M4-52 were viewed (16 years).
+const GOLDEN_FINGERPRINT: u64 = 0x9794_30D4_B6EF_5C0E;

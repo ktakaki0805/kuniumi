@@ -36,7 +36,13 @@
 //! and whose surface layer carries the Ekman overturning, with equatorial,
 //! open-ocean and coastal upwelling, an option of the sea surface since
 //! ticket M4-36, [`sea_surface::SeaSurfaceParams::ekman_overturning`], the
-//! stage's since ticket M4-49, in place of the coastal upwelling alone);
+//! stage's since ticket M4-49, in place of the coastal upwelling alone,
+//! its upwelled water rising in the equatorial band from a thermocline
+//! that follows the zonal stress along the equator, under the circulation's
+//! equatorial easterly, [`sea_surface::SeaSurfaceParams::thermocline`] and
+//! [`circulation::CirculationParams::equatorial_easterly_width_rad`], the
+//! stage's since ticket M4-52, which make a warm pool in the west of the
+//! large oceans and a cold tongue in their east);
 //! and the monthly precipitation, evaporation and column water
 //! vapour, the vapour carried by the surface winds, evaporated from the sea
 //! and recycled over land, raining where the column exceeds its share of
@@ -62,7 +68,8 @@
 //! 2. the coupled periodic state of the sea surface, the winds and the
 //!    currents, [`coupling::coupled_sea_surface`]: year after year the sea
 //!    surface (its mixed layer under the air since ticket M4-37, its Ekman
-//!    overturning since ticket M4-49) with the currents and the monthly
+//!    overturning since ticket M4-49, its thermocline since ticket M4-52)
+//!    with the currents and the monthly
 //!    upwelling and subduction of the winds of the year before, the winds
 //!    ([`circulation::CirculationModel::monthly`]) and the
 //!    currents of their annual-mean stress ([`ocean::OceanModel::currents`])
@@ -108,7 +115,12 @@
 //! ([`sea_surface`], "Calibration"), in 28 (22 on 10,000 cells), its loop
 //! accelerated once it stalls ([`coupling`], "Relaxation"; ticket M4-48),
 //! with the tropical ocean's heat transport and the cold equatorial band of
-//! the overturning ([`sea_surface`], "The Ekman overturning").
+//! the overturning ([`sea_surface`], "The Ekman overturning"), and since the
+//! equatorial easterly and the thermocline of ticket M4-52, with `A`, `D`
+//! and the gust speed fitted again ([`sea_surface`], "Calibration";
+//! [`moisture`], "Calibration"), in 25 (20 on 10,000 cells), with a warm
+//! pool in the west of the large ocean (29.2 °C, against 23.4 °C in its
+//! east; [`sea_surface`], "The thermocline").
 //!
 //! A model that does not reach its periodic state keeps the months of its
 //! last year, which may be those of a climate in transition (an ice front
@@ -291,7 +303,11 @@
 //! million values (374 MB), building the model with the overturning takes
 //! 1.25 GB more, at most 2.40 GB with the world and its energy balance,
 //! and the acceleration's history 0.83 GB (a scratch measurement of ticket
-//! M4-49).
+//! M4-49). The equatorial easterly and the thermocline (ticket M4-52) make
+//! the loop run 20, 25 and 27 years: the stage takes 40.9 → 35.3 s, 232.5 → 205.7 s
+//! and 1,441.9 → 1,179.8 s, 0.86, 0.88 and 0.82 times
+//! (release, this machine, one run at a time, against the stage before
+//! them).
 //! [`climate`] reports the progress [`PROGRESS`] after each model.
 
 pub mod circulation;
@@ -400,7 +416,8 @@ pub struct Climate {
     pub currents: OceanCurrents,
     /// The sea surface with the heat of `currents` and the monthly Ekman
     /// overturning of `circulation` (its coastal upwelling before ticket
-    /// M4-49), coupled with them (tickets M4-05, M4-17, M4-36): the
+    /// M4-49) with its equatorial thermocline (since ticket M4-52), coupled
+    /// with them (tickets M4-05, M4-17, M4-36): the
     /// climate's temperatures. Its `years`, `change_k` and `converged` are
     /// those of the coupled loop.
     pub sea_surface: SeaSurface,

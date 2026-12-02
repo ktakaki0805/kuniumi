@@ -4,7 +4,10 @@
 //! surface layer with equatorial, open-ocean and coastal upwelling (below,
 //! "The Ekman overturning"; ticket M4-36), the Climate stage's since ticket
 //! M4-49 ([`SeaSurfaceParams::earth`]; the coastal upwelling alone with
-//! `ekman_overturning` off and in [`SeaSurfaceParams::single_layer`]).
+//! `ekman_overturning` off and in [`SeaSurfaceParams::single_layer`]), whose
+//! upwelled water rises in the equatorial band from a thermocline that
+//! follows the zonal stress along the equator (below, "The thermocline";
+//! ticket M4-41), the Climate stage's since ticket M4-52.
 //!
 //! The design asks that the currents move heat ("海流で熱を移流") and that
 //! coastal upwelling on the eastern shores of the oceans cool the sea
@@ -686,7 +689,12 @@
 //! of it move the precipitation off the equator into two bands
 //! (`out/M4-49/`: the stage's state against `main`'s); the
 //! tropical oceans' sea-level temperature and the extratropics' change as
-//! described in "Calibration" below.
+//! described in "Calibration" below. Since ticket M4-52 the stage's
+//! circulation has the equatorial easterly and its sea surface the
+//! thermocline (below, "The thermocline"), with `A` and `D` fitted again:
+//! the equator is warmer in the west of the large ocean, the ocean carries
+//! 1.35, 1.35 and 1.26 PW northwards at 10°, 15° and 20° N, and the rain
+//! returns to the equator.
 //!
 //! # The deep water
 //!
@@ -733,9 +741,9 @@
 //!
 //! # The thermocline
 //!
-//! (Ticket M4-41, the owner's choice; an option,
-//! [`SeaSurfaceParams::thermocline`], off in [`SeaSurfaceParams::earth`]
-//! until the Climate stage takes it, ticket M4-52.) The upwelled water of
+//! (Ticket M4-41, the owner's choice; [`SeaSurfaceParams::thermocline`], in
+//! the Climate stage's [`SeaSurfaceParams::earth`] since ticket M4-52, with
+//! the circulation's equatorial easterly.) The upwelled water of
 //! the deep water above, `θ − κ (θ − T_d)`, follows the local water down:
 //! under strong upwelling the sea relaxes towards `T_d` (on Earth `T_fz`),
 //! and with the equatorial easterly of the circulation
@@ -793,7 +801,13 @@
 //! `T_th = T_d` is the model without the option, bit for bit. The coupled
 //! loop ([`super::coupling`]) builds each year's thermocline from the
 //! year's stress ([`SeaSurfaceModel::from_stress_with_waters`]) with the
-//! circulation's equatorial easterly.
+//! circulation's equatorial easterly. The sea surface alone on the winds of
+//! the energy balance's state ([`monthly_sea_surface_temperature`]; ticket
+//! M4-52) takes the deep water at `T_fz` and the thermocline's water of that
+//! state's warmest water ([`standalone_waters_k`]), as the coupled loop's
+//! first year does where that state's coldest water is at `T_fz` (on Earth),
+//! so that this first year stays the sea surface of the models composed
+//! once, bit for bit (ticket M4-07).
 //!
 //! **Measured** (ticket M4-41; the coupled loop of the Climate stage's sea
 //! surface with the option and the circulation's equatorial easterly, the
@@ -815,8 +829,20 @@
 //! large ocean 60° wide): 23 years, 23.98 and 23.57 °C (+0.41 K), the
 //! equator 2.44 and 5.39 K colder than its 5–10° N and S, 1.20, 1.22 and
 //! 1.15 PW, the coldest equatorial water 19.55 °C. The coupled state's
-//! mean and `P₂` move (the ticket's prototype: 287.70 K, −30.17 K), for
-//! ticket M4-52 to fit `A` and `D` again.
+//! mean and `P₂` move (287.70 K, −30.17 K), so the Climate stage, which
+//! takes both options since ticket M4-52, takes them with `A` and `D` fitted
+//! again (below, "Calibration"): on 40,000 cells its loop settles in 25
+//! years, accelerated from year 20, the large ocean's equator at 29.18 °C
+//! in its western third and 23.36 °C in its eastern (+5.82 K; the loop of
+//! ticket M4-49's models with the same `A` and `D` 24.82 and 22.93 °C,
+//! +1.89 K), under an
+//! annual zonal wind of −3.19 and −4.29 m/s, the thermocline from 39.9 m to
+//! 148.8 m along the equator, the equator 4.08 and 4.36 K colder than its
+//! 5–10° N and S, the coldest equatorial water 17.61 °C, and the ocean
+//! carrying 1.35, 1.35 and 1.26 PW northwards at 10°, 15° and 20° N and
+//! 1.45, 1.49 and 1.42 PW southwards at 10°, 15° and 20° S (M4-36's bound of 1.3 PW
+//! lowered to 1.2 PW, the owner's decision in ticket M4-52; observed about
+//! 1.5–2 PW); on 10,000 cells 20 years, +0.67 K (24.15 and 23.48 °C).
 //!
 //! # The friction of the grid
 //!
@@ -962,6 +988,32 @@
 //! band 7.26 K; without the overturning 286.56 K, −36.04 K, 11.44 K): those
 //! winds have no equatorial divergence, so the overturning sinks water at
 //! the equator (above), and only the coupled state is fitted.
+//! With the circulation's equatorial easterly and the thermocline in the
+//! Climate stage (ticket M4-52; above, "The thermocline"), whose equator is
+//! warmer and whose ocean carries less heat through the tropics, the
+//! coupled state with those `A` and `D` cooled to 287.70 K and its `P₂`
+//! coefficient steepened to −30.16 K (its worst band 6.30 K; ticket M4-41),
+//! so `A` and `D` were fitted again in the same way on its coupled state
+//! (the ticket's scratch prototype; `∂T̄/∂A` −0.79 K per W/m², `∂P₂/∂A`
+//! −0.73 K per W/m², `∂T̄/∂D` +0.080 K and `∂P₂/∂D` +0.39 K per
+//! 0.01 W m⁻² K⁻¹; the Newton step from 203.3 and 0.46 lands at 203.23 and
+//! 0.455): `A` = 203.2 W/m² and `D⊕` = 0.455 W m⁻² K⁻¹ give 288.023 K,
+//! −27.984 K and every band within 4.45 K, 14 % more diffusion than with
+//! the overturning alone. The warmer equatorial ocean evaporates more:
+//! 1.133 m/yr at the gust speed of 1.5 m/s, above the target's 1.1, so the
+//! gust speed was lowered to 0.5 m/s (the owner's decision; 1.097 m/yr with
+//! 23.8 kg/m² of precipitable water; [`super::moisture`], "Calibration").
+//! The frozen ocean north of 70° N swings by 34.54 K, its coldest month
+//! −33.74 °C and its warmest +0.80 °C. Against the stage's state before (the
+//! overturning without the warm pool and the `A` and `D` of ticket M4-49;
+//! `out/M4-52/maps/`) the equatorial oceans are 1.5–1.8 K warmer in their
+//! 10° bands, the subtropical oceans 0.6–0.9 K colder and the northern land
+//! poleward of 50° N 0.9–1.7 K warmer, and the rain is back on the equator
+//! (0.6–1.3 m/yr more at 10° S–10° N) from the bands at 10–20° on either
+//! side (0.3–0.65 m/yr less). The sea surface alone with the winds of the
+//! energy balance, which have the easterly too, gives 287.741 K, −29.735 K
+//! and every band within 4.68 K (with the thermocline's water at `T_fz`
+//! instead, 288.339 K and −26.259 K).
 //! Provisional until ticket M4-08 calibrates on Earth's topography.
 //!
 //! # Limitations
@@ -1011,20 +1063,20 @@
 //!   S, but only about 0.1–0.3 PW at 10–30° N and nearly 0 within 10° of
 //!   the equator, where the observed 1.5–2 PW are carried mostly by the
 //!   overturning.
-//! - With the Ekman overturning: the circulation of ticket M4-03 has no
-//!   equatorial easterlies (at `f = 0` its wind blows down the pressure
-//!   gradient, so over the large ocean the winds converge meridionally on
-//!   the thermal equator), so with its winds the water sinks along the
-//!   equator and rises at 5–10°, and in the coupled loop the equator cools
-//!   across the whole large ocean, with no warm pool in its west (the
-//!   circulation's equatorial easterly and the thermocline above make one,
-//!   ticket M4-41, options until the Climate stage takes them in ticket
-//!   M4-52); `T_sub` follows the local water down, so strong upwelling
-//!   relaxes the sea towards `T_d` (on Earth `T_fz`: the narrow ocean between
-//!   the continents of the Earth-parameter world cools to 11–19 °C on the
-//!   equator, Earth's coldest equatorial water about 23–24 °C; the
-//!   thermocline above bounds it, ticket M4-41, an option until ticket
-//!   M4-52); the
+//! - With the Ekman overturning: without the circulation's equatorial
+//!   easterly (the circulation of tickets M4-03 to M4-49; at `f = 0` its
+//!   wind blows down the pressure gradient, so over the large ocean the
+//!   winds converge meridionally on the thermal equator) the water sinks
+//!   along the equator and rises at 5–10°, and in the coupled loop the
+//!   equator cools across the whole large ocean, with no warm pool in its
+//!   west (the easterly and the thermocline above make one, ticket M4-41,
+//!   the Climate stage's since ticket M4-52); without the thermocline
+//!   `T_sub` follows the local water down, so strong upwelling relaxes the
+//!   sea towards `T_d` (on Earth `T_fz`: the narrow ocean between the
+//!   continents of the Earth-parameter world cooled to 11–19 °C on the
+//!   equator in the Climate stage of ticket M4-49, Earth's coldest
+//!   equatorial water about 23–24 °C; with the thermocline 17.6 °C, ticket
+//!   M4-52); away from the equatorial band it still does; the
 //!   currents' own transport is still at the surface temperature over the
 //!   whole layer (next item), and the return of the Ekman transport below
 //!   the mixed layer appears only in the deep ocean's heat, returned by
@@ -1057,7 +1109,16 @@
 //!   seed 4 settled before and are unsettled by the overturning), and 30 of
 //!   the dry corner 16's (24 before, the `A` and `D` fitted with the
 //!   overturning unsettling 7 more; follow-up M4-51 for both; the scan of
-//!   ticket M4-49). Earth's own
+//!   ticket M4-49). With the equatorial easterly and the thermocline (ticket
+//!   M4-52) every planet of the bounds tests still settles at seed 3, but
+//!   two hot water worlds of 10 bar and 8-hour days do not at seeds 1 and
+//!   2, chaotic under the easterly (corner 112 at seed 1, 0.56 K in its last
+//!   year, and corner 123 at seed 2, 0.083 K; follow-up M4-53); off the box
+//!   35 of the 864 coupled loops are not periodic after 100 years (9 newly
+//!   unsettled, 6 of them corner 16's, corner 48 at obliquity 45° and
+//!   e = 0.3 at seeds 4 and 7 and orbit 0 at obliquity 0° at seed 5; 8
+//!   newly settled, among them orbit 0 at seed 4, the CLI's warnings planet
+//!   before, which takes corner 48 at seed 4 since). Earth's own
 //!   loop with the overturning (M4-40's `A` and `D`, the stage's sea
 //!   surface since ticket M4-49) settled in 46 and 56 years on 10,000 and
 //!   40,000 cells but was not periodic after [`MAX_YEARS`] on 160,000,
@@ -1116,18 +1177,30 @@
 //! - The currents are annual and do not feel the sea ice: the wind drives
 //!   them under the ice as over open water, and the ice does not move.
 //!   The ice has no thickness (`super::energy_balance`, "Limitations").
-//! - With the thermocline (above, "The thermocline"; an option until ticket
-//!   M4-52): the equatorial balance is linear and unbounded, so under strong
-//!   stresses on a small or slow ocean the thermocline reaches the surface
-//!   and beyond (a negative `h`), where `κ(h)` saturates at its largest
-//!   value: in the review of ticket M4-41, on seven extreme planets of the
-//!   v1 range with both options (1,000 cells, seed 1), from −216 m to
+//! - With the thermocline (above, "The thermocline"; the Climate stage's
+//!   since ticket M4-52): the equatorial balance is linear and unbounded, so
+//!   under strong stresses on a small or slow ocean the thermocline reaches
+//!   the surface and beyond (a negative `h`), where `κ(h)` saturates at its
+//!   largest value: in the review of ticket M4-41, on seven extreme planets
+//!   of the v1 range with both options (1,000 cells, seed 1), from −216 m to
 //!   +362 m on a planet under 2,500 W/m² with 10 bar and down to −26 m on
-//!   the smallest (`g` = 1.3 m/s², 8-hour days, `c` = 0.63 m/s), every loop
-//!   settling and every value finite (ticket M4-52 takes the bounds
-//!   planets). Where the mixed layer is colder than `T_ref,i` the upwelled
-//!   water warms it (in the review, on the calibration world, 1.3 % of the
-//!   upwelled volume, about 3 TW of warming against 2.7 PW of cooling). The thermocline is one
+//!   the smallest (`g` = 1.3 m/s², 8-hour days, `c` = 0.63 m/s); in the scan
+//!   of the Climate stage of ticket M4-52 (the 135 planets of the bounds
+//!   tests at seeds 1 to 3, 1,000 cells, the last year's thermocline of
+//!   each loop) from −2,199 m to +2,126 m (corner 112 at seed 1: 1,500 km,
+//!   8-hour days, a 90-day year, 2,500 W/m², the most water, 10 bar), and
+//!   42 of the 381 planets with an equatorial ocean have it above the
+//!   surface somewhere (Earth's world of seed 3 on those cells down to
+//!   0.5 m). Where the mixed layer is colder than `T_ref,i` the upwelled
+//!   water warms it, which a stratified ocean would not do: on the
+//!   calibration world 1.2 % of the upwelled volume, 2.3 TW of warming
+//!   against 2.65 PW of cooling (ticket M4-52; 1.3 %, about 3 TW, in the
+//!   review of ticket M4-41), none on Earth's 10,000 and 1,000 cells, but up
+//!   to 43 % of the upwelled volume on the hot water worlds of 10 bar and a
+//!   10-year orbit (corners 122, 124 and 126, `T_th` 398–410 K above
+//!   their cooler coupled equator) and as much warming as cooling on corner
+//!   88 at seed 3 (1.7 × 10¹⁴ W each); every value stays finite (follow-up
+//!   M4-53 for both). The thermocline is one
 //!   reduced-gravity layer in a band of the Rossby radius: no off-equatorial
 //!   Sverdrup depth, no seasonal adjustment (the annual stress), no Kelvin or
 //!   Rossby waves, and `T_th` one temperature for the planet.
@@ -1221,9 +1294,9 @@ pub struct SeaSurfaceParams {
     /// equatorial thermocline that follows the zonal stress along the
     /// equator (module documentation, "The thermocline"; ticket M4-41;
     /// [`SeaSurfaceModel::with_thermocline`]); it needs
-    /// `ekman_overturning`. False in [`earth`](Self::earth) and
-    /// [`single_layer`](Self::single_layer) until the Climate stage takes it
-    /// (ticket M4-52).
+    /// `ekman_overturning`. True in [`earth`](Self::earth), the Climate
+    /// stage's since ticket M4-52; false in
+    /// [`single_layer`](Self::single_layer).
     pub thermocline: bool,
     /// `H`, the mean depth of the equatorial thermocline (m; "The
     /// thermocline"):
@@ -1309,26 +1382,29 @@ impl SeaSurfaceParams {
     /// which the sea is under full ice (ticket M4-28).
     pub const FREEZING_TEMPERATURE_K: f64 = EnergyBalanceParams::SEA_WATER_FREEZING_TEMPERATURE_K;
 
-    /// Earth's `A` (W/m²) for the energy balance with currents: 203.0,
-    /// fitted with the Ekman overturning (module documentation,
-    /// "Calibration"; ticket M4-40, taken by the Climate stage in ticket
+    /// Earth's `A` (W/m²) for the energy balance with currents: 203.2,
+    /// fitted with the equatorial easterly and the thermocline (module
+    /// documentation, "Calibration"; ticket M4-52; 203.0 with the Ekman
+    /// overturning alone, ticket M4-40, taken by the Climate stage in ticket
     /// M4-49; 203.4 with the mixed layer and the coastal upwelling, ticket
     /// M4-37; 203.0 with the single layer, fitted with the sea's ramp from
     /// its freezing point and the winter inversion of ticket M4-28, 204.1
     /// with the sea ice of ticket M4-11 before them, 202.8 with the zenith
     /// angle law of the albedo before that, 202.6 with the `P₂` form); the
     /// energy balance alone has 202.8.
-    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 203.0;
+    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 203.2;
 
-    /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.400,
-    /// fitted with the Ekman overturning, whose ocean carries part of the
-    /// heat that `D` stood for (module documentation, "Calibration"; ticket
-    /// M4-40, taken by the Climate stage in ticket M4-49; 0.561 with the
+    /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.455,
+    /// fitted with the equatorial easterly and the thermocline, whose warmer
+    /// equator's ocean carries less of the heat that `D` stood for (module
+    /// documentation, "Calibration"; ticket M4-52; 0.400 with the Ekman
+    /// overturning alone, ticket M4-40, taken by the Climate stage in ticket
+    /// M4-49; 0.561 with the
     /// mixed layer and the coastal upwelling, ticket M4-37; 0.549 with the
     /// single layer of ticket M4-28, 0.486 with the sea ice of ticket M4-11
     /// before it, 0.502 with the zenith angle law before that, 0.508 with
     /// the `P₂` form); the energy balance alone has 0.612.
-    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.400;
+    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.455;
 
     /// `γ` (W m⁻² K⁻¹) of the two layers (module documentation, "The mixed
     /// layer"): 23.4, the coefficient of the ocean's equation `λ_so` of
@@ -1342,13 +1418,16 @@ impl SeaSurfaceParams {
 
     /// The parameters (the same for every planet), with the mixed layer
     /// under the air, `γ` =
-    /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K), and the
-    /// Ekman overturning of ticket M4-36 with its friction of the grid: the
-    /// sea surface of the Climate stage (module documentation, "The mixed
-    /// layer" and "The Ekman overturning"; the mixed layer since ticket
+    /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K), the
+    /// Ekman overturning of ticket M4-36 with its friction of the grid and
+    /// the equatorial thermocline of ticket M4-41: the sea surface of the
+    /// Climate stage (module documentation, "The mixed layer", "The Ekman
+    /// overturning" and "The thermocline"; the mixed layer since ticket
     /// M4-37, the single layer before it; the overturning since ticket
     /// M4-49, the coastal upwelling of ticket M4-05 before it, which
-    /// `ekman_overturning: false` gives).
+    /// `ekman_overturning: false` with `thermocline: false` gives; the
+    /// thermocline since ticket M4-52, which `thermocline: false` leaves
+    /// out).
     pub fn earth() -> Self {
         Self {
             upwelling_contrast: Self::UPWELLING_CONTRAST,
@@ -1359,7 +1438,7 @@ impl SeaSurfaceParams {
             air_sea_coupling_w_m2_k: Self::AIR_SEA_COUPLING_W_M2_K,
             ekman_overturning: true,
             ekman_layer_spacings: Self::EKMAN_LAYER_SPACINGS,
-            thermocline: false,
+            thermocline: true,
             thermocline_depth_m: Self::THERMOCLINE_DEPTH_M,
             thermocline_stratification: Self::THERMOCLINE_STRATIFICATION,
             thermocline_entrainment_depth_m: Self::THERMOCLINE_ENTRAINMENT_DEPTH_M,
@@ -1371,14 +1450,16 @@ impl SeaSurfaceParams {
     /// [`earth`](Self::earth) with the single layer of tickets M4-05 to
     /// M4-34, one temperature per cell, and its coastal upwelling (ticket
     /// M4-05): the limit `γ = ∞` of the mixed layer (module documentation,
-    /// "The mixed layer") without the Ekman overturning, for tests and
-    /// comparisons. It takes the same [`energy_balance`](Self::energy_balance),
-    /// whose `A` and `D⊕` are fitted with the mixed layer and the
-    /// overturning (tickets M4-37 and M4-49).
+    /// "The mixed layer") without the Ekman overturning, and so without the
+    /// thermocline, for tests and comparisons. It takes the same
+    /// [`energy_balance`](Self::energy_balance), whose `A` and `D⊕` are
+    /// fitted with the mixed layer, the overturning and the thermocline
+    /// (tickets M4-37, M4-49 and M4-52).
     pub fn single_layer() -> Self {
         Self {
             air_sea_coupling_w_m2_k: f64::INFINITY,
             ekman_overturning: false,
+            thermocline: false,
             ..Self::earth()
         }
     }
@@ -1953,8 +2034,12 @@ impl SeaSurfaceModel {
     /// where `params` asks for it, of
     /// [`with_overturning`](Self::with_overturning) with their Ekman fluxes
     /// ([`ekman_flux_m3_s`]), on the planet of `ocean` (its radius, rotation
-    /// and sea water): the model of the coupled loop
-    /// ([`super::coupling`]) and of [`monthly_sea_surface_temperature`].
+    /// and sea water): [`from_stress_with_deep_water`](Self::from_stress_with_deep_water)
+    /// with the deep water at `T_fz`, and so, where `params` asks for the
+    /// thermocline, with its water at `T_fz` too (`T_th = T_d`). The coupled
+    /// loop ([`super::coupling`]) and [`monthly_sea_surface_temperature`]
+    /// take [`from_stress_with_waters`](Self::from_stress_with_waters) with
+    /// their own waters since ticket M4-52.
     ///
     /// # Panics
     ///
@@ -3757,14 +3842,16 @@ pub struct SeaSurface {
 /// ([`monthly_wind_stress`]) of the circulation `circulation` (ticket M4-03)
 /// over the sea-level temperatures of `temperature` (ticket M4-02, from
 /// which the winds and currents were computed), with the sea surface of
-/// [`SeaSurfaceParams::earth`] ([`SeaSurfaceModel::from_stress`], the deep
-/// water at `T_fz`);
+/// [`SeaSurfaceParams::earth`] ([`SeaSurfaceModel::from_stress_with_waters`]
+/// with the waters of [`standalone_waters_k`]: the deep water at `T_fz` and,
+/// since ticket M4-52, the thermocline's water of the warmest water of
+/// `temperature`);
 /// run to its periodic state ([`SeaSurfaceModel::periodic_state`]).
 ///
 /// # Panics
 ///
-/// As [`EnergyBalance::new`], [`monthly_wind_stress`] and
-/// [`SeaSurfaceModel::from_stress`].
+/// As [`EnergyBalance::new`], [`monthly_wind_stress`],
+/// [`standalone_waters_k`] and [`SeaSurfaceModel::from_stress_with_waters`].
 pub fn monthly_sea_surface_temperature(
     params: &PlanetParams,
     grid: &SphereGrid,
@@ -3786,13 +3873,15 @@ pub fn monthly_sea_surface_temperature(
     let ocean_params = OceanParams::for_planet(params);
     let sea = SeaSurfaceParams::earth();
     let stress = monthly_wind_stress(&ocean_params, circulation, &temperature.sea_level_k);
-    let model = SeaSurfaceModel::from_stress(
+    let waters = standalone_waters_k(&sea, &ocean, &temperature.sea_level_k);
+    let model = SeaSurfaceModel::from_stress_with_waters(
         balance,
         &sea,
         &ocean_params,
         grid,
         &currents.transport_m3_s,
         &stress,
+        waters,
     );
     let upwelling_m3_s = model.upwelling_m3_s().clone();
     let temperature = model.periodic_state(&monthly_insolation(params, grid));
@@ -3801,6 +3890,39 @@ pub fn monthly_sea_surface_temperature(
         ocean,
         upwelling_m3_s,
     }
+}
+
+/// The waters `(T_d, T_th)` (K) of the sea surface alone on the winds and
+/// currents of the periodic state of the energy balance whose monthly mean
+/// sea-level temperatures are `sea_level_k` (K, each month and cell), with
+/// the ocean cells `ocean` ([`monthly_sea_surface_temperature`]; ticket
+/// M4-52): the deep water at `T_fz` and, where `params` asks for the
+/// thermocline, its water made of the warmest water of that state,
+/// [`thermocline_water_temperature_k`] of `T_fz` and
+/// [`warmest_water_temperature_k`] (module documentation, "The
+/// thermocline"), as the coupled loop's first year takes them where that
+/// state's coldest annual-mean water is at `T_fz`, as on Earth
+/// ([`super::coupling`], "The loop"); `T_th = T_fz` without the
+/// thermocline.
+///
+/// # Panics
+///
+/// As [`warmest_water_temperature_k`]: if `ocean` or a month does not hold
+/// one value per cell.
+pub fn standalone_waters_k(
+    params: &SeaSurfaceParams,
+    ocean: &[bool],
+    sea_level_k: &[Vec<f64>; MONTHS],
+) -> (f64, f64) {
+    let freezing = params.freezing_temperature_k;
+    if !params.thermocline {
+        return (freezing, freezing);
+    }
+    let warmest = warmest_water_temperature_k(params, ocean, sea_level_k);
+    (
+        freezing,
+        thermocline_water_temperature_k(params, freezing, warmest),
+    )
 }
 
 mod overturning;

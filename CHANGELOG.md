@@ -706,7 +706,8 @@ section: every change after which an existing seed produces a different world
   the hot, fast water worlds of the bounds tests (M4-40) and M4-48 made
   Earth's loop settle on finer grids (M4-43's finding), and the warm pool
   needs the equatorial easterlies of M4-41.
-- The warm pool, two options off in the Climate stage until M4-52 (M4-41):
+- The warm pool, two options off in the Climate stage until M4-52 (M4-41;
+  the stage's since M4-52, below):
   the circulation's equatorial easterly
   (`CirculationParams::equatorial_easterly_width_rad`,
   `with_equatorial_easterly`; `circulation`, "The equatorial easterly"),
@@ -1590,6 +1591,44 @@ section: every change after which an existing seed produces a different world
   45°, orbit 0 at obliquity 0°; the overturning; follow-up M4-51); the
   CLI's warnings test takes orbit 0 at obliquity 0°, whose loop does not
   settle.
+- M4-52: the Climate stage takes the warm pool of M4-41:
+  `CirculationParams::for_planet` has the equatorial easterly (Earth's
+  half-width 5°) and `SeaSurfaceParams::earth()` the equatorial thermocline;
+  `single_layer()` and the model without the overturning have no
+  thermocline. `A`, `D` and the gust speed are fitted again on the coupled
+  state (`EARTH_OLR_AT_FREEZING_W_M2` 203.0 → 203.2 W/m²,
+  `EARTH_DIFFUSION_W_M2_K` 0.400 → 0.455 W m⁻² K⁻¹,
+  `MoistureParams::GUST_SPEED_M_S` 1.5 → 0.5 m/s): Earth's world of 40,000
+  cells gives 288.023 K, `P₂` −27.984 K, every 10° band within 4.45 K,
+  1.097 m/yr and 23.8 kg/m² (1.133 m/yr at 1.5 m/s). The equator of its
+  large ocean is 29.18 °C in its western third and 23.36 °C in its eastern
+  (24.79 and 22.60 °C before; the Pacific's warm pool about 29–30 °C, its
+  cold tongue about 24–25 °C), its coldest equatorial water 17.61 °C
+  instead of 11.05 °C, under an easterly along the whole equator (−3.19
+  and −4.29 m/s in the western and eastern thirds); its ocean carries 1.35,
+  1.35 and 1.26 PW northwards at 10–20° N (1.73–1.90 PW before), and the
+  tests' bound on it is lowered from 1.3 to 1.2 PW (the owner's decision);
+  the rain returns to the equator from the bands at 10–20°. Earth's loop
+  settles in 25 years on 40,000 cells, 20 on 10,000 and 27 on 160,000,
+  accelerated from its stall in years 20 and 14 on the first two. The sea
+  surface alone (`monthly_sea_surface_temperature`, new
+  `standalone_waters_k`) takes the thermocline's water of its energy
+  balance's state, as the coupled loop's first year does; the moisture of
+  the energy balance's winds over it rains 1.114 m/yr, and that test's
+  bound is raised to 1.15 m/yr (the owner's decision). Every planet of
+  the bounds tests settles at seed 3; at seeds 1 and 2 two hot water worlds
+  of 10 bar and 8-hour days are chaotic under the easterly and not periodic
+  after 100 years (corner 112 at seed 1, corner 123 at seed 2), and the
+  thermocline's depth spans −2,199 to +2,126 m on the bounds planets, its
+  water warming a colder mixed layer on hot water worlds (follow-up
+  M4-53). Off the box, of M4-38's 864 planets 35 coupled loops do not
+  settle (34 before); the CLI's warnings test takes corner 48 at obliquity
+  45° and e = 0.3, orbit 0 at obliquity 0° now settling. The tests of the
+  coupled loop's and the overturning's machinery run on the models of
+  M4-49 (`test_worlds::m4_49_coupled_run`; `coupled_run_with` takes the
+  energy balance's parameters too), their values unchanged. The stage takes
+  0.86, 0.88 and 0.82 times as long as before on 10,000, 40,000 and
+  160,000 cells (fewer years).
 
 ### Removed
 
@@ -1740,6 +1779,16 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-52: every world's climate changes: the Climate stage's circulation
+  has the equatorial easterly and its sea surface the equatorial
+  thermocline, with `A`, `D` and the gust speed fitted again (Changed). The
+  golden values of the circulation of the energy balance's temperatures,
+  the currents of its winds, the sea surface, the moisture, the coupled
+  loop on the mixed layer, the Climate stage's 30 fields and the CLI's
+  world's 30 climate fields are recorded again; the energy balance, the
+  unsmoothed circulation without the easterly, the relaxed loop and the
+  hottest orbit (the machinery's tests on M4-49's models), the 16 other
+  fields of the CLI's world, its sea level and its erosion are unchanged.
 - M4-49: every world's climate changes: the Climate stage's sea surface
   takes the Ekman overturning and `A` and `D` are fitted again (Changed).
   The golden values of the sea surface (merged with the overturning's of

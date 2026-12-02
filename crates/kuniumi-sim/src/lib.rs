@@ -679,6 +679,29 @@ mod tests {
     /// 60°) all settle, 28 loops in all newly settle; corner 16's energy
     /// balance does not settle in 25 of its runs, as before (follow-up
     /// M4-51).
+    ///
+    /// The equatorial easterly and the thermocline of ticket M4-52 in the
+    /// Climate stage (with `A`, `D` and the gust speed fitted again) keep
+    /// every list empty: the bounds tests at seed 3 in release and debug
+    /// builds, and a scratch scan of the stage's models of the 135 planets
+    /// at seeds 1 to 3, in which every model of every planet at seed 3
+    /// settles with every value finite and no warning, the slowest corner
+    /// 114 (1,500 km, the gravity of the largest bulk density, 8-hour days,
+    /// a 90-day year, 2,500 W/m², the most water, 10 bar) in 83 years. At
+    /// seeds 1 and 2 two coupled loops are not periodic after 100 years,
+    /// chaotic under the easterly: corner 112 (corner 114's gravity of the
+    /// smallest bulk density) at seed 1, 0.561 K in its last year, and
+    /// corner 123 (13,000 km, the gravity of the largest bulk density,
+    /// 8-hour days, a 10-year orbit, 2,500 W/m², the most water, 10 bar) at
+    /// seed 2, 0.083 K (follow-up M4-53); the coupled loops take 1,455, 1,484
+    /// and 1,412 years summed (with those two), every moisture within 7
+    /// years, Earth 16, 15 and 17. Off the box, of the 864 planets of ticket
+    /// M4-38's scan 37 warn, as before: 35 coupled loops are not periodic
+    /// after 100 years (34), 9 newly unsettled (6 of corner 16's, corner 48
+    /// at obliquity 45° and e = 0.3 at seeds 4 and 7, orbit 0 at obliquity
+    /// 0° at seed 5) and 8 newly settled (4 of corner 16's, corner 48 at 45°
+    /// at seeds 4 at e = 0.0167 and 6, orbit 0 at 0° at seeds 4 and 6, the
+    /// CLI's warnings planet before).
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's
@@ -861,7 +884,10 @@ mod tests {
     /// 17, 48, 49, 80 and 81 relax and 96 takes 89 years; with the Ekman
     /// overturning of ticket M4-49 16, 49, 80, 112 and 113 relax and 48 and
     /// 96 are accelerated from their stall, settling in 33 and 16 years, 79
-    /// and 18 without it, a scratch scan of that ticket) and Earth.
+    /// and 18 without it, a scratch scan of that ticket; with the equatorial
+    /// easterly and the thermocline of ticket M4-52 48, 49, 64, 80, 96, 112
+    /// and 113 relax, from years 6, 10, 13, 9, 6, 4 and 6, the slowest 112 in
+    /// 41 years, that ticket's scratch probe) and Earth.
     fn assert_finite_worlds(keep: impl Fn(Option<u32>) -> bool) {
         let settings = bounds_settings();
         let debug = cfg!(debug_assertions);

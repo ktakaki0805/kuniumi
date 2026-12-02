@@ -64,6 +64,19 @@
 //! level); the deep water alone on orbit 0 (corner 120 takes 95 years); the
 //! stall's guard on the model without the overturning, `coastal`.
 //!
+//! Ticket M4-52 (the Climate stage with the equatorial easterly and the
+//! thermocline of ticket M4-41, `A`, `D` and the gust speed fitted again):
+//! the Earth tests on the stage's loop, measured again; the tests of the
+//! loop's machinery (the relaxation, the digest pause, the kept settled
+//! year, the bounded circulation, the air temperature's drive, the column's
+//! step, the partial years and their swing, the solver fallbacks, the deep
+//! water, the acceleration, the friction of the grid and the stall) on the
+//! models of ticket M4-49, on which their scenarios were measured
+//! (`test_worlds::m4_49_coupled_run`: the overturning without the
+//! thermocline, the circulation without the easterly and that ticket's `A`
+//! and `D`), bit for bit as before with their golden values and mutants; the
+//! stage's models are covered by the bounds tests of `lib.rs`.
+//!
 //! The friction of the grid and the guards (ticket M4-45):
 //! `the_planets_left_settle_with_the_friction_of_the_grid` (criterion 1),
 //! `earth_s_loop_with_the_overturning_keeps_the_freezing_point` (criterion
@@ -97,13 +110,40 @@ use crate::stages::climate::ocean::{OceanParams, monthly_wind_stress, ocean_curr
 use crate::stages::climate::sea_surface::SeaSurfaceParams;
 use crate::stages::climate::test_worlds::{
     Run, coast_means, coastal, earth_10k, earth_coupled_10k, earth_coupled_reference,
-    earth_reference, sea_model, sea_model_with, water,
+    earth_reference, m4_49_coupled_run, m4_49_sea_model, overturning, sea_model, water,
+    without_easterly,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
 /// The heights of the run's world.
 fn heights(run: &Run) -> &[f64] {
     &run.world.field(SURFACE_HEIGHT).expect("heights").values
+}
+
+/// The controls of the Climate stage's loop ([`coupled_sea_surface`]).
+fn stage_control() -> Control {
+    Control {
+        tolerance_k: PERIODIC_TOLERANCE_K,
+        max_years: MAX_YEARS,
+        relaxation: RELAXATION,
+        stabilised: true,
+    }
+}
+
+/// The loop of the machinery tests (ticket M4-52): the planet `params` on
+/// `world` from `start` with the Climate stage's controls and the models of
+/// ticket M4-49 (`test_worlds::m4_49_coupled_run` with `overturning`), the
+/// stage's loop of that ticket, bit for bit.
+fn m4_49_stage_loop(params: &PlanetParams, world: &World, start: &Temperature) -> Coupled {
+    let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    m4_49_coupled_run(
+        params,
+        &world.grid,
+        (h, world.sea_level_m),
+        start,
+        stage_control(),
+        &overturning(),
+    )
 }
 
 /// The annual mean of each cell.
@@ -180,7 +220,9 @@ fn earth_reaches_its_coupled_periodic_state() {
     // (ticket M4-48), within 35 years (the owner's decision in ticket M4-49:
     // what it measures, with a margin; measured 28 years on 40,000 cells and
     // 22 on 10,000, relaxed from years 11 and 12; 56 and 46 without the
-    // stall, ticket M4-43's implementation).
+    // stall, ticket M4-43's implementation). Since the equatorial easterly
+    // and the thermocline of ticket M4-52: 25 and 20 years, relaxed from
+    // years 20 and 14.
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let t = &coupled.sea_surface.temperature;
@@ -249,7 +291,11 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     // overturning's, made again from the returned winds and deep water)
     // 2.6 × 10⁻⁸ and 5.6 × 10⁻⁸ of their largest. (Without the stall, ticket
     // M4-43's implementation: to 10⁻⁵ K in 88 years, 56 to 10⁻³ K,
-    // 5.9 × 10⁻⁴ K away.)
+    // 5.9 × 10⁻⁴ K away.) With the equatorial easterly and the thermocline
+    // of ticket M4-52 (`A`, `D` and the gust speed fitted again), accelerated
+    // from year 20: to 10⁻⁵ K in 38 years (25 to 10⁻³ K), 3.75 × 10⁻⁴ K
+    // away, the air 6.4 × 10⁻⁵ K, the winds 6.3 × 10⁻⁵ m/s, the currents and
+    // the upwelling 5.9 × 10⁻⁸ and 1.3 × 10⁻⁷ of their largest.
     if cfg!(debug_assertions) {
         return;
     }
@@ -307,7 +353,10 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     let stress = monthly_wind_stress(&ocean_params, &coupled.circulation, air);
     // Since the Ekman overturning of ticket M4-49 the upwelling is the
     // positive part of the divergence of the currents' and the Ekman
-    // transports, the model's of the returned deep water.
+    // transports, the model's of the returned deep water. The volumes do not
+    // depend on the waters: with the thermocline (ticket M4-52) this model
+    // takes `T_th = T_d`, not the loop's thermocline water, which only a
+    // comparison of heat would need (`test_worlds::coupled_heat_convergence`).
     let again = SeaSurfaceModel::from_stress_with_deep_water(
         EnergyBalance::new(
             &SeaSurfaceParams::energy_balance(&params),
@@ -406,7 +455,13 @@ fn earth_is_calibrated_with_its_coupled_climate() {
     // fitted again on this state (203.0 W/m² and 0.400 W m⁻² K⁻¹, ticket
     // M4-40's fit) and the gust speed kept: 288.030 K, −27.984 K, 4.70 K,
     // 1.060 m/yr, 24.9 kg/m²; on 10,000 cells 288.074 K and −26.269 K against
-    // 288.332 K and −26.182 K, 0.893 m/yr, 23.4 kg/m².
+    // 288.332 K and −26.182 K, 0.893 m/yr, 23.4 kg/m². Since the equatorial
+    // easterly and the thermocline of ticket M4-52, with A and D fitted again
+    // on this state (203.2 W/m² and 0.455 W m⁻² K⁻¹, the ticket's prototype)
+    // and the gust speed lowered to 0.5 m/s (at 1.5 m/s it rained
+    // 1.133 m/yr): 288.023 K, −27.984 K, 4.45 K, 1.097 m/yr, 23.8 kg/m²; on
+    // 10,000 cells 288.184 K and −25.648 K against 288.332 K and −26.182 K,
+    // 0.905 m/yr, 22.3 kg/m².
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();
@@ -523,9 +578,18 @@ fn earth_s_loop_is_accelerated_from_its_stall() {
     // digit printed (ticket M4-43's implementation). The first relaxed
     // year is exact, as the loop is deterministic. (In debug builds the
     // reference run is the 10,000-cell one.)
-    let reference = if cfg!(debug_assertions) { 12 } else { 11 };
+    //
+    // Since the equatorial easterly and the thermocline of ticket M4-41 in
+    // the Climate stage, with `A`, `D` and the gust speed fitted again
+    // (ticket M4-52), the loop stalls later and is accelerated from year 14
+    // on 10,000 cells (20 years) and from year 20 on 40,000 (25 years);
+    // without the stall (`MUT_NO_STALL` of the ticket's scratch probe) the
+    // 40,000-cell loop is never relaxed and settles in 32 years, to the same
+    // state to every digit printed, and the 10,000-cell loop oscillates and
+    // is relaxed from year 21 (26 years).
+    let reference = if cfg!(debug_assertions) { 14 } else { 20 };
     for (coupled, from) in [
-        (earth_coupled_10k(), 12),
+        (earth_coupled_10k(), 14),
         (earth_coupled_reference(), reference),
     ] {
         let t = &coupled.sea_surface.temperature;
@@ -575,19 +639,16 @@ fn a_loop_that_settled_is_not_undone_by_its_final_extrapolation() {
     let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let start = monthly_temperature(&params, &world.grid, heights, world.sea_level_m);
     let run = |max_years| {
-        coupled_run(
+        m4_49_coupled_run(
             &params,
             &world.grid,
-            heights,
-            world.sea_level_m,
+            (heights, world.sea_level_m),
             &start,
             Control {
-                tolerance_k: PERIODIC_TOLERANCE_K,
                 max_years,
-                relaxation: RELAXATION,
-                stabilised: true,
+                ..stage_control()
             },
-            &SeaSurfaceParams::earth(),
+            &overturning(),
         )
     };
     let cut = run(5);
@@ -664,7 +725,7 @@ fn an_extrapolation_is_not_taken_for_an_oscillation() {
     let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
     let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let start = monthly_temperature(&params, &world.grid, heights, world.sea_level_m);
-    let coupled = coupled_sea_surface(&params, &world.grid, heights, world.sea_level_m, &start);
+    let coupled = m4_49_stage_loop(&params, &world, &start);
     let t = &coupled.sea_surface.temperature;
     println!(
         "{} years, relaxed from {:?}, last change {:e} K",
@@ -726,7 +787,7 @@ fn relaxed_corner_run() -> &'static RelaxedCorner {
         let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
         let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
         let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
-        let coupled = coupled_sea_surface(&params, &world.grid, h, world.sea_level_m, &start);
+        let coupled = m4_49_stage_loop(&params, &world, &start);
         RelaxedCorner {
             params,
             world,
@@ -874,19 +935,11 @@ fn an_oscillating_loop_settles_relaxed() {
         relaxation: RELAXATION,
         stabilised: true,
     };
-    let closer = coupled_run(
-        params,
-        grid,
-        h,
-        z,
-        start,
-        control,
-        &SeaSurfaceParams::earth(),
-    );
+    let closer = m4_49_coupled_run(params, grid, (h, z), start, control, &overturning());
     let difference = largest_change_k(&t.sea_level_k, &closer.sea_surface.temperature.sea_level_k);
     // The winds of the returned air temperatures, which drive the
     // circulation since ticket M4-35.
-    let circulation = CirculationModel::new(&CirculationParams::for_planet(params), grid);
+    let circulation = CirculationModel::new(&without_easterly(params), grid);
     let winds = largest_wind_difference(
         &coupled.circulation,
         &circulation.monthly(&coupled.air_temperature_k),
@@ -908,15 +961,7 @@ fn an_oscillating_loop_settles_relaxed() {
             relaxation: 1.0,
             stabilised: true,
         };
-        let plain = coupled_run(
-            params,
-            grid,
-            h,
-            z,
-            start,
-            control,
-            &SeaSurfaceParams::earth(),
-        );
+        let plain = m4_49_coupled_run(params, grid, (h, z), start, control, &overturning());
         let p = &plain.sea_surface.temperature;
         println!(
             "not relaxed: {} years, last change {:e} K",
@@ -1004,7 +1049,7 @@ fn hottest_orbit_run() -> &'static (World, Coupled) {
         let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
         let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
         let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
-        let coupled = coupled_sea_surface(&params, &world.grid, h, world.sea_level_m, &start);
+        let coupled = m4_49_stage_loop(&params, &world, &start);
         (world, coupled)
     })
 }
@@ -1183,7 +1228,8 @@ fn bounds_corner(corner: u32) -> PlanetParams {
 
 /// The coupled loop of the planet `params` on the 1,000 cells of the bounds
 /// tests (seed 3) with the sea surface's parameters `sea`, from its energy
-/// balance alone.
+/// balance alone: with the circulation and the `A` and `D` of ticket M4-49
+/// (`test_worlds::m4_49_coupled_run`; ticket M4-52).
 fn bounds_loop(params: &PlanetParams, sea: &SeaSurfaceParams) -> Coupled {
     let settings = Settings {
         cells: 1_000,
@@ -1193,18 +1239,12 @@ fn bounds_loop(params: &PlanetParams, sea: &SeaSurfaceParams) -> Coupled {
     let world = crate::generate_through_crust(params, &settings, 3).expect("a partial world");
     let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let start = monthly_temperature(params, &world.grid, h, world.sea_level_m);
-    coupled_run(
+    m4_49_coupled_run(
         params,
         &world.grid,
-        h,
-        world.sea_level_m,
+        (h, world.sea_level_m),
         &start,
-        Control {
-            tolerance_k: PERIODIC_TOLERANCE_K,
-            max_years: MAX_YEARS,
-            relaxation: RELAXATION,
-            stabilised: true,
-        },
+        stage_control(),
         sea,
     )
 }
@@ -1247,7 +1287,7 @@ fn a_frozen_thick_planet_settles_with_the_partial_years() {
     // (the owner's decision in ticket M4-49): without the stall it settles
     // in 18 years, never relaxed, and without the partial years (with the
     // stall) it takes 32 (mutants of ticket M4-49's scratch probe).
-    let coupled = bounds_loop(&bounds_corner(96), &SeaSurfaceParams::earth());
+    let coupled = bounds_loop(&bounds_corner(96), &overturning());
     assert_settled("corner 96", &coupled, 20);
     assert_eq!(coupled.relaxed_from_year, Some(6));
 }
@@ -1275,7 +1315,7 @@ fn a_flipping_frozen_sea_settles_without_its_partial_years() {
     };
     assert_eq!(params.validate(), Ok(()));
     for (name, sea) in [
-        ("two layers", SeaSurfaceParams::earth()),
+        ("two layers", overturning()),
         ("single layer", SeaSurfaceParams::single_layer()),
     ] {
         let coupled = bounds_loop(&params, &sea);
@@ -1302,7 +1342,7 @@ fn a_thick_atmosphere_steps_on_its_column() {
     // from year 5). The sea surface alone with the winds of its energy
     // balance settles too (measured 11 years).
     let params = bounds_corner(112);
-    let two = bounds_loop(&params, &SeaSurfaceParams::earth());
+    let two = bounds_loop(&params, &overturning());
     let years = assert_settled("corner 112, two layers", &two, 40);
     assert!(years >= 2);
     let settings = Settings {
@@ -1313,13 +1353,7 @@ fn a_thick_atmosphere_steps_on_its_column() {
     let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
     let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
-    let model = sea_model_with(
-        &params,
-        &world.grid,
-        (h, world.sea_level_m),
-        &start,
-        &SeaSurfaceParams::earth(),
-    );
+    let model = m4_49_sea_model(&params, &world.grid, (h, world.sea_level_m), &start);
     let alone = model.periodic_state(&monthly_insolation(&params, &world.grid));
     println!(
         "corner 112's sea surface alone: {} years, last change {:e} K",
@@ -1363,7 +1397,7 @@ fn hot_thick_planets_settle_with_the_air_temperature() {
     // corner 112 at seed 3 the same change with the sea surface's, ticket
     // M4-49's scratch probe). Corner 112's 38 years leave 2 of the 40 of
     // M4-35's bound, which ticket M4-49 keeps.
-    let sea = SeaSurfaceParams::earth();
+    let sea = overturning();
     for (name, params) in [
         ("corner 112", bounds_corner(112)),
         ("corner 114", bounds_corner(114)),
@@ -1425,13 +1459,20 @@ fn earth_s_coupled_loop_on_the_mixed_layer() {
     // 288.310 K, `P₂` −28.544 K, the worst 10° band 4.67 K from North &
     // Coakley's fit). The air is up to 18.8 K from its sea in a month
     // (along the upwelling coasts; 18.4 K since ticket M4-37, 12.5 K on
-    // 10,000 cells; 20.2 K and 12.5 K since ticket M4-49).
+    // 10,000 cells; 20.2 K and 12.5 K since ticket M4-49). Since the
+    // equatorial easterly and the thermocline of ticket M4-52, with `A` and
+    // `D` fitted again: 25 and 20 years, relaxed from years 20 and 14 (the
+    // stall's, `earth_s_loop_is_accelerated_from_its_stall`); the winds
+    // 6.3 × 10⁻⁵ and 4.8 × 10⁻⁵ m/s from the returned ones; the fronts −2.39,
+    // −3.65, +2.46 and +5.38 K on 40,000 cells and −2.17, −3.09, +3.00 and
+    // +8.24 K on 10,000; 288.023 K, −27.984 K, 4.45 K; the air up to 16.05 K
+    // and 12.40 K from its sea.
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();
     let grid = &run.world.grid;
     assert_settled("Earth, two layers", coupled, 40);
-    let stalled = if cfg!(debug_assertions) { 12 } else { 11 };
+    let stalled = if cfg!(debug_assertions) { 14 } else { 20 };
     assert_eq!(coupled.relaxed_from_year, Some(stalled));
     let t = &coupled.sea_surface.temperature;
     let ocean = &coupled.sea_surface.ocean;
@@ -1520,7 +1561,11 @@ fn golden_fingerprint_of_the_coupled_mixed_layer() {
 /// world-breaking; was 0x59F5_9DA0_437B_7264; 0xCB76_094D_8497_78BA in ticket
 /// M4-43's implementation, 46 years without the stall) after the other tests
 /// passed and the maps of out/M4-49 were viewed (22 years).
-const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x54B3_2149_AEFB_0CAF;
+/// Recorded again in ticket M4-52 (the Climate stage's loop with the
+/// equatorial easterly and the thermocline, and `A` and `D` fitted again;
+/// world-breaking; was 0x54B3_2149_AEFB_0CAF) after the other tests passed
+/// and the maps of out/M4-52 were viewed (20 years).
+const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x58FC_1C65_C137_F2EF;
 
 // ---------------------------------------------------------------------------
 // The sea surface's solver fallbacks (ticket M4-42).
@@ -1548,13 +1593,7 @@ fn overturning_corner_run(corner: u32, seed: u64, max_years: u32) -> Coupled {
 /// ticket M4-45, and with the deep water and the acceleration of ticket
 /// M4-44 where `stabilised`.
 fn overturning_run(params: &PlanetParams, seed: u64, max_years: u32, stabilised: bool) -> Coupled {
-    overturning_run_with(
-        params,
-        seed,
-        max_years,
-        stabilised,
-        &SeaSurfaceParams::earth(),
-    )
+    overturning_run_with(params, seed, max_years, stabilised, &overturning())
 }
 
 /// The sea surface's parameters with the overturning and the Ekman
@@ -1563,7 +1602,7 @@ fn without_friction() -> SeaSurfaceParams {
     SeaSurfaceParams {
         ekman_overturning: true,
         ekman_layer_spacings: 0.0,
-        ..SeaSurfaceParams::earth()
+        ..overturning()
     }
 }
 
@@ -1586,7 +1625,8 @@ fn overturning_run_with(
 
 /// [`overturning_run_with`] on `cells` cells with the relaxation
 /// `relaxation` (`β`; 1 never relaxes, so that the loop is neither relaxed
-/// nor accelerated).
+/// nor accelerated), with the circulation and the `A` and `D` of ticket
+/// M4-49 (`test_worlds::m4_49_coupled_run`; ticket M4-52).
 fn overturning_run_on(
     params: &PlanetParams,
     cells: u32,
@@ -1609,11 +1649,10 @@ fn overturning_run_on(
         relaxation,
         stabilised,
     };
-    coupled_run(
+    m4_49_coupled_run(
         &params,
         &world.grid,
-        h,
-        world.sea_level_m,
+        (h, world.sea_level_m),
         &start,
         control,
         sea,
@@ -1867,7 +1906,7 @@ fn the_hot_water_worlds_settle_with_their_deep_water() {
         assert!(c.deep_water_k > freezing + 50.0);
         return;
     }
-    let model = SeaSurfaceParams::earth();
+    let model = overturning();
     for corner in [112, 113, 114, 115, 120, 122, 48, 50] {
         let c = overturning_run_with(&bounds_corner(corner), 3, MAX_YEARS, true, &model);
         let years = assert_settled(&format!("corner {corner}"), &c, 70);
@@ -1938,7 +1977,7 @@ fn the_planets_left_settle_with_the_friction_of_the_grid() {
         let range = check_finite(&c, (150.0, 650.0));
         let years = assert_settled(&format!("corner {corner} at seed {seed}"), &c, MAX_YEARS);
         let means_deep_k = deep_water_temperature_k(
-            &SeaSurfaceParams::earth(),
+            &overturning(),
             &c.sea_surface.ocean,
             &c.sea_surface.temperature.sea_level_k,
         );
@@ -2001,7 +2040,7 @@ fn a_stalled_earth_loop_is_accelerated() {
     if cfg!(debug_assertions) {
         return;
     }
-    let sea = SeaSurfaceParams::earth();
+    let sea = overturning();
     let c = overturning_run_on(
         &PlanetParams::earth(),
         10_000,

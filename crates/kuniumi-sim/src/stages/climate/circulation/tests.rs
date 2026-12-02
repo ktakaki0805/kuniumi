@@ -61,6 +61,17 @@ fn assert_near(actual: f64, expected: f64, tolerance: f64, what: &str) {
     );
 }
 
+/// Earth's parameters without the equatorial easterly (ticket M4-41), which
+/// [`CirculationParams::earth`] has since ticket M4-52: the balance of the
+/// belts and the thermal anomaly alone, whose closed forms and golden values
+/// these tests check.
+fn balance_only() -> CirculationParams {
+    CirculationParams {
+        equatorial_easterly_width_rad: 0.0,
+        ..CirculationParams::earth()
+    }
+}
+
 /// Asserts that `actual` and `expected` are the same double, bit for bit.
 fn assert_same(actual: f64, expected: f64) {
     assert_eq!(
@@ -754,7 +765,7 @@ fn earth_winds_cross_the_isobars_by_20_to_30_degrees_in_the_midlatitudes() {
 /// thermal equator expected within 0.05° of `equator_deg`; returns the
 /// month.
 fn check_belt_winds(grid: &SphereGrid, t: &[f64], equator_deg: f64) -> CirculationMonth {
-    let params = CirculationParams::earth();
+    let params = balance_only();
     let model = CirculationModel::new(&params, grid);
     let month = model.month(t);
     let equator = month.thermal_equator_rad;
@@ -1294,7 +1305,7 @@ fn a_month_beyond_the_bound_has_the_belts_winds() {
         .map(|p| 700.0 + 13_300.0 * p.x * p.x)
         .collect();
     let uniform = vec![647.096; grid.len()];
-    let model = CirculationModel::new(&CirculationParams::earth(), grid);
+    let model = CirculationModel::new(&balance_only(), grid);
     let belts = check_belt_winds(grid, &uniform, 0.0);
     assert_same_month(&model.month(&hot), &belts, "beyond the bound");
 }
@@ -1462,11 +1473,13 @@ fn the_smoothing_keeps_the_mean_and_the_constants() {
 fn a_zero_length_skips_the_smoothing() {
     // With ℓ = 0 the model skips the smoothing: the circulation of ticket
     // M4-03 (as of ticket M4-15), whose golden fingerprint it kept, but
-    // with the thermal equator of ticket M4-21 (the warm centre).
+    // with the thermal equator of ticket M4-21 (the warm centre); without
+    // the equatorial easterly of ticket M4-41, which `for_planet` has since
+    // ticket M4-52.
     let run = earth_10k();
     let params = CirculationParams {
         smoothing_length_m: 0.0,
-        ..CirculationParams::for_planet(&PlanetParams::earth())
+        ..balance_only()
     };
     let c = CirculationModel::new(&params, &run.world.grid).monthly(&run.temperature.sea_level_k);
     let fingerprint = circulation_fingerprint(&c);
@@ -1538,25 +1551,25 @@ const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x7AA0_8692_111C_7FF1;
 #[test]
 fn the_equatorial_easterly_s_width() {
     // `L = min(φ_H, π/2) / 6`: Earth 5°, an 8-hour day 30°/√3 / 6 = 2.89°,
-    // a 240-hour day (its cell to the pole) 15°; off in `for_planet`.
+    // a 240-hour day (its cell to the pole) 15°; in `for_planet` since
+    // ticket M4-52 (off before), so that `with_equatorial_easterly` leaves
+    // its parameters as they are.
     let earth = CirculationParams::earth();
-    assert_same(earth.equatorial_easterly_width_rad, 0.0);
     assert_near(
-        earth
-            .with_equatorial_easterly()
-            .equatorial_easterly_width_rad,
+        earth.equatorial_easterly_width_rad,
         5.0 * DEG,
         1e-15,
         "Earth",
     );
+    assert_eq!(earth.with_equatorial_easterly(), earth);
+    assert_eq!(balance_only().with_equatorial_easterly(), earth);
     let fast = CirculationParams::for_planet(&PlanetParams {
         rotation_period_s: PlanetParams::MIN_ROTATION_PERIOD_S,
         ..PlanetParams::earth()
     });
     let fast_width = 30.0 * DEG / (EARTH_DAY_S / PlanetParams::MIN_ROTATION_PERIOD_S).sqrt() / 6.0;
     assert_near(
-        fast.with_equatorial_easterly()
-            .equatorial_easterly_width_rad,
+        fast.equatorial_easterly_width_rad,
         fast_width,
         1e-15,
         "8 hours",
@@ -1567,8 +1580,7 @@ fn the_equatorial_easterly_s_width() {
     });
     assert!(slow.hadley_edge_rad > FRAC_PI_2);
     assert_near(
-        slow.with_equatorial_easterly()
-            .equatorial_easterly_width_rad,
+        slow.equatorial_easterly_width_rad,
         15.0 * DEG,
         1e-15,
         "240 hours",
@@ -1615,8 +1627,8 @@ fn the_equatorial_easterly_carries_the_trades() {
     // −2.6 m/s in the coupled state's annual mean).
     let run = earth_10k();
     let grid = &run.world.grid;
-    let params = CirculationParams::earth();
-    let with = params.with_equatorial_easterly();
+    let params = balance_only();
+    let with = CirculationParams::earth();
     let (plain, easterly) = (
         CirculationModel::new(&params, grid),
         CirculationModel::new(&with, grid),
@@ -1715,4 +1727,8 @@ fn golden_fingerprint_of_earth_circulation() {
 /// final extrapolation's second try above a ninth of the tolerance;
 /// world-breaking; was 0x1DFA_06AC_3F02_0151) after the other tests passed and the
 /// images of out/M4-34 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x4F64_D55F_84DD_A2CE;
+/// Recorded again in ticket M4-52 (the equatorial easterly of ticket M4-41
+/// in `CirculationParams::for_planet`; world-breaking; was
+/// 0x4F64_D55F_84DD_A2CE) after the other tests passed and the maps of
+/// out/M4-52 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x1AC3_6403_AD93_3560;

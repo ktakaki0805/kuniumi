@@ -170,19 +170,21 @@ fn the_parameters_of_the_mixed_layer() {
         SeaSurfaceParams::AIR_SEA_COUPLING_W_M2_K.to_bits(),
         23.4_f64.to_bits()
     );
-    // The Climate stage's sea surface has the two layers (ticket M4-37) and
-    // the Ekman overturning (ticket M4-49); the single layer is the limit
-    // γ = ∞ of the same parameters with the coastal upwelling of ticket
-    // M4-05, the stage's sea surface before ticket M4-49.
+    // The Climate stage's sea surface has the two layers (ticket M4-37), the
+    // Ekman overturning (ticket M4-49) and the thermocline (ticket M4-52);
+    // the single layer is the limit γ = ∞ of the same parameters with the
+    // coastal upwelling of ticket M4-05, the stage's sea surface before
+    // ticket M4-49, without the overturning and so without the thermocline.
     let earth = SeaSurfaceParams::earth();
     assert_eq!(earth.air_sea_coupling_w_m2_k.to_bits(), 23.4_f64.to_bits());
-    assert!(earth.has_mixed_layer() && earth.ekman_overturning);
+    assert!(earth.has_mixed_layer() && earth.ekman_overturning && earth.thermocline);
     let single = SeaSurfaceParams::single_layer();
     assert!(single.air_sea_coupling_w_m2_k.is_infinite() && !single.has_mixed_layer());
     assert_eq!(
         SeaSurfaceParams {
             air_sea_coupling_w_m2_k: f64::INFINITY,
             ekman_overturning: false,
+            thermocline: false,
             ..earth
         },
         single
@@ -1423,6 +1425,10 @@ fn earth_with_a_mixed_layer_swings_with_the_seasons() {
     // overturning of ticket M4-49, with `A` and `D` fitted again: 4.65, 5.17,
     // 6.53, 6.19 and 3.63 on 40,000 cells, 6.90 and 6.38 on 10,000; the
     // frozen ocean 39.28 K (the single layer 46.19 K), 35.61 K on 10,000.
+    // Since the equatorial easterly and the thermocline of ticket M4-52, with
+    // `A` and `D` fitted again: 4.60, 4.67, 6.01, 5.72 and 3.92 on 40,000
+    // cells, 6.19 and 5.76 on 10,000; the frozen ocean 36.42 K (the single
+    // layer 41.08 K), 32.52 K (37.67 K) on 10,000.
     // Since ticket M4-37 the shared run of the sea surface
     // (`test_worlds::earth_sea_reference`) has the mixed layer, and the
     // single layer is `earth_single_sea_reference`.

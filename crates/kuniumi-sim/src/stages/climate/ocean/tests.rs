@@ -1555,4 +1555,8 @@ fn golden_fingerprint_of_earth_currents() {
 /// final extrapolation's second try above a ninth of the tolerance;
 /// world-breaking; was 0x6873_1530_8BC6_56B5) after the other tests passed and the
 /// images of out/M4-34 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xF211_2FD7_849F_0CD2;
+/// Recorded again in ticket M4-52 (the currents of the circulation with the
+/// equatorial easterly of ticket M4-41; world-breaking; was
+/// 0xF211_2FD7_849F_0CD2) after the other tests passed and the maps of
+/// out/M4-52 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0xA8E3_1EB7_2FD0_9DCD;

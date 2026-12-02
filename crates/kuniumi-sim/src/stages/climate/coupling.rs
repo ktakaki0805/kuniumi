@@ -17,9 +17,9 @@
 //!
 //! 1. the monthly circulation ([`CirculationModel::monthly`], ticket M4-03,
 //!    with its thermal anomaly smoothed over 1,000 km; with the equatorial
-//!    easterly of ticket M4-41 where its parameters ask for it,
-//!    `coupled_run_with`, [`super::circulation`], "The equatorial
-//!    easterly") of the monthly
+//!    easterly of ticket M4-41, [`super::circulation`], "The equatorial
+//!    easterly", in [`CirculationParams::for_planet`] since ticket M4-52)
+//!    of the monthly
 //!    sea-level air temperatures of year `y − 1` (of `start` for `y` = 1;
 //!    with a single layer the sea surface's sea-level temperatures, below,
 //!    "The drive"), or of their relaxation once the loop oscillates (below,
@@ -37,8 +37,8 @@
 //!    deep water is that of the monthly means of year `y − 1`, of `start` for
 //!    `y` = 1, [`super::sea_surface::deep_water_temperature_k`],
 //!    [`super::sea_surface`], "The deep water"; ticket M4-44; with the
-//!    thermocline of ticket M4-41, an option of the sea surface's
-//!    parameters, [`SeaSurfaceModel::from_stress_with_waters`], whose
+//!    thermocline of ticket M4-41, the Climate stage's since ticket M4-52,
+//!    [`SeaSurfaceModel::from_stress_with_waters`], whose
 //!    thermocline follows the year's annual-mean zonal stress and whose
 //!    thermocline water is made of the year's deep water and the warmest
 //!    water of `start`, [`super::sea_surface`], "The thermocline"): twelve
@@ -288,7 +288,11 @@
 //! before), while on the model's it settles in 31 (29 before). In the
 //! Climate stage (ticket M4-49) Earth's loop never oscillates but stalls:
 //! on the world of seed 1 it is accelerated from year 11 on 40,000 cells
-//! and from year 12 on 10,000, and settles in 28 and 22 years.
+//! and from year 12 on 10,000, and settles in 28 and 22 years; with the
+//! equatorial easterly and the thermocline (ticket M4-52) from years 20 and
+//! 14, in 25 and 20 years (without the stall the 40,000-cell loop is never
+//! relaxed and settles in 32 years, the 10,000-cell loop oscillates and is
+//! relaxed from year 21, settling in 26).
 //!
 //! The relaxation alone did not settle a planet whose thermal equator, then
 //! the warmest latitude, jumped between two latitudes from one year to the
@@ -324,7 +328,8 @@
 //! on any of them either, and settles in the same years on 10,000, 40,000
 //! and 650,000 cells. With the Ekman overturning in the stage (ticket
 //! M4-49) it still never oscillates, but it stalls and is relaxed, and
-//! accelerated, from the year after ("Relaxation", "The stall").
+//! accelerated, from the year after ("Relaxation", "The stall"); so it does
+//! with the equatorial easterly and the thermocline (ticket M4-52).
 //!
 //! The 135 planets of the bounds tests (Earth, the 128 corners of the v1
 //! range and 6 planets at the bounds of the orbit; 1,000 cells, seed 3):
@@ -487,6 +492,19 @@
 //! tests settles at seeds 1 to 3, every model of the stage without a
 //! warning, in the coupled loops' 1,414, 1,408 and 1,397 years summed above
 //! (ticket M4-49's scratch scan of the stage).
+//! With the circulation's equatorial easterly and the thermocline in the
+//! stage, and `A`, `D` and the gust speed fitted again (ticket M4-52;
+//! [`super::sea_surface`], "The thermocline" and "Calibration"), Earth's
+//! loop settles in 25 years on 40,000 cells, 20 on 10,000 and 27 on
+//! 160,000 (seed 1), accelerated from its stall in years 20 and 14 on the
+//! first two and never relaxed on the third, 3.75 × 10⁻⁴ K from the
+//! 40,000-cell loop run on to 10⁻⁵ K (38 years), and in 16, 15 and 17 years
+//! on the 1,000 cells of seeds 1 to 3; every planet of the bounds tests
+//! settles at seed 3, but two hot water worlds of 10 bar and 8-hour days,
+//! chaotic under the easterly, do not at seeds 1 and 2 (corner 112 at seed
+//! 1, 0.56 K in its last year, and corner 123 at seed 2, 0.083 K; follow-up
+//! M4-53), the other loops in 1,455, 1,484 and 1,412 years summed with
+//! those two (the ticket's scratch scan of the stage).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!
@@ -546,7 +564,9 @@
 //! 1.03 times as long as before them. With the Ekman overturning (ticket
 //! M4-49) the loop runs 22, 28 and 39 years, accelerated from its stall,
 //! and the stage takes 1.44, 1.41 and 1.51 times as long ([`super`],
-//! "Cost").
+//! "Cost"). With the equatorial easterly and the thermocline (ticket M4-52)
+//! it runs 20, 25 and 27 years, and the stage takes 0.86, 0.88 and 0.82 times as
+//! long as before them (fewer years at about the same cost a year).
 //!
 //! Anderson's acceleration of the relaxed loop with the Ekman overturning
 //! (ticket M4-44; "Relaxation") keeps its last six iterates and residuals,
@@ -568,9 +588,9 @@ use kuniumi_world::PlanetParams;
 
 use super::circulation::{Circulation, CirculationModel, CirculationParams};
 use super::energy_balance::{
-    EXTRAPOLATION_WAIT_YEARS, EnergyBalance, Extrapolation, FINAL_EXTRAPOLATION_TRIES, MAX_YEARS,
-    PERIODIC_TOLERANCE_K, PartialYearsHistory, Seasons, StepDamping, Temperature, largest_change_k,
-    month_substeps, worth_another_try, year_substeps,
+    EXTRAPOLATION_WAIT_YEARS, EnergyBalance, EnergyBalanceParams, Extrapolation,
+    FINAL_EXTRAPOLATION_TRIES, MAX_YEARS, PERIODIC_TOLERANCE_K, PartialYearsHistory, Seasons,
+    StepDamping, Temperature, largest_change_k, month_substeps, worth_another_try, year_substeps,
 };
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use super::ocean::{
@@ -639,7 +659,9 @@ pub const RELAXATION: f64 = 1.0 / 3.0;
 /// balance without currents, ticket M4-02): the loop of the module
 /// documentation with the sea surface of [`SeaSurfaceParams::earth`] (the
 /// mixed layer since ticket M4-37, the Ekman overturning since ticket
-/// M4-49), to [`PERIODIC_TOLERANCE_K`] within [`MAX_YEARS`], relaxed by
+/// M4-49, the thermocline since ticket M4-52) and the circulation of
+/// [`CirculationParams::for_planet`] (with the equatorial easterly since
+/// ticket M4-52), to [`PERIODIC_TOLERANCE_K`] within [`MAX_YEARS`], relaxed by
 /// [`RELAXATION`] once it oscillates or, with the overturning, stalls
 /// (module documentation, "Relaxation"), and then accelerated.
 ///
@@ -768,9 +790,9 @@ fn replace_residual(
 }
 
 /// [`coupled_sea_surface`] with the controls `control` and the sea
-/// surface's parameters `sea` (the mixed layer and the Ekman overturning of
-/// [`SeaSurfaceParams::earth`], or the single layer of
-/// [`SeaSurfaceParams::single_layer`]; tickets M4-35 and M4-49): to its
+/// surface's parameters `sea` (the mixed layer, the Ekman overturning and
+/// the thermocline of [`SeaSurfaceParams::earth`], or the single layer of
+/// [`SeaSurfaceParams::single_layer`]; tickets M4-35, M4-49 and M4-52): to its
 /// tolerance within its years, relaxed by its factor once the loop
 /// oscillates; the circulation of [`CirculationParams::for_planet`].
 pub(crate) fn coupled_run(
@@ -789,15 +811,23 @@ pub(crate) fn coupled_run(
         sea_level_m,
         start,
         control,
-        (sea, &CirculationParams::for_planet(params)),
+        (
+            sea,
+            &CirculationParams::for_planet(params),
+            &SeaSurfaceParams::energy_balance(params),
+        ),
     )
 }
 
-/// [`coupled_run`] with the sea surface's parameters `sea` and the
-/// circulation's `circulation` (`models`), for the equatorial easterly and
-/// the thermocline of ticket M4-41 (module documentation, "The loop",
-/// step 3): with [`CirculationParams::for_planet`] the loop of
-/// [`coupled_run`], bit for bit.
+/// [`coupled_run`] with the sea surface's parameters `sea`, the
+/// circulation's `circulation` and the energy balance's `balance`
+/// (`models`; tickets M4-41 and M4-52): with
+/// [`CirculationParams::for_planet`] and
+/// [`SeaSurfaceParams::energy_balance`] of the planet the loop of
+/// [`coupled_run`], bit for bit. The tests run the loop's machinery on the
+/// models of ticket M4-49 with it (the sea surface without the thermocline,
+/// the circulation without the equatorial easterly and that ticket's `A`
+/// and `D`), on which its scenarios were measured.
 pub(crate) fn coupled_run_with(
     params: &PlanetParams,
     grid: &SphereGrid,
@@ -805,10 +835,10 @@ pub(crate) fn coupled_run_with(
     sea_level_m: f64,
     start: &Temperature,
     control: Control,
-    (sea, circulation): (&SeaSurfaceParams, &CirculationParams),
+    (sea, circulation, balance): (&SeaSurfaceParams, &CirculationParams, &EnergyBalanceParams),
 ) -> Coupled {
     let balance = EnergyBalance::new(
-        &SeaSurfaceParams::energy_balance(params),
+        balance,
         grid,
         heights_m,
         sea_level_m,

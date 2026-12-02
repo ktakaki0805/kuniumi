@@ -49,13 +49,13 @@ use std::sync::OnceLock;
 use kuniumi_world::{PlanetParams, Settings};
 
 use super::super::*;
-use crate::stages::climate::coupling::Coupled;
 use crate::stages::climate::energy_balance::{self, monthly_temperature};
 use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::test_worlds::{
-    band_mean, coastal, earth_10k, earth_coastal_coupled_reference, earth_coastal_sea_10k,
-    earth_coastal_sea_reference, earth_coupled_reference, earth_reference, earth_sea_10k,
-    earth_sea_reference, large_ocean, sea_model_deep, sea_model_with, water,
+    band_mean, coastal, coupled_heat_convergence, earth_10k, earth_coastal_coupled_reference,
+    earth_coastal_sea_10k, earth_coastal_sea_reference, earth_coupled_reference, earth_reference,
+    earth_sea_10k, earth_sea_reference, large_ocean, overturning, sea_model_deep, sea_model_with,
+    water,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -604,7 +604,7 @@ fn the_mixed_layer_conserves_the_overturning_s_heat() {
     // about `C T / Δt` (M4-12), while the deep ocean moves 0.046 W/m²:
     // without the return or the `δ T_fz` of the rows it would be off by
     // watts per square metre.
-    let (model, a, b) = one_flux(&SeaSurfaceParams::earth());
+    let (model, a, b) = one_flux(&overturning());
     let n = model.len();
     let t0 = 290.0;
     let mut t = vec![t0; model.state_len()];
@@ -795,40 +795,6 @@ fn without_the_option_the_model_is_m4_05_s() {
 // ---------------------------------------------------------------------------
 // Earth.
 
-/// The ocean heat convergence (W per cell) of a coupled state: the
-/// sea surface with the parameters `sea` of its last circulation and
-/// currents, the stress of that circulation over the state's air
-/// temperatures, at its monthly sea-level temperatures.
-fn coupled_convergence(coupled: &Coupled, sea: &SeaSurfaceParams) -> Vec<f64> {
-    let run = earth_reference();
-    let params = PlanetParams::earth();
-    let grid = &run.world.grid;
-    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
-    let balance = EnergyBalance::new(
-        &SeaSurfaceParams::energy_balance(&params),
-        grid,
-        heights,
-        run.world.sea_level_m,
-        params.orbital_period_s,
-        &monthly_zenith_cosine(&params, grid),
-    );
-    let ocean_params = OceanParams::for_planet(&params);
-    let stress = monthly_wind_stress(
-        &ocean_params,
-        &coupled.circulation,
-        &coupled.air_temperature_k,
-    );
-    let model = SeaSurfaceModel::from_stress(
-        balance,
-        sea,
-        &ocean_params,
-        grid,
-        &coupled.currents.transport_m3_s,
-        &stress,
-    );
-    model.ocean_heat_convergence_w(&coupled.sea_surface.temperature.sea_level_k)
-}
-
 /// The northward transport (PW) at 30° S to 30° N every 5°.
 fn transports_pw(grid: &SphereGrid, convergence: &[f64]) -> Vec<(f64, f64)> {
     let lats: Vec<f64> = (-6..=6).map(|k| 5.0 * k as f64).collect();
@@ -868,6 +834,17 @@ fn earth_s_ocean_carries_heat_through_the_tropics() {
     // PW and −2.15, −2.14, −2.01 (without 0.19, 0.30, 0.39) on 40,000 cells;
     // 0.88, 1.09, 1.04 and −1.11, −1.35, −1.34, coupled 1.49, 1.52, 1.42 and
     // −1.87, −1.89, −1.84 (without 0.22, 0.31, 0.36) on 10,000.
+    // Since the equatorial easterly and the thermocline of ticket M4-52 (on
+    // both runs: the energy balance's winds have the easterly too, and the
+    // sea surface alone the thermocline's water of their state), with `A`
+    // and `D` fitted again, the warmer equator carries less: in the coupled
+    // loop at least 1.2 PW (the owner's decision in ticket M4-52; 1.3 PW
+    // before): 1.35, 1.35, 1.26 PW and −1.45, −1.49, −1.42 (without the
+    // overturning 0.22, 0.33, 0.41), with the energy balance's winds 0.96,
+    // 1.07, 0.98 and −0.89, −1.10, −1.08 (without 0.22, 0.32, 0.39) on
+    // 40,000 cells; 0.89, 0.99, 0.93 and −1.10, −1.25, −1.24 (without 0.26, 0.35,
+    // 0.40), coupled 1.15, 1.16, 1.10 and −1.43, −1.46, −1.44 (without 0.26,
+    // 0.34, 0.39) on 10,000.
     let run = earth_reference();
     let grid = &run.world.grid;
     let sea = earth_sea_reference();
@@ -885,11 +862,11 @@ fn earth_s_ocean_carries_heat_through_the_tropics() {
     );
     let coupled = transports_pw(
         grid,
-        &coupled_convergence(earth_coupled_reference(), &SeaSurfaceParams::earth()),
+        &coupled_heat_convergence(run, earth_coupled_reference(), &SeaSurfaceParams::earth()),
     );
     let coupled_base = transports_pw(
         grid,
-        &coupled_convergence(earth_coastal_coupled_reference(), &coastal()),
+        &coupled_heat_convergence(run, earth_coastal_coupled_reference(), &coastal()),
     );
     let line = |t: &[(f64, f64)]| {
         t.iter()
@@ -904,7 +881,7 @@ fn earth_s_ocean_carries_heat_through_the_tropics() {
     let (bound_alone, bound_coupled) = if cfg!(debug_assertions) {
         (0.6, 1.0)
     } else {
-        (0.8, 1.3)
+        (0.8, 1.2)
     };
     for lat in [10.0, 15.0, 20.0] {
         assert!(at(&alone, lat) >= bound_alone, "{lat}");
@@ -936,7 +913,16 @@ fn earth_s_equator_is_cold_in_the_coupled_loop() {
     // 23.4 °C at 55° E to 20.0 °C at 160° E under a westerly of up to
     // 1.0 m/s in the west and easterlies of up to 1.7 m/s east of 105° E; on
     // 10,000 cells 165° E to 135° W, 18.38 °C, 4.77 and 7.93 K colder
-    // (33.44 °C, 1.13 and 0.71 K warmer).
+    // (33.44 °C, 1.13 and 0.71 K warmer). Since the equatorial easterly and
+    // the thermocline of ticket M4-52, with `A` and `D` fitted again, the
+    // equator is warmer in the west and its cold tongue in the east (the
+    // warm pool, `thermocline::tests::earth_has_a_warm_pool`): on 40,000
+    // cells 26.37 °C, 4.08 and 4.36 K colder (without the overturning, with
+    // the easterly, 34.03 °C, 0.77 and 0.81 K warmer than both), from
+    // 30.2 °C at 55° E to 21.8 °C at 160° E under easterlies of 2.6 m/s in
+    // the west to 4.5 m/s at 150° E; on 10,000 cells
+    // 165° E to 135° W, 23.68 °C, 2.37 and 5.03 K colder (32.51 °C, 1.22 and
+    // 0.56 K warmer).
     let run = earth_reference();
     let grid = &run.world.grid;
     let coupled = earth_coupled_reference();
@@ -1004,7 +990,9 @@ fn earth_with_the_overturning_converges() {
     // its years (prototype 23, without the overturning 19). Since ticket
     // M4-49 the Climate stage's runs: 17 and 28 years on 40,000 cells, 18 and
     // 22 on 10,000, the coupled loop accelerated from its stall (ticket M4-48;
-    // 56 and 46 years without it, ticket M4-43's implementation).
+    // 56 and 46 years without it, ticket M4-43's implementation); since the
+    // equatorial easterly and the thermocline of ticket M4-52 18 and 25 years
+    // on 40,000 cells, 16 and 20 on 10,000.
     let sea = earth_sea_reference();
     let coupled = earth_coupled_reference();
     let (t, c) = (&sea.temperature, &coupled.sea_surface.temperature);
@@ -1297,7 +1285,7 @@ fn the_mixed_layer_conserves_a_warm_deep_water_s_heat() {
     // layers' tolerance, and the budget's upwelling is the deep ocean's heat
     // q (T'_b − T_fz − κ (T_d − T_fz)) of b's surface by hand.
     let t_d = 280.0;
-    let (model, a, b) = one_flux_from(&SeaSurfaceParams::earth(), t_d);
+    let (model, a, b) = one_flux_from(&overturning(), t_d);
     let n = model.len();
     let earth = PlanetParams::earth();
     let r2 = earth.radius_m * earth.radius_m;

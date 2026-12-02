@@ -159,9 +159,9 @@ fn the_parameters() {
     assert_same(earth.precipitation_threshold, 0.85);
     assert_same(earth.condensation_time_s, 4.0 * 3_600.0);
     assert_same(earth.dalton_number, 1.2e-3);
-    // `U_g` 1.5 m/s since ticket M4-37 (2 m/s before; module documentation,
-    // "Calibration").
-    assert_same(earth.gust_speed_m_s, 1.5);
+    // `U_g` 0.5 m/s since ticket M4-52 (1.5 m/s since ticket M4-37, 2 m/s
+    // before; module documentation, "Calibration").
+    assert_same(earth.gust_speed_m_s, 0.5);
     assert_same(earth.recycling_fraction, 0.6);
     assert_same(earth.convergence_efficiency, 1.0);
     assert_same(earth.orographic_efficiency, 0.75);
@@ -489,8 +489,9 @@ fn a_still_ocean_relaxes_to_its_balance() {
     let e = 611.657 * ((2.501e6_f64 / 461.5) * (1.0 / 273.16 - 1.0 / 288.0)).exp();
     let rho = e / (461.5 * 288.0);
     let h = 461.5 * 288.0 * 288.0 / (6.5e-3 * (2.501e6 - 461.5 * 288.0));
-    // C_E U_g with U_g = 1.5 m/s since ticket M4-37 (2 m/s before).
-    let (ce, tau, rc) = (1.2e-3 * 1.5, 14_400.0, 0.85);
+    // C_E U_g with U_g = 0.5 m/s since ticket M4-52 (1.5 m/s since ticket
+    // M4-37, 2 m/s before).
+    let (ce, tau, rc) = (1.2e-3 * 0.5, 14_400.0, 0.85);
     let w = (ce * rho + rc * rho * h / tau) / (ce / h + 1.0 / tau);
     let p = (w - rc * rho * h) / tau / 1_000.0;
     println!(
@@ -554,8 +555,9 @@ fn land_recycles_its_share_and_lift_rains() {
         );
         assert_eq!(active[i], w[i] > threshold);
         if model.ocean()[i] {
-            // The gust speed U_g = 1.5 m/s since ticket M4-37 (2 m/s before).
-            let speed = (ue[i] * ue[i] + vn[i] * vn[i] + 1.5 * 1.5).sqrt();
+            // The gust speed U_g = 0.5 m/s since ticket M4-52 (1.5 m/s since
+            // ticket M4-37, 2 m/s before).
+            let speed = (ue[i] * ue[i] + vn[i] * vn[i] + 0.5 * 0.5).sqrt();
             let e = 1.2e-3 * speed * (month.saturation_density_kg_m3()[i] - w[i] / h);
             assert!((step.evaporation_kg_m2_s[i] - e).abs() <= 1e-12 * e.abs());
         } else {
@@ -596,8 +598,9 @@ fn the_sweeps_solve_a_cell_exactly() {
     let rho = month.saturation_density_kg_m3()[0];
     let h = month.scale_height_m()[0];
     let threshold = 0.85 * month.saturated_kg_m2()[0];
-    // C_E U_g with U_g = 1.5 m/s since ticket M4-37 (2 m/s before).
-    let (dt, tau, e) = (model.substep_s(), 14_400.0, 1.2e-3 * 1.5);
+    // C_E U_g with U_g = 0.5 m/s since ticket M4-52 (1.5 m/s since ticket
+    // M4-37, 2 m/s before).
+    let (dt, tau, e) = (model.substep_s(), 14_400.0, 1.2e-3 * 0.5);
     let mut rng = Rng::for_stream(3, "test/moisture");
     let start: Vec<f64> = (0..n).map(|_| 2.0 * threshold * rng.next_f64()).collect();
     let mut swept = start.clone();
@@ -1120,6 +1123,14 @@ fn earth_hydrological_cycle_is_calibrated() {
     // M4-17: 1.062 m/yr, 24.6 kg/m²); the climate's own, of the coupled
     // state, meet the same targets
     // (`coupling::tests::earth_is_calibrated_with_its_coupled_climate`).
+    // Since the equatorial easterly and the thermocline of ticket M4-52 the
+    // sea surface alone has the warm equator of the thermocline's water of
+    // its energy balance's state, and it rains more: 1.114 m/yr and
+    // 23.75 kg/m² at the gust speed of 0.5 m/s (1.107 m/yr at 0 m/s, the
+    // ticket's scratch probe), so the release bound is 1.15 m/yr, what it
+    // measures with a margin (the owner's decision in ticket M4-52), while
+    // the coupled state, the calibration's target, keeps 1.0 ± 0.1 m/yr
+    // (1.097 m/yr); on 10,000 cells 0.947 m/yr and 21.98 kg/m².
     let earth = earth_moisture_reference();
     let grid = &earth.run.world.grid;
     let a = annual_of(earth);
@@ -1139,7 +1150,7 @@ fn earth_hydrological_cycle_is_calibrated() {
     if cfg!(debug_assertions) {
         assert!((0.8..=1.1).contains(&p) && (20.0..=28.0).contains(&w));
     } else {
-        assert!((0.9..=1.1).contains(&p) && (22.0..=28.0).contains(&w));
+        assert!((0.9..=1.15).contains(&p) && (22.0..=28.0).contains(&w));
     }
 }
 
@@ -1410,8 +1421,9 @@ fn a_calm_planet_keeps_its_land_dry() {
     let e = 611.657 * ((2.501e6_f64 / 461.5) * (1.0 / 273.16 - 1.0 / 288.0)).exp();
     let rho = e / (461.5 * 288.0);
     let h = 461.5 * 288.0 * 288.0 / (6.5e-3 * (2.501e6 - 461.5 * 288.0));
-    // C_E U_g with U_g = 1.5 m/s since ticket M4-37 (2 m/s before).
-    let (ce, tau, rc) = (1.2e-3 * 1.5, 14_400.0, 0.85);
+    // C_E U_g with U_g = 0.5 m/s since ticket M4-52 (1.5 m/s since ticket
+    // M4-37, 2 m/s before).
+    let (ce, tau, rc) = (1.2e-3 * 0.5, 14_400.0, 0.85);
     let w = (ce * rho + rc * rho * h / tau) / (ce / h + 1.0 / tau);
     println!("{} years, the ocean's balance {w:.6} kg/m²", m.years);
     let (mut land, mut ocean) = (0, 0);
@@ -1781,13 +1793,15 @@ fn the_newton_step_settles_a_seasonal_dry_planet() {
     // cells); in 9 since the mixed layer and the gust speed of 1.5 m/s of
     // ticket M4-37. The Newton–Krylov step solves the year map's Newton step:
     // 5 years (prototype); 6 since the Ekman overturning and the `A` and `D`
-    // of ticket M4-49 (the balance step alone still 9). After the first
-    // year, from no vapour, its
+    // of ticket M4-49 (the balance step alone still 9); 5 again since the
+    // equatorial easterly, the thermocline, the `A` and `D` and the gust
+    // speed of 0.5 m/s of ticket M4-52 (the balance step alone 9). After
+    // the first year, from no vapour, its
     // correction `d` leaves the true residual of the Newton step,
     // ‖r − (I − M)(r + d)‖ (areas' norm, the products by the linearised year
     // of that year's sets), within its tolerance of 10⁻³ ‖r‖ (measured
-    // 5.0 × 10⁻⁵; 6.8 × 10⁻⁴ since ticket M4-49), where the balance step
-    // alone
+    // 5.0 × 10⁻⁵; 6.8 × 10⁻⁴ since ticket M4-49, 7.4 × 10⁻⁴ since ticket
+    // M4-52), where the balance step alone
     // (`d = δ`) leaves 3 × 10⁻² of it. Its state is the model's own: within
     // 10⁻⁷ kg/m² of the monthly vapour that the same model's years reach
     // alone, run until no monthly mean changes by more than 10⁻⁹ kg/m² (in
@@ -1838,7 +1852,7 @@ fn the_newton_step_settles_a_seasonal_dry_planet() {
          (change {:e})",
         stepped.years, stepped.change_kg_m2, mean.years, mean.change_kg_m2
     );
-    assert!(stepped.converged && stepped.years == 6);
+    assert!(stepped.converged && stepped.years == 5);
     assert!(stepped.unsettled_steps == 0 && stepped.failed_solves == 0);
     assert!(mean.converged && mean.years == 9);
     if cfg!(debug_assertions) {
@@ -2128,4 +2142,8 @@ fn golden_fingerprint_of_earth_moisture() {
 /// temperatures that drive it; world-breaking; was 0x93DC_0DA0_6005_9447)
 /// after the other tests passed and the maps of out/M4-49 were viewed (the
 /// value of ticket M4-43's implementation).
-const GOLDEN_FINGERPRINT: u64 = 0x02F2_D049_F646_5E7A;
+/// Recorded again in ticket M4-52 (the Climate stage with the equatorial
+/// easterly and the thermocline, `A` and `D` fitted again and the gust
+/// speed lowered to 0.5 m/s; world-breaking; was 0x02F2_D049_F646_5E7A)
+/// after the other tests passed and the maps of out/M4-52 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x6896_9073_0983_B64E;

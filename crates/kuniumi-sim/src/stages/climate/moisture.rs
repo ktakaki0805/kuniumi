@@ -414,7 +414,8 @@
 //!
 //! The gust speed `U_g` is provisional
 //! ([`MoistureParams::GUST_SPEED_M_S`]; 2 m/s, chosen with the owner in
-//! ticket M4-06, until ticket M4-37, 1.5 m/s since): on the 40,000-cell
+//! ticket M4-06, until ticket M4-37, 1.5 m/s until ticket M4-52, 0.5 m/s
+//! since): on the 40,000-cell
 //! Earth-parameter world of seed 1 2 m/s gave a
 //! global mean precipitation close to GPCP's, about 2.7 mm/day or 1.0 m/yr
 //! (R. F.
@@ -434,7 +435,14 @@
 //! state with `A` and `D` fitted again rained 1.104 m/yr at 2 m/s, above
 //! the target's 1.1; at 1.5 m/s (the owner's decision: the least change
 //! into the target) it rains 1.079 m/yr with 24.6 kg/m² of precipitable
-//! water. These are values of the generated world, not of Earth; ticket
+//! water. With the circulation's equatorial easterly and the sea surface's
+//! thermocline in the Climate stage (ticket M4-52; [`super::sea_surface`],
+//! "The thermocline"), whose warmer equatorial ocean evaporates more, the
+//! coupled state with `A` and `D` fitted again rained 1.133 m/yr at
+//! 1.5 m/s and 1.112 m/yr at 1 m/s, above the target; at 0.5 m/s (the
+//! owner's decision: the least change, in the same steps, into the target)
+//! it rains 1.097 m/yr with 23.8 kg/m² of precipitable water (1.090 m/yr
+//! at 0). These are values of the generated world, not of Earth; ticket
 //! M4-08 calibrates on Earth's topography. Every planet takes the
 //! same parameters: the planet enters through its temperatures, winds,
 //! radius, surface pressure (the boiling point) and the energy balance's
@@ -703,9 +711,9 @@ impl MoistureParams {
     /// al. 1996).
     pub const DALTON_NUMBER: f64 = 1.2e-3;
 
-    /// `U_g`: 1.5 m/s, provisional (module documentation, "Calibration";
-    /// ticket M4-37, 2 m/s before).
-    pub const GUST_SPEED_M_S: f64 = 1.5;
+    /// `U_g`: 0.5 m/s, provisional (module documentation, "Calibration";
+    /// ticket M4-52; 1.5 m/s since ticket M4-37, 2 m/s before).
+    pub const GUST_SPEED_M_S: f64 = 0.5;
 
     /// `β`: 0.6, the land's evaporation over its precipitation (Oki &
     /// Kanae 2006, Trenberth et al. 2007).
