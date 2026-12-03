@@ -1700,6 +1700,33 @@ section: every change after which an existing seed produces a different world
   `the_acceleration_leaves_out_the_land` and `a_released_damping_doubles_back`;
   the CLI's warnings test takes corner 16 at 90°, e = 0.3, seed 2, since
   corner 48 at seed 4 settles.
+- M4-57: the extrapolation of the year's change also takes a slow mode
+  whose ratio lies above 0.9: where the year's change is parallel to the
+  one before to within a cosine of 0.9999, their ratio `λ` lies in
+  `(0.9, 0.98]` and within `0.05 (1 − λ)` of the ratio the year before, the
+  next start moves on by `λ / (1 − λ)` times the change, in the energy
+  balance's and the sea surface's periodic states and in the coupled loop
+  (the ordinary extrapolation, the final extrapolation and its retry
+  unchanged). On the dry corner 16 the model's own year has such a mode on
+  highlands whose surface crosses the snow's ramp under a high sun (an
+  eigenvalue of 0.973 of the year's Jacobian there), which the balance
+  step, without the land's snow, could not speed up: its energy balance
+  with the sea surface's `A` and `D` at seed 2, 90°, e = 0.3 and at seed 1,
+  60°, e = 0.0167 was not periodic after 100 years (0.133 and 0.075 K from
+  its periodic state) and settles in 38 and 45 years (2.7 × 10⁻³ and
+  3.7 × 10⁻⁴ K from it), and the coupled loop at seed 2, 90°, e = 0.3 in
+  50. In M4-38's scan of 864 planets (1,000 cells) every energy balance and
+  every coupled loop settles (2 and 1 did not), in 7,333 and 15,092 years
+  summed (7,413 and 15,176); the bounds planets' energy balances, the hot
+  water worlds on 10,000 cells and Earth are the same bit for bit, the
+  bounds planets' loops but corners 84 and 86 at seed 1 (a year or two
+  sooner). New tests `the_extrapolation_takes_a_slow_steady_mode`,
+  `a_dry_planet_s_slow_land_mode_settles` and
+  `a_dry_planet_s_slow_land_mode_settles_in_the_loop`;
+  `the_extrapolation_refuses_what_is_not_geometric` refuses a ratio of 0.99
+  instead of 0.95, which the slow mode now takes; the CLI's warnings test
+  takes corner 123 at seed 2, since corner 16 at seed 2, 90°, e = 0.3
+  settles.
 
 ### Removed
 
@@ -1850,6 +1877,19 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-57: every world whose energy balance or coupled loop shows a slow mode
+  that the extrapolation now takes changes (the extrapolation's slow mode;
+  Changed). Of M4-38's 864 planets 19 climates change: corner 16's coupled
+  loop at seed 2, 90°, e = 0.3 (now settled; its state moves by up to
+  0.098 K, at the highland of its slow mode) and at seed 1, 0°, e = 0.3
+  (2.5 × 10⁻³ K); the energy balance of corner 96 (1,500 km, 8-hour days,
+  a 90-day year, 400 W/m², the most water, 10 bar) at 45°, e = 0.3 and at
+  60°, e = 0.6 at its 8 seeds, closer to its periodic state (by up to
+  2.0 × 10⁻² K), and so its coupled loops, and the loop at 0°, e = 0.6,
+  seed 7 (by 7.6 × 10⁻⁵ to 1.25 × 10⁻³ K). Of the bounds planets the
+  coupled loops of corners 84 and 86 at seed 1 (by 1.1 × 10⁻⁵ and
+  2.5 × 10⁻⁵ K). Earth, the hot water worlds on 10,000 cells and every
+  golden value of the tests are unchanged.
 - M4-56: every world whose coupled loop is accelerated changes (the land
   left out of the acceleration and the step's damping released once
   accelerated; Changed): Earth's loop moves within its tolerance; of M4-38's

@@ -2255,7 +2255,8 @@ fn a_dry_planet_s_coupled_loop_settles() {
     // one settles in 24 years; with the land left out of the acceleration and
     // the step's damping released once accelerated (ticket M4-56) 1 is not
     // (its energy balance's own slow mode, follow-up M4-57), and this one
-    // settles in 28.
+    // settles in 28; with the extrapolation's slow mode (ticket M4-57) every
+    // one settles, this one in the same 28 years, bit for bit.
     // Release builds only (a few seconds).
     if cfg!(debug_assertions) {
         return;
@@ -2416,4 +2417,78 @@ fn a_hot_water_world_s_accelerated_loop_settles() {
         "{}",
         c.deep_water_k
     );
+}
+
+// ---------------------------------------------------------------------------
+// The dry planet's slow land mode (ticket M4-57).
+
+#[test]
+fn a_dry_planet_s_slow_land_mode_settles_in_the_loop() {
+    // Ticket M4-57: corner 16 of the bounds tests (1,500 km, the gravity of
+    // the smallest bulk density, 8-hour days, a 90-day year, 2,500 W/m², no
+    // water, 0.1 bar) at obliquity 90°, e = 0.3 and seed 2 (1,000 cells), off
+    // the box, the one of M4-38's 864 planets whose loop was not periodic
+    // after 100 years since ticket M4-56 (5.5 × 10⁻² K in its last year,
+    // relaxed and accelerated from year 7, its change 3.0 × 10⁻³ K at a
+    // highland of 5,652 m at 6.7° N, as without relaxation): the slow mode
+    // of the year's own map on that highland, whose surface crosses the
+    // snow's ramp under a high sun (a ratio of about 0.97 a year;
+    // `energy_balance`, "The extrapolation"), which the loop without
+    // relaxation took 369 years to settle to 10⁻⁶ K (the ticket's scratch
+    // probe, `out/M4-57/probe/`). With the slow mode of the extrapolation it
+    // settles in 50 years, 3.1 × 10⁻⁴ K from that state (the prototype), and
+    // 3.4 × 10⁻⁴ K from the loop without relaxation run to 10⁻⁶ K with it
+    // (58 years). Release builds only (a few seconds).
+    if cfg!(debug_assertions) {
+        return;
+    }
+    // 90° as the probe's (90 π) / 180.
+    let params = PlanetParams {
+        obliquity_rad: 90.0 * core::f64::consts::PI / 180.0,
+        orbital_eccentricity: 0.3,
+        ..bounds_corner(16)
+    };
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 2).expect("a partial world");
+    let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
+    let c = coupled_sea_surface(&params, &world.grid, h, world.sea_level_m, &start);
+    let years = assert_settled("corner 16 at 90°, e = 0.3, seed 2", &c, 65);
+    let range = check_finite(&c, (100.0, 700.0));
+    // Relaxed from the same year as before the ticket: the slow mode is
+    // first extrapolated in a later year.
+    assert_eq!(c.relaxed_from_year, Some(7));
+    // The state of the loop without relaxation (`β` = 1, never relaxed)
+    // run to 10⁻⁶ K.
+    let control = Control {
+        tolerance_k: 1e-6,
+        max_years: 400,
+        relaxation: 1.0,
+        ..stage_control()
+    };
+    let plain = coupled_run(
+        &params,
+        &world.grid,
+        h,
+        world.sea_level_m,
+        &start,
+        control,
+        &SeaSurfaceParams::earth(),
+    );
+    assert!(plain.sea_surface.temperature.converged);
+    assert_eq!(plain.relaxed_from_year, None);
+    let difference = largest_change_k(
+        &c.sea_surface.temperature.sea_level_k,
+        &plain.sea_surface.temperature.sea_level_k,
+    );
+    println!(
+        "{years} years, relaxed from {:?}, {range:?} K; the loop without relaxation to 10⁻⁶ K \
+         in {} years, {difference:e} K away",
+        c.relaxed_from_year, plain.sea_surface.temperature.years
+    );
+    assert!(difference <= 1e-3, "{difference:e}");
 }

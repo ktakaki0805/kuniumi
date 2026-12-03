@@ -1052,6 +1052,20 @@ fn generate_reads_the_planet_file_and_the_command_line_overrides_cells() {
 
 #[test]
 fn generate_prints_the_warnings_of_the_stages() {
+    // Since the extrapolation of the year's change takes a slow mode too
+    // (ticket M4-57), the planet this test took before (corner 16 at
+    // obliquity 90° and e = 0.3 at seed 2, below) settles (50 years), and
+    // none of the 864 planets of the scan of ticket M4-38 (below) warns. Of
+    // the bounds tests' planets at seeds 1 to 3 two coupled loops are not
+    // periodic after 100 years, as before: corner 112 at seed 1 (3.9 × 10⁻³ K
+    // in its last year, near the tolerance) and corner 123 (13,000 km, the
+    // largest gravity, 40 m/s², 8-hour days, a 10-year orbit, 2,500 W/m²,
+    // the most water, 10 bar; `lib.rs`, `bound_planets`) at seed 2, which
+    // this test takes: its loop, one of the hot water worlds under the
+    // easterly (follow-up M4-53), changes by 0.214 K in its 100th year, the
+    // same bit for bit before and after the ticket, while its energy
+    // balance (7 years) and its moisture (3) settle (the ticket's scratch
+    // scan).
     // Since the coupled loop leaves the land out of its acceleration and
     // releases the step's damping once accelerated (ticket M4-56), the
     // planet this test took before (corner 48 at obliquity 45° and e = 0.3
@@ -1172,11 +1186,10 @@ fn generate_prints_the_warnings_of_the_stages() {
     // erosion.
     let planet = settings_file(
         "generate_warnings_planet",
-        "[planet]\nradius_m = 1500000.0\nsurface_gravity_m_s2 = 1.2580759108725192\n\
-         rotation_period_s = 28800.0\nobliquity_rad = 1.5707963267948966\n\
-         orbital_eccentricity = 0.3\norbital_period_s = 7776000.0\n\
-         stellar_flux_w_m2 = 2500.0\nocean_volume_m3 = 0.0\n\
-         surface_pressure_pa = 10000.0\n[generation.erosion]\nsteps = 1\n",
+        "[planet]\nradius_m = 13000000.0\nsurface_gravity_m_s2 = 40.0\n\
+         rotation_period_s = 28800.0\norbital_period_s = 315360000.0\n\
+         stellar_flux_w_m2 = 2500.0\nocean_volume_m3 = 1e20\n\
+         surface_pressure_pa = 1000000.0\n[generation.erosion]\nsteps = 1\n",
     );
     let dir = scratch("generate_warnings");
     let out = dir.to_str().expect("UTF-8 path");

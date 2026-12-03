@@ -787,6 +787,73 @@
 //! the 128 corners of the bounds tests (1,000 cells, seed 3) all periodic,
 //! in 752 years summed over the corners (739 before).
 //!
+//! **A slow mode** (ticket M4-57). The extrapolation also takes a mode
+//! slower than [`EXTRAPOLATION_RATIO`] that the years show cleanly: where
+//! the cosine of `Δ_k` and `Δ_{k−1}` is at least
+//! [`SLOW_EXTRAPOLATION_COSINE`], their ratio `λ_k` lies in
+//! `(EXTRAPOLATION_RATIO, SLOW_EXTRAPOLATION_RATIO]` and within
+//! [`SLOW_EXTRAPOLATION_STEADINESS`]` × (1 − λ_k)` of the ratio the year
+//! before (no wait left), the start of year `k + 1` becomes
+//! `x_{k+1} + Δ_k λ_k / (1 − λ_k)` as above, and the wait follows as after
+//! any extrapolation. The factor `λ / (1 − λ)` grows to 49 at 0.98, and an
+//! error `ε` of the ratio moves it by about `ε / (1 − λ)²`: a steadiness of
+//! 0.05 at λ = 0.95 is the whole of `1 − λ`, so the slow mode asks for its
+//! ratio to hold within a twentieth of `1 − λ` (the factor known to about
+//! 5 %), and for a cosine a hundred times closer to 1 than the ordinary
+//! extrapolation's. A ratio of at most [`EXTRAPOLATION_RATIO`] is judged as
+//! before, bit for bit; the final extrapolation and its retry
+//! (`worth_another_try`) keep [`EXTRAPOLATION_RATIO`]. Such a mode is the
+//! year's own: on the dry corner 16 of the bounds tests (1,500 km, 8-hour
+//! days, a 90-day year, 2,500 W/m², no water, 0.1 bar; 1,000 cells) at
+//! obliquity 90°, e = 0.3 and seed 2, with the sea surface's `A` and `D`,
+//! the surface of a land cell of 5,652 m at 6.7° N (cell 458) crosses the
+//! snow's ramp in 16 of the year's 48 sub-steps (months 1–3, 8 and 12)
+//! under 251 to 1,086 W/m², where the snow's feedback on a change of the
+//! sub-step's start, `Q (α_ice − α_free) / (T_m − T_f)`, is 3.5 to
+//! 29.7 W m⁻² K⁻¹ against `B` = 2.09: alone the cell would amplify a
+//! change of its start 3.05 times over its year (the product of the
+//! sub-steps' `(C/Δt + F) / (C/Δt + B)`; 0.136 without the snow). The
+//! diffusion holds it (on its row of the annual operator 0.88 of its
+//! `B a`): its year keeps 0.852 of a change of its own start (finite
+//! differences of ±10⁻³ to ±10⁻¹ K), and the Jacobian of the year map on the
+//! cell and its two rings of neighbours (19 land cells of 4.4 to 9.6 km) has
+//! its largest eigenvalue at 0.973, its mode on the highland. The step,
+//! whose land keeps the snow of its own sub-steps ("The step's snow and sea
+//! ice" above), treats the cell as keeping `e^{−z}` = 0.13 of its start and
+//! shifts it by about a tenth of its drift, which leaves the mode at
+//! `(0.973 − 0.13) / (1 − 0.13)` ≈ 0.97 a year: the run's changes were
+//! parallel to within 10⁻⁴ from its 28th year at ratios of 0.953 to 0.971,
+//! and it was not periodic after [`MAX_YEARS`] (3.98 × 10⁻³ K in its last
+//! year), 0.133 K from its periodic state run to 10⁻⁷ K (462 years); at seed
+//! 1, 60° and e = 0.0167 a highland of 6,996 m at 25.7° S the same (11
+//! sub-steps in the ramp, an eigenvalue of 0.981 on its rings, the run's
+//! ratio 0.959 to 0.962; 2.96 × 10⁻³ K, 0.075 K from its state). With the
+//! slow mode they are periodic in 38 and 45 years, 2.7 × 10⁻³ and
+//! 3.7 × 10⁻⁴ K from those states (`a_dry_planet_s_slow_land_mode_settles`).
+//! Measured (release; the ticket's scratch probe, `out/M4-57/probe/`): of
+//! the energy balances of the 864 planets of ticket M4-38's scan (the
+//! corners 16, 17, 19, 48, 49, 51, 64 and 96 and the first orbit of the
+//! bounds tests at obliquities of 0°, 45°, 60° and 90°, e = 0.0167, 0.3 and
+//! 0.6, seeds 1 to 8), every one settles with its own `A` and `D` and with
+//! the sea surface's (those two did not; 7,333 and 7,381 years summed,
+//! 7,413 and 7,507 before), the slow mode changing only corner 96's (1,500
+//! km, 8-hour days, a 90-day year, 400 W/m², the most water, 10 bar) at
+//! obliquity 45° and e = 0.3 and at 60° and e = 0.6 (18 → 16 and 21 → 13
+//! years at each seed, closer to their periodic states: at seed 8 and 60°
+//! 2.06 × 10⁻² → 3.1 × 10⁻³ K, at seed 1 and 45° 1.46 × 10⁻² →
+//! 2.4 × 10⁻³ K) and with the sea surface's `A` and `D` corner 96's at 90°
+//! and e = 0.6 (17 → 18 years at 7 seeds, at seed 1 2.1 × 10⁻² →
+//! 1.6 × 10⁻³ K) and corner 16's at seed 3, 0° and e = 0.3 (48 → 32); the
+//! energy balances of the 135 planets of the bounds tests at seeds 1 to 3
+//! and Earth's on 10,000 and 40,000 cells are the same bit for bit. Laxer
+//! constants changed more runs and some for the worse: a cosine of 0.999
+//! and a steadiness of `0.1 (1 − λ)` 60 and 43 of the 864 (corner 96 at 0°,
+//! e = 0.6, 10 → 14 years); the ordinary extrapolation's ratio bound raised
+//! to 0.98 with its steadiness of 0.05 67 and 44, corner 16 at seed 4, 90°
+//! and e = 0.0167 taking 65 years instead of 33. A bound of 0.99 instead of
+//! 0.98 changed none of the runs measured. The coupled loop, which
+//! extrapolates with the same rule, see `coupling`, "Convergence".
+//!
 //! **The sub-steps' temperatures.** Until ticket M4-24 the step took `S`
 //! at the twelve monthly means, which put a whole month into or out of
 //! the ramp of the albedo at one temperature. On a planet whose months are
@@ -1116,6 +1183,24 @@ pub const EXTRAPOLATION_RATIO: f64 = 0.9;
 /// The largest change of that ratio from one year to the next at which it
 /// counts as steady (module documentation, "The extrapolation"): 0.05.
 pub const EXTRAPOLATION_STEADINESS: f64 = 0.05;
+
+/// The smallest cosine of two successive changes of the start of the year
+/// at which a slow mode, whose ratio lies above [`EXTRAPOLATION_RATIO`], is
+/// extrapolated (module documentation, "The extrapolation", "A slow mode";
+/// ticket M4-57): 0.9999.
+pub const SLOW_EXTRAPOLATION_COSINE: f64 = 0.9999;
+
+/// The largest ratio of two successive changes of the start of the year
+/// that a slow mode extrapolates (module documentation, "The
+/// extrapolation", "A slow mode"; ticket M4-57): 0.98, a factor
+/// `λ / (1 − λ)` of at most 49.
+pub const SLOW_EXTRAPOLATION_RATIO: f64 = 0.98;
+
+/// The largest change of a slow mode's ratio `λ` from one year to the next,
+/// as a fraction of `1 − λ`, at which it counts as steady (module
+/// documentation, "The extrapolation", "A slow mode"; ticket M4-57): 0.05,
+/// so that the factor `λ / (1 − λ)` is known to within about 5 %.
+pub const SLOW_EXTRAPOLATION_STEADINESS: f64 = 0.05;
 
 /// The years after an extrapolation whose comparisons it waits out besides
 /// the change of the year after it (module documentation, "The
@@ -3726,9 +3811,13 @@ impl Extrapolation {
     /// least [`EXTRAPOLATION_COSINE`], their ratio `λ` lies in
     /// `(0, EXTRAPOLATION_RATIO]` and within [`EXTRAPOLATION_STEADINESS`] of
     /// the ratio the year before, and no wait is left: `next + Δ λ / (1 − λ)`.
-    /// Returns whether it did; then the next year's change is kept but not
-    /// compared, and [`EXTRAPOLATION_WAIT_YEARS`] comparisons pass before
-    /// another.
+    /// A slow mode is extrapolated the same way (ticket M4-57): a cosine of
+    /// at least [`SLOW_EXTRAPOLATION_COSINE`], a ratio in
+    /// `(EXTRAPOLATION_RATIO, SLOW_EXTRAPOLATION_RATIO]` within
+    /// [`SLOW_EXTRAPOLATION_STEADINESS`]` × (1 − λ)` of the ratio the year
+    /// before, and no wait left. Returns whether it did; then the next year's
+    /// change is kept but not compared, and [`EXTRAPOLATION_WAIT_YEARS`]
+    /// comparisons pass before another.
     pub(crate) fn apply(&mut self, start: &[f64], next: &mut [f64]) -> bool {
         let change: Vec<f64> = next.iter().zip(start).map(|(n, s)| n - s).collect();
         if let Some(last) = &self.last_k {
@@ -3738,7 +3827,8 @@ impl Extrapolation {
                 _ => false,
             };
             if let (Some(c), Some(r)) = (cosine, ratio) {
-                if self.wait == 0 && steady && c >= EXTRAPOLATION_COSINE && in_range(r) {
+                let ordinary = steady && c >= EXTRAPOLATION_COSINE && in_range(r);
+                if self.wait == 0 && (ordinary || slow_mode_of_the_years(c, r, self.ratio)) {
                     to_limit(next, &change, r);
                     self.last_k = None;
                     self.ratio = None;
@@ -3813,6 +3903,21 @@ fn compare(change: &[f64], last: &[f64]) -> (Option<f64>, Option<f64>) {
 /// Whether a ratio of changes lies in `(0, EXTRAPOLATION_RATIO]`.
 fn in_range(ratio: f64) -> bool {
     ratio > 0.0 && ratio <= EXTRAPOLATION_RATIO
+}
+
+/// Whether two successive changes of the start of the year at the cosine
+/// `cosine` and the ratio `ratio`, after a ratio `before` the year before
+/// (none where there was none), follow a slow mode that the extrapolation
+/// takes (module documentation, "The extrapolation", "A slow mode"; ticket
+/// M4-57): a cosine of at least [`SLOW_EXTRAPOLATION_COSINE`], a ratio `λ`
+/// in `(EXTRAPOLATION_RATIO, SLOW_EXTRAPOLATION_RATIO]` and within
+/// [`SLOW_EXTRAPOLATION_STEADINESS`]` × (1 − λ)` of `before`.
+fn slow_mode_of_the_years(cosine: f64, ratio: f64, before: Option<f64>) -> bool {
+    cosine >= SLOW_EXTRAPOLATION_COSINE
+        && ratio > EXTRAPOLATION_RATIO
+        && ratio <= SLOW_EXTRAPOLATION_RATIO
+        && before
+            .is_some_and(|b| (ratio - b).abs() <= SLOW_EXTRAPOLATION_STEADINESS * (1.0 - ratio))
 }
 
 /// `next + change λ / (1 − λ)`, in place: the limit of a sequence whose

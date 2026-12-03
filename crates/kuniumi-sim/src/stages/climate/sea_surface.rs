@@ -1167,7 +1167,9 @@
 //!   once accelerated (ticket M4-56; [`super::coupling`], "Relaxation", "The
 //!   land and the damping") those 9 settle and 1 loop of the 864 is not
 //!   periodic, corner 16's at seed 2, 90°, e = 0.3 (its energy balance's own
-//!   slow mode, follow-up M4-57); the bounds planets settle as before, and
+//!   slow mode, which the extrapolation's slow mode of ticket M4-57 settles
+//!   in 50 years, every loop of the 864 then settling); the bounds planets
+//!   settle as before, and
 //!   on 10,000 cells 27 of the 33 loops of the hot water worlds, corner 113
 //!   at seed 2 now and at seed 1 no longer. Corner 48 at obliquity 45° has
 //!   two periodic states, one with a cold equatorial band, which its loop

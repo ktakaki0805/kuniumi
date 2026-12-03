@@ -651,7 +651,20 @@
 //! and 25 years on 10,000 and 40,000 cells, as before, accelerated from
 //! years 14 and 20, 1.0 × 10⁻³ and 4.4 × 10⁻⁴ K from the loop run on to
 //! 10⁻⁵ K (9.9 × 10⁻⁴ and 3.9 × 10⁻⁴ K before) (the ticket's scratch
-//! probe).
+//! probe). With the extrapolation's slow mode (ticket M4-57;
+//! [`super::energy_balance`], "The extrapolation", "A slow mode"), which the
+//! loop's extrapolation of the year's change takes too, every loop of the
+//! 864 settles: corner 16 at seed 2, 90°, e = 0.3 in 50 years, relaxed from
+//! year 7 as before, 3.1 × 10⁻⁴ K from its loop without relaxation run to
+//! 10⁻⁶ K (369 years without the slow mode), the mode of a highland of
+//! 5,652 m at 6.7° N; corner 16 at seed
+//! 1, 0°, e = 0.3 in 36 years instead of 69; the 17 loops of corner 96
+//! whose energy balance changes (their start) within −2 to +1 years of
+//! before; the others the same bit for bit (845 of the 864), 15,092 years
+//! summed. The bounds planets at seeds 1 to 3 as before but corners 84 and
+//! 86 at seed 1 (31 → 30 and 32 → 30 years; 1,477, 1,416 and 1,383 years
+//! summed); the hot water worlds on 10,000 cells and Earth's loop of seed 1
+//! on 10,000 cells the same bit for bit (the ticket's scratch probe).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!

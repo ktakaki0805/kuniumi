@@ -691,7 +691,7 @@ mod tests {
     /// seeds 1 and 2 two coupled loops are not periodic after 100 years,
     /// chaotic under the easterly: corner 112 (corner 114's gravity of the
     /// smallest bulk density) at seed 1, 0.561 K in its last year, and
-    /// corner 123 (13,000 km, the gravity of the largest bulk density,
+    /// corner 123 (13,000 km, the largest gravity, 40 m/s²,
     /// 8-hour days, a 10-year orbit, 2,500 W/m², the most water, 10 bar) at
     /// seed 2, 0.083 K (follow-up M4-53); the coupled loops take 1,455, 1,484
     /// and 1,412 years summed (with those two), every moisture within 7
@@ -732,6 +732,19 @@ mod tests {
     /// 100 years (10): corner 16 at seed 2, obliquity 90° and e = 0.3, the
     /// slow mode of its energy balance of the sea surface's `A` and `D`
     /// (follow-up M4-57).
+    ///
+    /// The extrapolation's slow mode of ticket M4-57 keeps every list
+    /// empty: the bounds tests at seed 3 in release and debug builds, and a
+    /// scratch scan of the stage's models of the 135 planets at seeds 1 to 3
+    /// with every energy balance the same bit for bit (778, 794 and 783
+    /// years summed; with the sea surface's `A` and `D` too) and the same two
+    /// coupled loops not periodic after 100 years (corner 112 at seed 1,
+    /// corner 123 at seed 2), the coupled loops in 1,477, 1,416 and 1,383
+    /// years summed (1,480, 1,416 and 1,383), corners 84 and 86 at seed 1 a
+    /// year and two sooner, Earth's in 16, 15 and 17. Off the box every
+    /// energy balance and every coupled loop of the 864 planets of ticket
+    /// M4-38's scan settles, corner 16's at seed 2, obliquity 90° and
+    /// e = 0.3 in 50 years.
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

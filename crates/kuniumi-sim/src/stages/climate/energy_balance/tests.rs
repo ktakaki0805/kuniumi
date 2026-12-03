@@ -2385,13 +2385,15 @@ fn the_extrapolation_finds_the_limit_of_a_geometric_sequence() {
 #[test]
 fn the_extrapolation_refuses_what_is_not_geometric() {
     // Ticket M4-29: none of these sequences moves a start in 8 years: a
-    // ratio above EXTRAPOLATION_RATIO (0.95), a negative one (alternating
-    // changes), changes turning between two orthogonal directions, a ratio
-    // that does not hold (0.5, 0.6, 0.7, …: steps of 0.1 against
-    // EXTRAPOLATION_STEADINESS = 0.05), and no change at all.
+    // ratio above SLOW_EXTRAPOLATION_RATIO (0.99; until ticket M4-57, whose
+    // slow mode takes a steady ratio up to 0.98, a ratio of 0.95 above
+    // EXTRAPOLATION_RATIO), a negative one (alternating changes), changes
+    // turning between two orthogonal directions, a ratio that does not hold
+    // (0.5, 0.6, 0.7, …: steps of 0.1 against EXTRAPOLATION_STEADINESS =
+    // 0.05), and no change at all.
     let limit = [280.0, 271.0, 250.0];
     let v = [1.0, -2.0, 0.5];
-    for (name, lambda) in [("ratio 0.95", 0.95), ("ratio −0.5", -0.5)] {
+    for (name, lambda) in [("ratio 0.99", 0.99), ("ratio −0.5", -0.5)] {
         let mut e = Extrapolation::new();
         let years = feed(&mut e, &limit, &[(3.0, lambda, v)], 8);
         assert!(years.iter().all(|(moved, _)| !moved), "{name}");
@@ -2467,6 +2469,115 @@ fn the_extrapolation_waits_after_one() {
         .map(|(k, _)| k as i32 + 1)
         .collect();
     assert_eq!(moved, [3, 7, 11]);
+}
+
+#[test]
+fn the_extrapolation_takes_a_slow_steady_mode() {
+    // Ticket M4-57: starts `x_k = x* + c λᵏ v` with λ = 0.96, above
+    // EXTRAPOLATION_RATIO (0.9) but within SLOW_EXTRAPOLATION_RATIO (0.98):
+    // the changes are parallel (a cosine of 1) and their ratio steady, so
+    // after the third change the next start becomes `x_3 + Δ_2 λ / (1 − λ)`
+    // (a factor of 24), which is `x*` by hand as for λ = 0.6
+    // (`the_extrapolation_finds_the_limit_of_a_geometric_sequence`); the
+    // factor carries the rounding of the changes, so within 10⁻⁹ K. The
+    // years before are left alone, and the extrapolations come at years 3,
+    // 7 and 11, as the ordinary ones (`the_extrapolation_waits_after_one`).
+    let limit = [280.0, 271.0, 250.0];
+    let v = [1.0, -2.0, 0.5];
+    let modes = [(3.0, 0.96, v)];
+    let mut e = Extrapolation::new();
+    let years = feed(&mut e, &limit, &modes, 3);
+    for (k, (moved, next)) in years.iter().take(2).enumerate() {
+        assert!(!moved, "year {k}");
+        let own = geometric_start(&limit, &modes, k as i32 + 1);
+        for (a, b) in next.iter().zip(&own) {
+            assert_same(*a, *b, "a start left alone");
+        }
+    }
+    let (moved, next) = &years[2];
+    assert!(moved);
+    for (x, l) in next.iter().zip(&limit) {
+        assert_near(*x, *l, 1e-9, "the limit of the slow mode");
+    }
+    let mut e = Extrapolation::new();
+    let moved: Vec<i32> = feed(&mut e, &limit, &modes, 12)
+        .iter()
+        .enumerate()
+        .filter(|(_, (m, _))| *m)
+        .map(|(k, _)| k as i32 + 1)
+        .collect();
+    assert_eq!(moved, [3, 7, 11]);
+    // Steady geometric sequences on either side of SLOW_EXTRAPOLATION_RATIO
+    // (0.98): a ratio of 0.975 is taken at its third change, 0.985 never
+    // (review of ticket M4-57). At the bounds themselves, by the rule alone:
+    // a cosine of exactly 0.9999 and a ratio of exactly 0.98 (the owner's
+    // values, SLOW_EXTRAPOLATION_COSINE and SLOW_EXTRAPOLATION_RATIO) are
+    // taken, the next double above 0.98, the one below 0.9999 and
+    // EXTRAPOLATION_RATIO itself (the ordinary tier's) are not, nor is a
+    // ratio without one the year before.
+    for (lambda, extrapolated) in [(0.975, Some(2)), (0.985, None)] {
+        let mut e = Extrapolation::new();
+        let first = feed(&mut e, &limit, &[(3.0, lambda, v)], 8)
+            .iter()
+            .position(|(m, _)| *m);
+        assert_eq!(first, extrapolated, "a ratio of {lambda}");
+    }
+    let (bound, cosine) = (0.98_f64, 0.9999_f64);
+    let above = f64::from_bits(bound.to_bits() + 1);
+    let below = f64::from_bits(cosine.to_bits() - 1);
+    assert!(slow_mode_of_the_years(1.0, bound, Some(bound)));
+    assert!(slow_mode_of_the_years(cosine, 0.95, Some(0.95)));
+    assert!(!slow_mode_of_the_years(1.0, above, Some(above)));
+    assert!(!slow_mode_of_the_years(below, 0.95, Some(0.95)));
+    assert!(!slow_mode_of_the_years(
+        1.0,
+        EXTRAPOLATION_RATIO,
+        Some(EXTRAPOLATION_RATIO)
+    ));
+    assert!(!slow_mode_of_the_years(1.0, 0.95, None));
+    // A ratio that is steady within EXTRAPOLATION_STEADINESS but not within
+    // SLOW_EXTRAPOLATION_STEADINESS × (1 − λ): ratios of 0.91, 0.92, …,
+    // 0.98, steps of 0.01 against at most 0.0045 (at λ = 0.91).
+    let mut e = Extrapolation::new();
+    let mut start = vec![280.0, 271.0, 250.0];
+    let mut size = 1.0;
+    for k in 0..8 {
+        let mut next: Vec<f64> = (0..3).map(|i| start[i] + size * v[i]).collect();
+        assert!(
+            !e.apply(&start, &mut next),
+            "a drifting slow ratio, year {k}"
+        );
+        start = next;
+        size *= 0.91 + 0.01 * f64::from(k);
+    }
+    // Changes that turn by θ each year in a plane at a steady ratio of
+    // 0.96 cos θ: with a cosine of 0.9995, below SLOW_EXTRAPOLATION_COSINE
+    // (0.9999), never; with 0.99995 at the third change.
+    for (cosine, extrapolated) in [(0.9995_f64, None), (0.99995, Some(2))] {
+        let sine = (1.0 - cosine * cosine).sqrt();
+        let mut e = Extrapolation::new();
+        let mut start = vec![280.0, 271.0, 250.0];
+        let mut direction = [1.0, 0.0];
+        let mut size = 1.0;
+        let mut first = None;
+        for k in 0..8 {
+            let mut next = vec![
+                start[0] + size * direction[0],
+                start[1] + size * direction[1],
+                start[2],
+            ];
+            if e.apply(&start, &mut next) && first.is_none() {
+                first = Some(k);
+            }
+            start = next;
+            direction = [
+                cosine * direction[0] - sine * direction[1],
+                sine * direction[0] + cosine * direction[1],
+            ];
+            size *= 0.96;
+        }
+        assert_eq!(first, extrapolated, "a cosine of {cosine}");
+    }
 }
 
 #[test]
@@ -3626,6 +3737,82 @@ fn a_dry_planet_s_mountains_settle() {
         1_000,
     );
     assert!(years <= 30, "{years} years");
+}
+
+#[test]
+fn a_dry_planet_s_slow_land_mode_settles() {
+    // Ticket M4-57: corner 16 (1,500 km, 8-hour days, a 90-day year,
+    // 2,500 W/m², no water, 0.1 bar) off the bounds tests' box, on 1,000
+    // cells, with the sea surface's `A` and `D` (as the coupled loop runs
+    // it): at obliquity 90°, e = 0.3, seed 2 and at 60°, e = 0.0167, seed 1
+    // the energy balance was not periodic after 100 years (3.98 × 10⁻³ and
+    // 2.96 × 10⁻³ K in the last year), 0.133 and 0.075 K from its periodic
+    // state run to 10⁻⁷ K (462 and 368 years), the two of M4-38's 864 planets
+    // left since ticket M4-51. The year's own map has a slow mode there: the
+    // surface of a highland of 5,652 m at 6.7° N (and of 6,996 m at 25.7° S)
+    // crosses the snow's ramp in 16 (11) of its 48 sub-steps under a high
+    // sun, whose snow feedback exceeds B, and held by the diffusion the
+    // Jacobian of the year on the cell and its two rings of neighbours has
+    // its largest eigenvalue at 0.973 (0.981), which the balance step,
+    // without the land's snow (ticket M4-51), leaves at a ratio of 0.95 to
+    // 0.97 a year, above EXTRAPOLATION_RATIO (the ticket's scratch probe,
+    // `out/M4-57/probe/`). With the slow mode of the extrapolation (module
+    // documentation, "The extrapolation") periodic in 38 and 45 years,
+    // 2.7 × 10⁻³ and 3.7 × 10⁻⁴ K from those states (the prototype).
+    // Release builds only (a few seconds).
+    if cfg!(debug_assertions) {
+        return;
+    }
+    // The obliquities as the probe's (90 π) / 180 and (60 π) / 180.
+    for (name, obliquity_deg, eccentricity, seed, bound) in [
+        ("corner 16 at 90°, e = 0.3, seed 2", 90.0, 0.3, 2, 50),
+        ("corner 16 at 60°, e = 0.0167, seed 1", 60.0, 0.0167, 1, 60),
+    ] {
+        let params = PlanetParams {
+            obliquity_rad: obliquity_deg * PI / 180.0,
+            orbital_eccentricity: eccentricity,
+            ..corner_16()
+        };
+        let settings = Settings {
+            cells: 1_000,
+            allow_partial: true,
+            ..Settings::default()
+        };
+        let world =
+            crate::generate_through_crust(&params, &settings, seed).expect("a partial world");
+        let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+        let model = EnergyBalance::new(
+            &crate::stages::climate::sea_surface::SeaSurfaceParams::energy_balance(&params),
+            &world.grid,
+            heights,
+            world.sea_level_m,
+            params.orbital_period_s,
+            &monthly_zenith_cosine(&params, &world.grid),
+        );
+        let insolation = monthly_insolation(&params, &world.grid);
+        let (t, _) = periodic_run(
+            &model,
+            &insolation,
+            None,
+            true,
+            PERIODIC_TOLERANCE_K,
+            MAX_YEARS,
+        );
+        let (reference, _) = periodic_run(&model, &insolation, None, true, 1e-7, 3_000);
+        let distance = largest_change_k(&t.sea_level_k, &reference.sea_level_k);
+        println!(
+            "{name}: {} years, change {:.2e} K; {distance:.2e} K from its state run to 10⁻⁷ K \
+             ({} years)",
+            t.years, t.change_k, reference.years
+        );
+        assert!(t.converged, "{name}: {} years, {:e} K", t.years, t.change_k);
+        assert!(t.years <= bound, "{name}: {} years", t.years);
+        assert!(reference.converged, "{name}: the reference");
+        for month in t.sea_level_k.iter().chain(&t.surface_k) {
+            assert!(month.iter().all(|v| v.is_finite() && *v > 0.0), "{name}");
+        }
+        assert!(distance <= 5e-3, "{name}: {distance:e} K");
+    }
 }
 
 #[test]
