@@ -2133,9 +2133,11 @@ fn partial_years_that_reach_their_slow_mode_never_swing() {
 }
 
 #[test]
-fn the_step_adds_no_sea_ice() {
+fn the_step_moves_no_snow_and_adds_no_sea_ice() {
     // Ticket M4-31: in the balance step's sunlight S(T + δ) a shift may
-    // take ice from a sea but not add any; land keeps its snow both ways.
+    // take ice from a sea but not add any. Ticket M4-51: a shift neither
+    // adds snow to land nor takes any; the land keeps the snow of its own
+    // sub-steps (until then both ways: f = 0.6 shifted down, 0.4 up).
     // On the octahedron with Earth's parameters and no lapse rate, the
     // year's sub-steps all at one temperature per cell, 400 W/m² in every
     // month: by hand, the ice fraction of each sub-step is that of the
@@ -2144,11 +2146,12 @@ fn the_step_adds_no_sea_ice() {
     // α_k the month's ice-free albedo of the cell. Cells: land at 268.15 K
     // (f = 0.5), a sea open at 273.65 K (f = 0), a sea in its ramp at
     // 272.25 K (f = 0.5), a sea under full ice at 270 K (f = 1), two seas
-    // at 300 K. Shifted down (−1, −1, −0.45, −2 K) the land's snow grows
-    // to f = 0.6 and each sea keeps its own fraction (0, 0.5, 1: the shift
-    // would have given 0.2778, 0.75 and 1); shifted up (+1, +1, +0.45,
-    // +2 K) f = 0.4, 0, 0.25 and (273.15 − 272) / 1.8 = 0.6389. And S does
-    // not fall as the shift rises, from −3 to +3 K in steps of 0.05 K.
+    // at 300 K. Shifted down (−1, −1, −0.45, −2 K) the land keeps f = 0.5
+    // and each sea its own fraction (0, 0.5, 1: the shift would have given
+    // 0.2778, 0.75 and 1); shifted up (+1, +1, +0.45, +2 K) the land keeps
+    // f = 0.5 and the seas take 0, 0.25 and (273.15 − 272) / 1.8 = 0.6389.
+    // S does not fall as the shift rises, from −3 to +3 K in steps of
+    // 0.05 K, and the land's is the same at every shift, bit for bit.
     let grid = SphereGrid::octahedron();
     let heights = [0.5, -10.0, -10.0, -10.0, -10.0, -10.0];
     let p = EnergyBalanceParams {
@@ -2173,11 +2176,11 @@ fn the_step_adds_no_sea_ice() {
     for (shift, fractions) in [
         (
             [-1.0, -1.0, -0.45, -2.0, 0.0, 0.0],
-            [0.6, 0.0, 0.5, 1.0, 0.0, 0.0],
+            [0.5, 0.0, 0.5, 1.0, 0.0, 0.0],
         ),
         (
             [1.0, 1.0, 0.45, 2.0, 0.0, 0.0],
-            [0.4, 0.0, 0.25, up_sea, 0.0, 0.0],
+            [0.5, 0.0, 0.25, up_sea, 0.0, 0.0],
         ),
         ([0.0; 6], [0.5, 0.0, 0.5, 1.0, 0.0, 0.0]),
     ] {
@@ -2192,6 +2195,7 @@ fn the_step_adds_no_sea_ice() {
         }
     }
     let mut before = model.annual_absorbed_w_m2(&substeps, &temperature, &[-3.0; 6], &insolation);
+    let land = before[0];
     for step in 1..=120 {
         let shift = -3.0 + 0.05 * f64::from(step);
         let absorbed =
@@ -2199,6 +2203,7 @@ fn the_step_adds_no_sea_ice() {
         for i in 0..6 {
             assert!(absorbed[i] >= before[i], "cell {i} at {shift} K");
         }
+        assert_same(absorbed[0], land, "the land's sunlight");
         before = absorbed;
     }
 }
@@ -3177,6 +3182,25 @@ fn slow_planet(hours: f64, pressure_pa: f64, obliquity_deg: f64, flux_w_m2: f64)
 /// periodic tolerance (an unstable state or a ghost would move on).
 /// Returns the years.
 fn assert_stable_periodic_state(name: &str, params: &PlanetParams, seed: u64, cells: u32) -> u32 {
+    assert_stable_periodic_state_with(
+        name,
+        params,
+        &EnergyBalanceParams::for_planet(params),
+        seed,
+        cells,
+    )
+}
+
+/// [`assert_stable_periodic_state`] with the energy balance's parameters
+/// `balance` (ticket M4-51: those of the sea surface,
+/// `SeaSurfaceParams::energy_balance`, as the coupled loop runs them).
+fn assert_stable_periodic_state_with(
+    name: &str,
+    params: &PlanetParams,
+    balance: &EnergyBalanceParams,
+    seed: u64,
+    cells: u32,
+) -> u32 {
     let settings = Settings {
         cells,
         allow_partial: true,
@@ -3185,7 +3209,7 @@ fn assert_stable_periodic_state(name: &str, params: &PlanetParams, seed: u64, ce
     let world = crate::generate_through_crust(params, &settings, seed).expect("a partial world");
     let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let model = EnergyBalance::new(
-        &EnergyBalanceParams::for_planet(params),
+        balance,
         &world.grid,
         heights,
         world.sea_level_m,
@@ -3362,7 +3386,10 @@ fn the_step_takes_its_sunlight_at_the_sub_steps_mean_temperatures() {
     // temperature, the trapezoid of its start and end, shifted by δ. The
     // months record the starts of their sub-steps without changing their
     // own bits; per cell S is bit for bit the albedos of those means summed
-    // by hand; and the mean of each month's four sub-step means is its
+    // by hand (the land's unshifted since ticket M4-51: a shift moves no
+    // snow; the seas' shifted, the shift being positive, at which a shift
+    // takes their ice, ticket M4-31); and the mean of each month's four
+    // sub-step means is its
     // monthly mean, the trapezoidal mean of the ends of its sub-steps
     // (within 10⁻¹² relative: the same sums in another order). On Earth's
     // world of 2,000 cells (seed 1) and on corner 16's of 1,000 (seed 3),
@@ -3458,7 +3485,11 @@ fn the_step_takes_its_sunlight_at_the_sub_steps_mean_temperatures() {
             let mut by_hand = vec![0.0; n];
             for (s, mean) in sub_means.iter().enumerate() {
                 let k = s / SUBSTEPS_PER_MONTH;
-                let shifted: Vec<f64> = mean.iter().map(|x| x + shift).collect();
+                let shifted: Vec<f64> = mean
+                    .iter()
+                    .zip(model.ocean())
+                    .map(|(x, &ocean)| if ocean { x + shift } else { *x })
+                    .collect();
                 let albedos = model.albedos(k, &shifted);
                 for i in 0..n {
                     by_hand[i] += insolation[k][i] * (1.0 - albedos[i]);
@@ -3522,8 +3553,56 @@ fn a_mountain_in_the_snow_ramp_settles() {
     // the years measured then, 44 (20 before); since the sea's ramp from
     // its freezing point and the winter inversion of ticket M4-28 in 12,
     // and with the extrapolation of ticket M4-29 in 12, within 20 again.
+    // Since the step's sunlight without the land's snow feedback (ticket
+    // M4-51) in 19, the step no longer carrying the mountains' snow (30
+    // years without the step then move no monthly mean by more than
+    // 1.0 × 10⁻⁵ K).
     let years = assert_stable_periodic_state("corner 16", &corner_16(), 3, 1_000);
     assert!(years <= 20, "{years} years");
+}
+
+#[test]
+fn a_dry_planet_s_mountains_settle() {
+    // Ticket M4-51: corner 16 (1,500 km, 8-hour days, a 90-day year,
+    // 2,500 W/m², no water, 0.1 bar) off the bounds tests' box, on 1,000
+    // cells. Its sea level lies at its lowest surface, −8,000 m, and its
+    // mountains stand up to 13.6 km above it, in the ramp of the snow's
+    // albedo though their sea-level temperatures are 290–400 K. Until the
+    // ticket the step's sunlight shifted the land's snow with the whole
+    // seasonal cycle, a feedback of up to about 20 W m⁻² K⁻¹ in a sunlit
+    // sub-step against B = 2.09, while a land cell keeps only e^{−z} = 13 %
+    // of a shift of its start through the 90-day year (C/B = 44 days): the
+    // step jumped by +11 to +38 K on drifts of +0.05 to +0.31 K, the next
+    // year undid most of it, and the cycle repeated every 4 to 5 years. At
+    // obliquity 45° and e = 0.6, seed 1, the energy balance was not periodic
+    // after 100 years; at 45° and e = 0.0167, seed 2, with the sea surface's
+    // `A` and `D` (as the coupled loop runs it; cells 663, 697 and 752
+    // traced) not within 1,000 (the ticket's scratch probe). In M4-38's scan
+    // of corner 16 (obliquities 0°, 45°, 60° and 90°, e = 0.0167, 0.3 and
+    // 0.6, seeds 1 to 8) its energy balance did not settle in 25 of the 96
+    // runs, with the sea surface's `A` and `D` in 31; with the land's snow
+    // out of the step, in none and in 2. Measured here: 16 and 19 years.
+    // 45° as the probe's (45 π) / 180.
+    let obliquity_rad = 45.0 * core::f64::consts::PI / 180.0;
+    let eccentric = PlanetParams {
+        obliquity_rad,
+        orbital_eccentricity: 0.6,
+        ..corner_16()
+    };
+    let years = assert_stable_periodic_state("corner 16 at 45°, e = 0.6", &eccentric, 1, 1_000);
+    assert!(years <= 30, "{years} years");
+    let tilted = PlanetParams {
+        obliquity_rad,
+        ..corner_16()
+    };
+    let years = assert_stable_periodic_state_with(
+        "corner 16 at 45° with the sea surface's A and D",
+        &tilted,
+        &crate::stages::climate::sea_surface::SeaSurfaceParams::energy_balance(&tilted),
+        2,
+        1_000,
+    );
+    assert!(years <= 30, "{years} years");
 }
 
 #[test]
@@ -4375,4 +4454,7 @@ fn golden_fingerprint_of_earth_temperature() {
 /// final extrapolation's second try above a ninth of the tolerance;
 /// world-breaking; was 0x400A_FAF3_3E4A_5BAF) after the other tests passed and the
 /// images of out/M4-34 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x60CF_9EA7_D59B_037A;
+/// Recorded again in ticket M4-51 (the balance step's sunlight without the
+/// land's snow feedback; world-breaking; was 0x60CF_9EA7_D59B_037A) after the other tests
+/// passed and the maps of out/M4-51 were viewed (13 years, as before).
+const GOLDEN_FINGERPRINT: u64 = 0xA6A7_9FBB_ABD2_83C7;

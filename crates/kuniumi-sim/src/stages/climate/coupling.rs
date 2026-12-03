@@ -557,6 +557,21 @@
 //! "Limitations"; follow-up M4-54); neither a deeper acceleration (10 or
 //! 20 iterates) nor a wider frictional layer settles every hot water world
 //! (1.5 spacings settles the six but unsettles three others).
+//! Off the bounds tests' box (ticket M4-38's scan of 864 planets, 1,000
+//! cells) 32 loops of the dry corner 16 (1,500 km, 8-hour days, a 90-day
+//! year, 2,500 W/m², no water, 0.1 bar) were not periodic after 100 years
+//! (24 with the `A` and `D` of ticket M4-39, 30 with those of ticket
+//! M4-49): they were its energy balance's with the sea surface's `A` and
+//! `D` (that model alone did not settle in 31 runs, 29 of them the same),
+//! whose balance step cycled on the planet's mountains in the ramp of the
+//! snow's albedo, the circulation and the few seas at its sea level
+//! deciding none of them; since the step takes no snow feedback on land
+//! (ticket M4-51; [`super::energy_balance`], "The step's snow and sea
+//! ice") 8 are not, 7 of which settle relaxed by `β` alone or without the
+//! relaxation, as do corner 48's two at obliquity 45° and e = 0.3 at seeds
+//! 4 and 7, the other 2 of the 10 left: the relaxation and the
+//! acceleration leave them unsettled (follow-up M4-56; the ticket's scratch
+//! probe).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
 //!

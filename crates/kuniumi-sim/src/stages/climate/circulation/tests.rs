@@ -1543,7 +1543,10 @@ fn circulation_fingerprint(c: &Circulation) -> u64 {
 /// final extrapolation's second try above a ninth of the tolerance;
 /// world-breaking; was 0x8CC1_8038_4296_2315) after the other tests passed and the
 /// images of out/M4-34 were viewed.
-const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0x7AA0_8692_111C_7FF1;
+/// Recorded again in ticket M4-51 (the balance step's sunlight without the
+/// land's snow feedback; world-breaking; was 0x7AA0_8692_111C_7FF1) after the other tests
+/// passed and the maps of out/M4-51 were viewed.
+const UNSMOOTHED_GOLDEN_FINGERPRINT: u64 = 0xE0E2_1E03_C58D_9DE4;
 
 // ---------------------------------------------------------------------------
 // The equatorial easterly (ticket M4-41).
@@ -1731,4 +1734,7 @@ fn golden_fingerprint_of_earth_circulation() {
 /// in `CirculationParams::for_planet`; world-breaking; was
 /// 0x4F64_D55F_84DD_A2CE) after the other tests passed and the maps of
 /// out/M4-52 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x1AC3_6403_AD93_3560;
+/// Recorded again in ticket M4-51 (the balance step's sunlight without the
+/// land's snow feedback; world-breaking; was 0x1AC3_6403_AD93_3560) after the other tests
+/// passed and the maps of out/M4-51 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x03A3_84A5_51C4_0B11;

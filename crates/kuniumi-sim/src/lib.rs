@@ -702,6 +702,23 @@ mod tests {
     /// 0° at seed 5) and 8 newly settled (4 of corner 16's, corner 48 at 45°
     /// at seeds 4 at e = 0.0167 and 6, orbit 0 at 0° at seeds 4 and 6, the
     /// CLI's warnings planet before).
+    ///
+    /// The balance step's sunlight without the land's snow feedback of
+    /// ticket M4-51 keeps every list empty: the bounds tests at seed 3 in
+    /// release and debug builds, and a scratch scan of the stage's models of
+    /// the 135 planets at seeds 1 to 3 with the same two coupled loops not
+    /// periodic after 100 years as before (corner 112 at seed 1, corner 123
+    /// at seed 2), the energy balances in 778, 794 and 783 years summed
+    /// (772, 785 and 775), corner 16's in 19, 25 and 19 (14, 17 and 12), the
+    /// coupled loops in 1,460, 1,505 and 1,408 (1,455, 1,484 and 1,412),
+    /// Earth's in 16, 15 and 17. Off the box, of the 864 planets of ticket
+    /// M4-38's scan 10 coupled loops are not periodic after 100 years (35):
+    /// 8 of corner 16's (32; 6 newly unsettled and 30 newly settled) and
+    /// corner 48 at obliquity 45° and e = 0.3 at seeds 4 and 7, left
+    /// unsettled by the loop's relaxation and acceleration, 9 of the 10
+    /// settling relaxed by `β` alone or without the relaxation (follow-up
+    /// M4-56); orbit 0 at seed 5 settles;
+    /// every energy balance settles (corner 16's did not in 25 runs).
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

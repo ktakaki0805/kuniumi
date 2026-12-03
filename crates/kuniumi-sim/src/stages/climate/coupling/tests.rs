@@ -1192,7 +1192,10 @@ fn golden_fingerprint_of_the_hottest_orbit() {
 /// 0xD2F1_73B3_56A7_E6B9) after the other tests passed and the maps of
 /// out/M4-49 were viewed (24 years; the value of ticket M4-43's
 /// implementation).
-const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x7C45_71E4_4FEB_2964;
+/// Recorded again in ticket M4-51 (the balance step's sunlight without the
+/// land's snow feedback; world-breaking; was 0x7C45_71E4_4FEB_2964) after the other tests
+/// passed and the maps of out/M4-51 were viewed (24 years, as before).
+const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x3FB8_68E2_A568_A35D;
 
 // ---------------------------------------------------------------------------
 // The loop on the mixed layer (ticket M4-35).
@@ -1584,7 +1587,10 @@ fn golden_fingerprint_of_the_coupled_mixed_layer() {
 /// equatorial easterly and the thermocline, and `A` and `D` fitted again;
 /// world-breaking; was 0x54B3_2149_AEFB_0CAF) after the other tests passed
 /// and the maps of out/M4-52 were viewed (20 years).
-const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x58FC_1C65_C137_F2EF;
+/// Recorded again in ticket M4-51 (the balance step's sunlight without the
+/// land's snow feedback; world-breaking; was 0x58FC_1C65_C137_F2EF) after the other tests
+/// passed and the maps of out/M4-51 were viewed (20 years, as before).
+const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x207D_E07C_18E9_B938;
 
 // ---------------------------------------------------------------------------
 // The sea surface's solver fallbacks (ticket M4-42).
@@ -1819,7 +1825,17 @@ fn earth_s_loop_with_the_overturning_keeps_the_freezing_point() {
     // years, 0xBD08_53F9_C7E5_6CC6 (its branch's scan `br1_fit`), without it
     // 27 years, 0x94B4_21C6_50AB_244A (`main`'s code at 265b3a2,
     // `base_fit`); the loop without the friction no longer stalls, so with
-    // the relaxation it is the loop with `β` = 1, bit for bit.
+    // the relaxation it is the loop with `β` = 1, bit for bit. Since the
+    // balance step's sunlight without the land's snow feedback (ticket
+    // M4-51; world-breaking) the hashes are recorded again after the other
+    // tests passed: with the friction 18 years, never relaxed, as before,
+    // 0xF952_63E1_D935_1E44 (was 0xBD08_53F9_C7E5_6CC6); without it, with
+    // `β` = 1, 27 years as before, 0x6393_6579_D890_7724 (was
+    // 0x94B4_21C6_50AB_244A). The loop without the friction stalls again,
+    // in year 12, and accelerated settles in 23 years, 7.7 × 10⁻⁴ K from the
+    // loop with `β` = 1 (the stall's fixed points are the loop's; bound
+    // 2 × 10⁻³ K, two loops each stopped within the tolerance of a year's
+    // change of the same state).
     let earth = PlanetParams::earth();
     let with = overturning_run(&earth, 3, MAX_YEARS, true);
     let before = overturning_run(&earth, 3, MAX_YEARS, false);
@@ -1835,7 +1851,7 @@ fn earth_s_loop_with_the_overturning_keeps_the_freezing_point() {
     assert_eq!(with.relaxed_from_year, None);
     assert!(with.sea_surface.temperature.converged);
     assert_eq!(with, before);
-    assert_eq!(state_hash(&with), 0xBD08_53F9_C7E5_6CC6);
+    assert_eq!(state_hash(&with), 0xF952_63E1_D935_1E44);
     if !cfg!(debug_assertions) {
         let without = overturning_run_with(&earth, 3, MAX_YEARS, true, &without_friction());
         let plain = overturning_run_on(
@@ -1853,12 +1869,18 @@ fn earth_s_loop_with_the_overturning_keeps_the_freezing_point() {
             plain.sea_surface.temperature.years,
             state_hash(&plain)
         );
+        let apart = largest_change_k(
+            &without.sea_surface.temperature.sea_level_k,
+            &plain.sea_surface.temperature.sea_level_k,
+        );
+        println!("the two loops without the friction {apart:e} K apart");
         assert!(without.sea_surface.temperature.converged);
+        assert!(plain.sea_surface.temperature.converged);
         assert_eq!(without.deep_water_k.to_bits(), freezing.to_bits());
-        assert_eq!(without.relaxed_from_year, None);
+        assert_eq!(without.relaxed_from_year, Some(13));
         assert_eq!(plain.relaxed_from_year, None);
-        assert_eq!(state_hash(&without), state_hash(&plain));
-        assert_eq!(state_hash(&plain), 0x94B4_21C6_50AB_244A);
+        assert!(apart <= 2e-3, "{apart:e}");
+        assert_eq!(state_hash(&plain), 0x6393_6579_D890_7724);
     }
 }
 
@@ -2101,7 +2123,10 @@ fn the_stall_needs_the_overturning() {
     // build of `main` at c6ce2c1 with `A` = 203.0 W/m² and `D⊕` = 0.400
     // W m⁻² K⁻¹); with the stall evaluated
     // without the overturning (the mutant) it stalls in year 14 and takes 48
-    // years (ticket M4-49's scratch probe).
+    // years (ticket M4-49's scratch probe). Since the balance step's sunlight
+    // without the land's snow feedback (ticket M4-51; world-breaking) it
+    // still settles in 28 years, never relaxed, its state hash recorded
+    // again (was 0xC1C6_E616_5D78_A288) after the other tests passed.
     if cfg!(debug_assertions) {
         return;
     }
@@ -2119,7 +2144,7 @@ fn the_stall_needs_the_overturning() {
         state_hash(&c)
     );
     assert_eq!(c.relaxed_from_year, None);
-    assert_eq!(state_hash(&c), 0xC1C6_E616_5D78_A288);
+    assert_eq!(state_hash(&c), 0x15BE_801C_1306_1490);
 }
 
 // ---------------------------------------------------------------------------
@@ -2181,4 +2206,40 @@ fn the_hot_water_worlds_settle_on_finer_grids() {
             c.relaxed_from_year
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// The dry planet off the bounds tests' box (ticket M4-51).
+
+#[test]
+fn a_dry_planet_s_coupled_loop_settles() {
+    // Ticket M4-51: corner 16 of the bounds tests (1,500 km, 8-hour days, a
+    // 90-day year, 2,500 W/m², no water, 0.1 bar; its seas the cells at its
+    // sea level, −8,000 m) at obliquity 45° and seed 2 (1,000 cells), off
+    // the box. The coupled loop runs the energy balance of the sea surface's
+    // `A` and `D`, whose balance step cycled on the planet's mountains in the
+    // snow's ramp (the step's sunlight shifting the land's snow with the
+    // whole seasonal cycle; `energy_balance`, "The step's snow and sea
+    // ice"): not periodic after 100 years, its last change 0.60 K, though the
+    // energy balance of the stage settled in 13 (M4-52's scan of M4-38's 864
+    // planets; the ticket's scratch probe). In that scan 32 of corner 16's
+    // 96 loops were not periodic after 100 years, the energy balance of the
+    // sea surface's `A` and `D` alone in 31, 29 of them the same runs. With
+    // the land's snow out of the step 8 of the 96 loops are not (follow-up
+    // M4-56), and this one settles in 24 years.
+    // Release builds only (a few seconds).
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let params = PlanetParams {
+        obliquity_rad: 45.0 * core::f64::consts::PI / 180.0,
+        ..bounds_corner(16)
+    };
+    let c = stage_run_on(&params, 1_000, 2);
+    let years = assert_settled("corner 16 at 45° at seed 2", &c, 40);
+    let range = check_finite(&c, (100.0, 700.0));
+    println!(
+        "{years} years, relaxed from {:?}, {range:?} K",
+        c.relaxed_from_year
+    );
 }

@@ -172,7 +172,8 @@ parallel with later milestones.
 | [M4-46](M4-46-overturning-fine-grids.md) | The Ekman overturning on the hot, fast water worlds: finer grids | M4-45 |
 | [M4-47](M4-47-overturning-slow-earth-loop.md) | The slow mode of Earth's coupled loop with the Ekman overturning | M4-49, M4-52 |
 | [M4-50](M4-50-overturning-strength-other-worlds.md) | The Ekman overturning's strength on generated worlds | M4-49, M4-52 |
-| [M4-51](M4-51-off-box-coupled-loops.md) | The coupled loops newly unsettled off the bounds tests' box | M4-49 |
+| [M4-51](M4-51-off-box-coupled-loops.md) | The coupled loops newly unsettled off the bounds tests' box | M4-49, M4-52 |
+| [M4-56](M4-56-accelerated-loops-off-box.md) | The accelerated coupled loops off the box that the plain loop settles | M4-51 |
 | [M4-53](M4-53-thermocline-bounds-hot-water-worlds.md) | The thermocline's bounds and the hot water worlds under the easterly | M4-52 |
 | [M4-54](M4-54-hot-thick-water-worlds-fine-grids.md) | The hot 10-bar water worlds on finer grids: fronts and several periodic states | M4-53 |
 | [M4-13](M4-13-latent-heat.md) | Latent heat: evaporation paid by the energy balance | M4-06 |

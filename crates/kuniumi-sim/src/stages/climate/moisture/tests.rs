@@ -2146,4 +2146,7 @@ fn golden_fingerprint_of_earth_moisture() {
 /// easterly and the thermocline, `A` and `D` fitted again and the gust
 /// speed lowered to 0.5 m/s; world-breaking; was 0x02F2_D049_F646_5E7A)
 /// after the other tests passed and the maps of out/M4-52 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0x6896_9073_0983_B64E;
+/// Recorded again in ticket M4-51 (the balance step's sunlight without the
+/// land's snow feedback; world-breaking; was 0x6896_9073_0983_B64E) after the other tests
+/// passed and the maps of out/M4-51 were viewed (3 years).
+const GOLDEN_FINGERPRINT: u64 = 0xC2CE_ACEB_586C_2052;

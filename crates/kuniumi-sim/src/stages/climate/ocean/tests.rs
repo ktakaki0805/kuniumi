@@ -1559,4 +1559,7 @@ fn golden_fingerprint_of_earth_currents() {
 /// equatorial easterly of ticket M4-41; world-breaking; was
 /// 0xF211_2FD7_849F_0CD2) after the other tests passed and the maps of
 /// out/M4-52 were viewed.
-const GOLDEN_FINGERPRINT: u64 = 0xA8E3_1EB7_2FD0_9DCD;
+/// Recorded again in ticket M4-51 (the balance step's sunlight without the
+/// land's snow feedback; world-breaking; was 0xA8E3_1EB7_2FD0_9DCD) after the other tests
+/// passed and the maps of out/M4-51 were viewed.
+const GOLDEN_FINGERPRINT: u64 = 0x3CDB_BD39_0191_2B73;

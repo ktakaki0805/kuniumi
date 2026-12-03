@@ -1154,7 +1154,16 @@
 //!   unsettled, 6 of them corner 16's, corner 48 at obliquity 45° and
 //!   e = 0.3 at seeds 4 and 7 and orbit 0 at obliquity 0° at seed 5; 8
 //!   newly settled, among them orbit 0 at seed 4, the CLI's warnings planet
-//!   before, which takes corner 48 at seed 4 since). Earth's own
+//!   before, which takes corner 48 at seed 4 since). With the balance
+//!   step's sunlight without the land's snow feedback (ticket M4-51;
+//!   [`super::energy_balance`], "The step's snow and sea ice") 10 of the
+//!   864 coupled loops are not periodic after 100 years: corner 48 at
+//!   obliquity 45° and e = 0.3 at seeds 4 and 7 and 8 of corner 16's (32
+//!   before, whose loops were those of its energy balance with the sea
+//!   surface's `A` and `D`, cycling in the step on its mountains), left
+//!   unsettled by the loop's relaxation and acceleration, 9 of them
+//!   settling relaxed by `β` alone or without the relaxation (follow-up
+//!   M4-56). Earth's own
 //!   loop with the overturning (M4-40's `A` and `D`, the stage's sea
 //!   surface since ticket M4-49) settled in 46 and 56 years on 10,000 and
 //!   40,000 cells but was not periodic after [`MAX_YEARS`] on 160,000,

@@ -1656,6 +1656,26 @@ section: every change after which an existing seed produces a different world
   `the_overturning_carries_heat_on_other_worlds`, holds three such worlds
   within 0.8–2.9 PW and their equators at 20–31 °C, colder than either
   side. No world changes.
+- M4-51: the balance step's sunlight `S(T + δ)` keeps each land cell's snow
+  at that of its own sub-steps: a shift neither adds snow to land nor takes
+  any (a sea's ice as before: taken, never added). The step had cycled on
+  the mountains of dry, fast planets in the ramp of the snow's albedo
+  (corner 16 of the bounds tests, whose sea level lies 13.6 km below its
+  highest land: shifts of +11 to +38 K on drifts of a tenth of a kelvin,
+  undone by the next year), where the land forgets a shift of its start
+  within the year. In M4-38's scan of 864 planets (1,000 cells) corner
+  16's energy balance now settles in all of its 96 runs (25 did not) and
+  10 coupled loops are not periodic after 100 years instead of 35 (corner
+  16's 8 instead of 32; corner 48's two at obliquity 45° and e = 0.3,
+  follow-up M4-56); the bounds planets as before (corner 16's energy
+  balance in 19 years at seed 3 instead of 12); Earth's energy balance in
+  the same 13 years on 10,000 and 40,000 cells, its mean within 10⁻⁶ K.
+  `earth_s_loop_with_the_overturning_keeps_the_freezing_point`: Earth's
+  1,000-cell loop without the friction of the grid stalls again (year 12)
+  and settles accelerated in 23 years, 7.7 × 10⁻⁴ K from the loop with
+  `β` = 1 (27 years). New tests `a_dry_planet_s_mountains_settle` and
+  `a_dry_planet_s_coupled_loop_settles`; `the_step_adds_no_sea_ice` is now
+  `the_step_moves_no_snow_and_adds_no_sea_ice`.
 
 ### Removed
 
@@ -1806,6 +1826,18 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-51: every world with land in the ramp of the snow's albedo during the
+  balance step changes (the step's sunlight without the land's snow
+  feedback; Changed): Earth's energy balance moves within its tolerance
+  (its mean within 10⁻⁶ K), the dry, fast planets' mountains settle on
+  states the step no longer jumps away from. The golden values of the
+  energy balance, the circulation of its temperatures (smoothed and not),
+  the currents of its winds, the sea surface, the moisture, the coupled
+  loop on the mixed layer, the hottest orbit, Earth's 1,000-cell loops with
+  the overturning, the stall's guard (corner 88), the Climate stage's 30
+  fields and the CLI's world's 30 climate fields are recorded again; the
+  relaxed loop (corner 121), the 16 other fields of the CLI's world, its
+  sea level and its erosion are unchanged.
 - M4-52: every world's climate changes: the Climate stage's circulation
   has the equatorial easterly and its sea surface the equatorial
   thermocline, with `A`, `D` and the gust speed fitted again (Changed). The

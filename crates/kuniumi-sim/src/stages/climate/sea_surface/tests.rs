@@ -3106,4 +3106,7 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// easterly, and `A` and `D` fitted again; world-breaking; was
 /// 0xA37A_311A_A87C_E451) after the other tests passed and the maps of
 /// out/M4-52 were viewed (16 years).
-const GOLDEN_FINGERPRINT: u64 = 0x9794_30D4_B6EF_5C0E;
+/// Recorded again in ticket M4-51 (the balance step's sunlight without the
+/// land's snow feedback; world-breaking; was 0x9794_30D4_B6EF_5C0E) after the other tests
+/// passed and the maps of out/M4-51 were viewed (17 years; 16 before).
+const GOLDEN_FINGERPRINT: u64 = 0xC3EC_EC15_407F_AE4F;

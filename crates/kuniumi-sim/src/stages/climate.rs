@@ -139,7 +139,8 @@
 //! since the sea's ramp and the
 //! winter inversion of ticket M4-28 (corner 16 in 12; with the
 //! extrapolation of ticket M4-29 within 13 years but 64's 38 and 96's
-//! 50), every coupled sea
+//! 50; corner 16 in 19 since the balance step's sunlight takes no snow
+//! feedback on land, ticket M4-51), every coupled sea
 //! surface within its 100 years since the thermal equator is continuous
 //! (tickets M4-17, M4-20, M4-21, [`coupling`]; and those of the 6 planets
 //! at the bounds of the orbit since the circulation takes the sea-level

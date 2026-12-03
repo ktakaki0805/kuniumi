@@ -400,19 +400,20 @@
 //! and Earth's energy balance 23 instead of 20 (40,000 cells; ticket
 //! M4-28).
 //!
-//! **The step's sea ice** (ticket M4-31). For the same reason a shift down
-//! does not describe a sea that would freeze: in `S(T + δ)` its sub-steps
-//! enter the sea's ramp as if it kept its small seasonal cycle of open
-//! water, whereas a sea that freezes swings like land and melts and
-//! absorbs in its summer. So in `S` the ice fraction of an ocean cell at a
-//! sub-step is its fraction at the shifted mean temperature but no more
-//! than at the sub-step's own (`min(f(T̄ + δ), f(T̄))`): a shift may take
-//! ice from a sea but adds none, the years freezing the seas themselves;
-//! land keeps its snow both ways (its capacity is the same at every
-//! temperature, so its shifted cycle is its next year). `S` still does
-//! not fall as `δ` rises (at a sea it is constant for `δ ≤ 0`), so the
-//! iteration below stays monotone, and at a periodic state nothing
-//! changes. On the
+//! **The step's snow and sea ice** (tickets M4-31 and M4-51). For the same
+//! reason a shift down does not describe a sea that would freeze: in
+//! `S(T + δ)` its sub-steps enter the sea's ramp as if it kept its small
+//! seasonal cycle of open water, whereas a sea that freezes swings like
+//! land and melts and absorbs in its summer. So in `S` the ice fraction of
+//! an ocean cell at a sub-step is its fraction at the shifted mean
+//! temperature but no more than at the sub-step's own
+//! (`min(f(T̄ + δ), f(T̄))`): a shift may take ice from a sea but adds none,
+//! the years freezing the seas themselves. A land cell keeps the snow of
+//! its own sub-steps (`f(T̄)`): a shift neither adds snow nor takes any,
+//! and the land's `S` does not depend on `δ` (ticket M4-51; below). `S`
+//! still does not fall as `δ` rises (at a sea it is constant for `δ ≤ 0`,
+//! on land everywhere), so the iteration below stays monotone, and at a
+//! periodic state nothing changes. On the
 //! planets of 8-hour days and 0.1 bar (10,000 cells, seed 1) the step had
 //! pushed open seas into the ice that the years melted again: from an
 //! ice-free start its first shift put 4,078 seas of obliquity 45° under
@@ -436,6 +437,51 @@
 //! years of energy balance and coupled loop summed over Earth and the 128
 //! corners at seeds 1 to 3, 2,247 and 4,204 before).
 //!
+//! Until ticket M4-51 the land kept its snow both ways in `S`, on the
+//! ground that its capacity is the same at every temperature, so that its
+//! shifted cycle is its next year. That holds for a cell that remembers its
+//! start through the year, not for one that forgets it: Earth's land keeps
+//! `e^{−z}` of a shift of its start over the year with `z` = 6.4 (above),
+//! and the dry corner 16 of the bounds tests (1,500 km, 8-hour days, a
+//! 90-day year, 2,500 W/m², no water, 0.1 bar), whose air column of
+//! 7.98 × 10⁶ J m⁻² K⁻¹ gives `C/B` = 44 days, keeps 13 %. Its sea level
+//! lies at its lowest surface, −8,000 m, and its mountains stand up to
+//! 13.6 km above it, in the ramp of the snow's albedo though their sea-level
+//! temperatures are 290–400 K; the snow's feedback on a shift of the whole
+//! cycle, up to about 20 W m⁻² K⁻¹ in a sub-step under 850 W/m², exceeds
+//! `B` over tens of kelvins, so that the iteration crossed to a balance far
+//! away: at obliquity 45°, seed 2 (1,000 cells), with the sea surface's `A`
+//! and `D`, three mountain cells took shifts of +10.8 to +38.1 K on drifts
+//! of +0.05 to +0.31 K, the next year undid most of each (drifts of −7.8 to
+//! −31.8 K, monthly means changing by 20 to 47 K), and the cycle repeated
+//! every 4 to 5 years for 1,000 years, the damping halving and doubling
+//! back once a cycle, as in "The sub-steps' temperatures" below, while the
+//! model's own years, without the step, settle in 87 (87 to 145 in six such
+//! runs). The partial years and the extrapolation played no part. In the
+//! scan of corner 16 of ticket M4-38 (obliquities 0°, 45°, 60° and 90°,
+//! e = 0.0167, 0.3 and 0.6, seeds 1 to 8; 1,000 cells) its energy balance
+//! did not settle in 25 of the 96 runs, with the sea surface's `A` and `D`,
+//! as the coupled loop runs it, in 31, and with the `A` and `D` of tickets
+//! M4-39 and M4-49 in 24 and 32: which runs cycled depended on `A` and `D`.
+//! Without the land's snow in the step every run settles, and with the sea
+//! surface's `A` and `D` all but 2 (2.96 × 10⁻³ and 3.98 × 10⁻³ K after
+//! 100 years); a land's snow taken by a shift but never added, as a sea's
+//! ice, left 8 and 9 runs unsettled, the step at e = 0.6 still jumping
+//! upwards by about 20 K on drifts of a hundredth of a kelvin (the ticket's
+//! scratch probe).
+//! Earth's energy balance takes the same 13 years on 10,000 and 40,000
+//! cells (seed 1), its mean within 10⁻⁶ K; corner 16 at seed 3 19 years
+//! instead of 12, at seeds 1 and 2 19 and 25 instead of 14 and 17; the
+//! energy balances of the bounds tests' 135 planets at seeds 1 to 3 778,
+//! 794 and 783 years summed instead of 772, 785 and 775. The rule covers
+//! all land, that under a thick atmosphere too, which remembers its start
+//! (10 bar at 1.26 m/s²: an air column of about 8 × 10⁸ J m⁻² K⁻¹, `C/B`
+//! about 12 years), where the old rule held; on the dry corners of 10 bar
+//! of the bounds tests with land in the ramp (corners 80–83 and 88–91,
+//! whose bits change) the energy balances take the same years at seeds 1
+//! to 3 and the coupled loops the same, but corner 82's at seed 2 one fewer
+//! (the ticket's scratch scans), so one rule for all land is kept.
+//!
 //! The step is solved by the iteration of the warm start,
 //! `δ ← (B a + D L)⁻¹ [a C φ (y − x) / P + a (S(T + δ) − S(T))]` from
 //! `δ = 0`, until no cell's shift changes by more than
@@ -448,9 +494,10 @@
 //! the year's drift has one sign everywhere, as on a planet cooling into
 //! a snowball or away from an unstable state, the iterates move in that
 //! direction and stop at the first balance in it, where the years would
-//! arrive (a cooling sea without the ice its shift would add, which its
-//! years then make; "The step's sea ice" above): so the step carries a
-//! planet past the ghost of a lost balance
+//! arrive (a cooling sea without the ice its shift would add, and land
+//! without the snow, which the years then make; "The step's snow and sea
+//! ice" above): so the step carries a planet past the ghost of a lost
+//! balance
 //! and leaves an unstable periodic state the way the years do. Where some
 //! cells warm and others cool, the iterates stay between those of the two
 //! drifts taken one sign at a time, but need not settle within
@@ -732,7 +779,7 @@
 //! 24 h at 0.5 atm and 90° in 20 and 22 at 1,370 and 1,375 W/m² (33 and
 //! 31), corner 16 in 12 (12), Earth at 1,282 W/m² in 5 (4); the 8-hour
 //! planets at 0.1 bar as before (45° 71, 90° 45, 60° not settling; below,
-//! and "The step's sea ice" above);
+//! and "The step's snow and sea ice" above);
 //! the 128 corners of the bounds tests (1,000 cells, seed 3) all periodic,
 //! in 752 years summed over the corners (739 before).
 //!
@@ -2555,10 +2602,13 @@ impl EnergyBalance {
     /// end of the year. The mean of a month's four is its monthly mean. Each
     /// shifted by `shift_k`, under the monthly insolation `insolation_w_m2`,
     /// in sub-step order, with the albedo of [`albedos`](Self::albedos),
-    /// but for the ice of an ocean cell: its fraction at the shifted mean,
-    /// at most its fraction at the sub-step's own mean, so that a shift may
-    /// take ice from a sea but not add any (module documentation, "The
-    /// step's sea ice"; ticket M4-31). `S_i` does not fall as `δ_i` rises.
+    /// but for the ice and the snow: an ocean cell's fraction at the shifted
+    /// mean, at most its fraction at the sub-step's own mean, so that a
+    /// shift may take ice from a sea but not add any (ticket M4-31), and a
+    /// land cell's at the sub-step's own mean, so that a shift neither adds
+    /// snow nor takes any and its `S_i` does not depend on `δ_i` (ticket
+    /// M4-51; module documentation, "The step's snow and sea ice"). `S_i`
+    /// does not fall as `δ_i` rises.
     ///
     /// # Panics
     ///
@@ -2586,12 +2636,17 @@ impl EnergyBalance {
             let (free, insolation) = (&self.free_albedo[k], &insolation_w_m2[k]);
             for i in 0..n {
                 let mean = 0.5 * (start[i] + next[i]);
-                let surface = (mean + shift_k[i]) - lapse * self.elevation_m[i];
-                let mut f = p.ice_fraction(self.ocean[i], surface);
-                if self.ocean[i] {
-                    let own = p.ice_fraction(true, mean - lapse * self.elevation_m[i]);
-                    f = f.min(own);
-                }
+                let own = p.ice_fraction(self.ocean[i], mean - lapse * self.elevation_m[i]);
+                let f = if self.ocean[i] {
+                    // A shift takes ice from a sea but adds none (ticket
+                    // M4-31).
+                    let surface = (mean + shift_k[i]) - lapse * self.elevation_m[i];
+                    p.ice_fraction(true, surface).min(own)
+                } else {
+                    // Land keeps the snow of its own sub-step (ticket
+                    // M4-51).
+                    own
+                };
                 let albedo = (1.0 - f) * free[i] + f * p.ice_albedo;
                 sum[i] += insolation[i] * (1.0 - albedo);
             }
