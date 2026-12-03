@@ -716,9 +716,22 @@ mod tests {
     /// 8 of corner 16's (32; 6 newly unsettled and 30 newly settled) and
     /// corner 48 at obliquity 45° and e = 0.3 at seeds 4 and 7, left
     /// unsettled by the loop's relaxation and acceleration, 9 of the 10
-    /// settling relaxed by `β` alone or without the relaxation (follow-up
-    /// M4-56); orbit 0 at seed 5 settles;
-    /// every energy balance settles (corner 16's did not in 25 runs).
+    /// settling relaxed by `β` alone or without the relaxation; orbit 0 at
+    /// seed 5 settles; every energy balance settles (corner 16's did not in
+    /// 25 runs).
+    ///
+    /// The land left out of the coupled loop's acceleration and the step's
+    /// damping released once accelerated (ticket M4-56) keep every list
+    /// empty: the bounds tests at seed 3 in release and debug builds, and a
+    /// scratch scan of the stage's models of the 135 planets at seeds 1 to 3
+    /// with the same two coupled loops not periodic after 100 years (corner
+    /// 112 at seed 1, corner 123 at seed 2), the coupled loops in 1,480,
+    /// 1,416 and 1,383 years summed (1,460, 1,505 and 1,408), corner 114 at
+    /// seed 1 in 92 (48), Earth's in 16, 15 and 17. Off the box, of the 864
+    /// planets of ticket M4-38's scan 1 coupled loop is not periodic after
+    /// 100 years (10): corner 16 at seed 2, obliquity 90° and e = 0.3, the
+    /// slow mode of its energy balance of the sea surface's `A` and `D`
+    /// (follow-up M4-57).
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

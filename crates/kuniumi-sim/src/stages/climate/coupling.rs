@@ -233,6 +233,71 @@
 //! accelerated, the dry planets' too (whose only seas are the cells at the
 //! sea level).
 //!
+//! **The land and the damping** (ticket M4-56). The state the acceleration
+//! takes is the ocean's, its cells and their air nodes
+//! (`accelerated_nodes`): a land cell's start is the year's own, after the
+//! balance step, its damping, the partial years and the extrapolation. And
+//! once the loop is accelerated the step's damping
+//! ([`super::energy_balance`], "The periodic state", "Damping") is
+//! released: each node's factor doubles back towards 1 every year and no
+//! longer halves, so that within
+//! [`super::energy_balance::STEP_DAMPING_HALVINGS`] years every shift is
+//! whole. Both keep the map the acceleration takes a map of its iterate:
+//! the fixed points are the loop's (a periodic state repeats its land's
+//! start, and its shifts are 0 whatever their factors), and on a planet
+//! without land the acceleration's values are those before. Off the bounds tests' box (the
+//! 864 planets of ticket M4-38's scan, 1,000 cells) 10 accelerated loops
+//! were not periodic after 100 years, 9 of which the loop without the
+//! relaxation, or relaxed by `β` alone, settles (the ticket's scratch
+//! probe):
+//! - 7 of the dry corner 16's (1,500 km, 8-hour days, a 90-day year,
+//!   2,500 W/m², no water, 0.1 bar): in every year from the 20th the
+//!   largest change lay on the land's highlands (5.2 to 10.5 km above the
+//!   sea level), in most of them where the surface crosses the snow's ramp
+//!   (at seed 7, 90°, e = 0.0167, equatorial cells of 5.5–5.8 km about the
+//!   equinoxes, 14 K a year on average, up to 57 K). A land cell holds only
+//!   its air column and keeps `e^{−z}` of its start through its year
+//!   (corner 16: 13 %, `z` = 2.04; [`super::energy_balance`], "The step's
+//!   snow and sea ice"), so that its own year and the step settle it, while
+//!   the acceleration made its start a combination of earlier starts, which
+//!   the year threw back through the ramp, a map whose slope jumps at the
+//!   ramp's ends, across which the acceleration's secant model does not
+//!   hold; on a dry planet the circulation reaches the land only through
+//!   the few seas' diffusion;
+//! - corner 48 (the same with the most water, all ocean) at obliquity 45°
+//!   and e = 0.3 at seeds 4 and 7: its residual stayed at 0.34 to 11 K
+//!   through 96 accelerated years, while the step's damping, which halves a
+//!   factor where a drift turns and grows and doubles it where the drift
+//!   keeps its sign, kept 37 to 359 of its 2,000 nodes below 1, a count
+//!   changing every year: the drift of an accelerated year runs from the
+//!   acceleration's start, so its reversals are the acceleration's own, and
+//!   the map changed under a method made for a fixed map (Anderson 1965;
+//!   Walker & Ni 2011).
+//!
+//! With both, 9 of the 10 settle (corner 16's in 30 to 67 years, corner
+//! 48's in 23 and 41); the tenth (corner 16 at seed 2, 90°, e = 0.3) is the
+//! slow mode of its energy balance of the sea surface's `A` and `D`, which
+//! alone does not settle either (follow-up M4-57). Every loop of the 864 and
+//! of the bounds planets at seeds 1 to 3 that settled still settles. Left
+//! out of the acceleration without the damping released, corner 48's two
+//! stay; held instead of released (its factors applied as they stand,
+//! never updated), the damping settles them too, but in a corner 48 state
+//! other than the one the loop without relaxation reaches for 8 more loops
+//! of the 864 (below); off once accelerated, corner 114 of the bounds tests
+//! at seed 1 no longer settles. Some planets have several periodic states:
+//! corner 48 at 45° one with a cold equatorial band between warm bands at
+//! about 15–25° N and S, which the loop without relaxation reaches, and one
+//! with a warm equator, up to 12 K warmer there and cooler at middle and high
+//! latitudes (at seed 4, 5.7 K RMS apart, the global mean the same). The
+//! accelerated loop reaches one or the other: of the 38 corner 48 loops
+//! that settle both accelerated and without relaxation, 14 at the other
+//! (13 of 36 before; at seed 4 the cold equator's, at seed 7 the warm
+//! one's). Against the loops before, the settled states of the 864 are the
+//! same within 0.01 K but 3 (542 bit for bit; corner 48 at 45°, e = 0.3,
+//! seed 8 and at 0°, e = 0.0167, seed 2 at the other state, 5.8 and 18.4 K
+//! RMS apart; orbit 0 at seed 5 within 1.05 K), and those of the bounds
+//! planets but 2 (corners 113 and 114 at seed 1, 3.4 and 3.0 K RMS).
+//!
 //! **The stall** (ticket M4-48). With the Ekman overturning the loop of
 //! many Earth-parameter worlds neither settles nor oscillates: its
 //! equatorial ocean and the circulation's thermal anomaly drive each other
@@ -570,7 +635,22 @@
 //! ice") 8 are not, 7 of which settle relaxed by `β` alone or without the
 //! relaxation, as do corner 48's two at obliquity 45° and e = 0.3 at seeds
 //! 4 and 7, the other 2 of the 10 left: the relaxation and the
-//! acceleration leave them unsettled (follow-up M4-56; the ticket's scratch
+//! acceleration left them unsettled (the ticket's scratch probe). With the
+//! land left out of the acceleration and the damping released once
+//! accelerated (ticket M4-56; "Relaxation", "The land and the damping")
+//! one is not, corner 16 at seed 2, 90°, e = 0.3, its energy balance's own
+//! slow mode (follow-up M4-57), and the loops take 15,176 years summed over
+//! the 864 (16,745 before). The bounds planets at seeds 1 to 3 settle as
+//! before, all but corner 112 at seed 1 and corner 123 at seed 2, in 1,480,
+//! 1,416 and 1,383 years summed (1,460, 1,505 and 1,408), corner 114 at
+//! seed 1 in 92 years instead of 48, Earth in 16, 15 and 17; on 10,000
+//! cells 27 of the 33 loops of the 11 hot water worlds (ticket M4-46), as
+//! before, corner 113 at seed 2 now settling (86 years) and at seed 1, which
+//! settled in its 100th year, no longer, both chaotic 10-bar water worlds
+//! ([`super::sea_surface`], "Limitations"); Earth's loop of seed 1 in 20
+//! and 25 years on 10,000 and 40,000 cells, as before, accelerated from
+//! years 14 and 20, 1.0 × 10⁻³ and 4.4 × 10⁻⁴ K from the loop run on to
+//! 10⁻⁵ K (9.9 × 10⁻⁴ and 3.9 × 10⁻⁴ K before) (the ticket's scratch
 //! probe).
 //! Those that do not settle keep their last year, which
 //! [`super::Climate::warnings`] reports; every value stays finite.
@@ -637,9 +717,11 @@
 //!
 //! Anderson's acceleration of the relaxed loop with the Ekman overturning
 //! (ticket M4-44; "Relaxation") keeps its last six iterates and residuals,
-//! each of `12n` drive values, the state (`n` cells and, with the mixed
-//! layer, an air node per ocean cell) and the deep water, about `13.7n`
-//! values with Earth's 70 % of ocean: about 0.9 GB at 650,000 cells, and
+//! each of `12n` drive values, the ocean's state (its cells and, with the
+//! mixed layer, an air node per ocean cell; the land's cells not since
+//! ticket M4-56) and the deep water, about `13.4n` values with Earth's 70 %
+//! of ocean (`13.7n` with the land's cells): about 0.9 GB at 650,000 cells,
+//! the indices of the state's nodes taken, and
 //! about 0.4 GB more for a year's iterate, image, residual, step and
 //! weights; each year it forms the normal equations from the history, at
 //! most 30 passes over those values, 0.44 s a year at 650,000 cells
@@ -954,6 +1036,7 @@ pub(crate) fn coupled_run_with(
         .thermocline
         .then(|| warmest_water_temperature_k(sea, &ocean, &start.sea_level_k));
     let mut anderson = Anderson::coupled_loop();
+    let mut accelerated: Option<Vec<usize>> = None;
     let mut weights: Option<Vec<f64>> = None;
     // The year that settled, kept after its final extrapolation or its
     // refusal, and the refusals.
@@ -1112,9 +1195,16 @@ pub(crate) fn coupled_run_with(
             &substeps,
             &insolation,
         );
-        damping
-            .get_or_insert_with(|| StepDamping::new(model.state_len()))
-            .apply(&year_start, &end, &mut temperature_k);
+        // Once accelerated the damping is released (module documentation,
+        // "Relaxation"; ticket M4-56): the drift of an accelerated year runs
+        // from the acceleration's start, and the map the acceleration takes
+        // must not change with it.
+        let damping = damping.get_or_insert_with(|| StepDamping::new(model.state_len()));
+        if overturning && relaxed_from_year.is_some() {
+            damping.apply_released(&end, &mut temperature_k);
+        } else {
+            damping.apply(&year_start, &end, &mut temperature_k);
+        }
         model.partial_years(
             &annual,
             (&substeps, &end),
@@ -1222,19 +1312,20 @@ pub(crate) fn coupled_run_with(
         // (`sea_surface`, "The deep water").
         let mut next_deep_k = means_deep_k;
         if overturning && relaxed_from_year.is_some() {
-            // Anderson's acceleration of the drive, the start of the next
-            // year and the deep water together (module documentation,
-            // "Relaxation"; ticket M4-44).
+            // Anderson's acceleration of the drive, the ocean's start of the
+            // next year and the deep water together (module documentation,
+            // "Relaxation"; tickets M4-44 and M4-56): the land's start is
+            // the year's own.
             let state = state_k
                 .as_mut()
                 .expect("the next year's start was just kept");
-            let weights =
-                weights.get_or_insert_with(|| acceleration_weights(&areas_sr, state.len()));
+            let nodes = accelerated.get_or_insert_with(|| accelerated_nodes(&ocean, state.len()));
+            let weights = weights.get_or_insert_with(|| acceleration_weights(&areas_sr, nodes));
             let mut x: Vec<f64> = drive.iter().flatten().copied().collect();
-            x.extend_from_slice(&year_start);
+            x.extend(nodes.iter().map(|&j| year_start[j]));
             x.push(deep_water_k);
             let mut g: Vec<f64> = air.iter().flatten().copied().collect();
-            g.extend_from_slice(state);
+            g.extend(nodes.iter().map(|&j| state[j]));
             g.push(next_deep_k);
             let (mut proposal, _step): (Vec<f64>, AndersonStep) = anderson.next(&x, &g, weights);
             let deep = proposal.pop().expect("the deep water is the last value");
@@ -1246,7 +1337,9 @@ pub(crate) fn coupled_run_with(
                 freezing
             };
             let start_of_next = proposal.split_off(MONTHS * n);
-            state.copy_from_slice(&start_of_next);
+            for (&j, &t) in nodes.iter().zip(&start_of_next) {
+                state[j] = t;
+            }
             next = Some(core::array::from_fn(|k| {
                 proposal[k * n..(k + 1) * n].to_vec()
             }));
@@ -1261,25 +1354,36 @@ pub(crate) fn coupled_run_with(
     }
 }
 
+/// The nodes of the state that the coupled loop's acceleration takes
+/// (module documentation, "Relaxation"; ticket M4-56): of a state of
+/// `state_len` values over the cells `ocean` (`n` of them, then, with the
+/// mixed layer, an air node per ocean cell), the ocean's cells and every
+/// air node, in index order; a land cell's start is the year's own.
+pub(crate) fn accelerated_nodes(ocean: &[bool], state_len: usize) -> Vec<usize> {
+    let n = ocean.len();
+    (0..state_len).filter(|&j| j >= n || ocean[j]).collect()
+}
+
 /// The weights of the values of the coupled loop's acceleration (module
 /// documentation, "Relaxation"): each month's cell of the drive its area
-/// `areas_sr` (sr), each cell of the state twelve times its area, each air
-/// node of the state of a mixed layer (`state_len` values in all) twelve
-/// times the mean area of a cell, `4π/n`, and the deep water twelve times
-/// the sphere's, `4π`.
-fn acceleration_weights(areas_sr: &[f64], state_len: usize) -> Vec<f64> {
+/// `areas_sr` (sr), each of the state's `nodes` ([`accelerated_nodes`]) that
+/// is a cell twelve times its area, each that is an air node of a mixed
+/// layer twelve times the mean area of a cell, `4π/n`, and the deep water
+/// twelve times the sphere's, `4π`.
+pub(crate) fn acceleration_weights(areas_sr: &[f64], nodes: &[usize]) -> Vec<f64> {
     let n = areas_sr.len();
     let months = MONTHS as f64;
     let sphere = 4.0 * core::f64::consts::PI;
-    let mut weights = Vec::with_capacity(MONTHS * n + state_len + 1);
+    let mut weights = Vec::with_capacity(MONTHS * n + nodes.len() + 1);
     for _ in 0..MONTHS {
         weights.extend_from_slice(areas_sr);
     }
-    for &a in areas_sr {
-        weights.push(months * a);
-    }
-    for _ in n..state_len {
-        weights.push(months * sphere / n as f64);
+    for &j in nodes {
+        weights.push(if j < n {
+            months * areas_sr[j]
+        } else {
+            months * sphere / n as f64
+        });
     }
     weights.push(months * sphere);
     weights

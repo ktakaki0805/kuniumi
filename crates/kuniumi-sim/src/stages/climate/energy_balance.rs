@@ -523,7 +523,11 @@
 //! the RPROP algorithm", Proc. IEEE Int. Conf. on Neural Networks,
 //! 586–591) adapts its steps to the sign of the gradient. A cell whose
 //! factor is 1 is stepped as without damping, bit for bit, and a periodic
-//! state, whose shift is 0, is left alone.
+//! state, whose shift is 0, is left alone. The coupled loop, once Anderson's
+//! acceleration takes its years, releases the damping: the factors double
+//! back to 1 whatever the drifts, which then run from the acceleration's
+//! start and turn with its steps rather than the step's (`coupling`,
+//! "Relaxation", "The land and the damping"; ticket M4-56).
 //!
 //! **The partial years** (ticket M4-32). On a planet with little heat
 //! transport the ice edge retreats from the warm start a cell every two to
@@ -3620,7 +3624,9 @@ pub(crate) fn year_before(
 /// "The periodic state"): a cell whose drift over a year turns against the
 /// drift of the year before and is at least as large has its shift halved
 /// from then on, at most [`STEP_DAMPING_HALVINGS`] times, and a cell whose
-/// drift keeps its sign has its factor doubled again, up to 1.
+/// drift keeps its sign has its factor doubled again, up to 1. The coupled
+/// loop, once accelerated, releases it ([`StepDamping::apply_released`];
+/// ticket M4-56).
 pub(crate) struct StepDamping {
     /// The factor of each cell's shift, 1 to `2^−STEP_DAMPING_HALVINGS`.
     factor: Vec<f64>,
@@ -3659,12 +3665,34 @@ impl StepDamping {
                 }
             }
         }
+        self.scale(end, stepped);
+        self.drift_k = Some(drift);
+    }
+
+    /// Doubles each factor back towards 1, as for a drift that keeps its
+    /// sign, whatever the drift, and scales the shift from `end` to
+    /// `stepped` by the new factors, in place: the damping released, of the
+    /// coupled loop once accelerated, whose drifts run from the
+    /// acceleration's start (the `coupling` module's documentation,
+    /// "Relaxation"; ticket M4-56). Within [`STEP_DAMPING_HALVINGS`] calls
+    /// every factor is 1 and every shift whole, bit for bit; the drift of
+    /// the year before is forgotten.
+    pub(crate) fn apply_released(&mut self, end: &[f64], stepped: &mut [f64]) {
+        for f in &mut self.factor {
+            *f = if *f < 0.5 { 2.0 * *f } else { 1.0 };
+        }
+        self.drift_k = None;
+        self.scale(end, stepped);
+    }
+
+    /// Scales the shift from `end` to `stepped` by the factors, in place; a
+    /// cell whose factor is 1 keeps its shift bit for bit.
+    fn scale(&self, end: &[f64], stepped: &mut [f64]) {
         for (i, t) in stepped.iter_mut().enumerate() {
             if self.factor[i] < 1.0 {
                 *t = end[i] + self.factor[i] * (*t - end[i]);
             }
         }
-        self.drift_k = Some(drift);
     }
 }
 

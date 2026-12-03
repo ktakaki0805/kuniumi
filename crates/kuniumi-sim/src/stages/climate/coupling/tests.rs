@@ -314,7 +314,14 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     // the upwelling 5.9 × 10⁻⁸ and 1.3 × 10⁻⁷ of their largest; on 10,000
     // cells to 10⁻⁵ K in 29 years (20 to 10⁻³ K), relaxed from year 14 as
     // the stage's loop, 3.80 × 10⁻⁴ K away, the air 9.1 × 10⁻⁵ K (ticket
-    // M4-47's scratch probe).
+    // M4-47's scratch probe). With the land left out of the acceleration and
+    // the step's damping released once accelerated (ticket M4-56), from year
+    // 20: to 10⁻⁵ K in 34 years (25 to 10⁻³ K), 4.45 × 10⁻⁴ K away, the air
+    // 7.8 × 10⁻⁵ K, the winds 2.8 × 10⁻⁵ m/s, the currents and the upwelling
+    // 3.8 × 10⁻⁸ and 3.2 × 10⁻⁸ of their largest; on 10,000 cells (not
+    // asserted here) to 10⁻⁵ K in 30 years (20 to 10⁻³ K), from year 14,
+    // 1.009 × 10⁻³ K away, just beyond the 10⁻³ K above (9.92 × 10⁻⁴ K
+    // before the ticket; the ticket's scratch probe, `proto_fixed`).
     if cfg!(debug_assertions) {
         return;
     }
@@ -895,7 +902,12 @@ fn golden_fingerprint_of_a_relaxed_loop() {
 /// relaxes; world-breaking; was 0x6126_59CF_912A_370E) after the other
 /// tests passed and the maps of out/M4-49 were viewed (22 years; the value
 /// of ticket M4-43's implementation, whose loop did not stall).
-const RELAXED_GOLDEN_FINGERPRINT: u64 = 0xD1BA_1D01_12F2_325A;
+/// Recorded again in ticket M4-56 (the step's damping released once the
+/// loop is accelerated; corner 121 is all ocean, so the acceleration's
+/// values are those before; world-breaking; was 0xD1BA_1D01_12F2_325A)
+/// after the other tests passed and the maps of out/M4-56 were viewed (22
+/// years, as before).
+const RELAXED_GOLDEN_FINGERPRINT: u64 = 0xFC83_5FAD_E349_16CC;
 
 #[test]
 fn an_oscillating_loop_settles_relaxed() {
@@ -943,8 +955,11 @@ fn an_oscillating_loop_settles_relaxed() {
     // M4-25, for corner 80 in ticket M4-11, for corner 83 in tickets M4-28 to
     // M4-32 and for corner 27 in tickets M4-37 and M4-38, its last
     // 6.163754171097935e-4 K). Recorded for corner 121 in ticket M4-49 from
-    // the test's run (as in ticket M4-43's implementation).
-    assert_eq!(t.change_k.to_bits(), 9.88887333051025e-5_f64.to_bits());
+    // the test's run (as in ticket M4-43's implementation), and again in
+    // ticket M4-56, whose released damping changes the accelerated years
+    // (9.88887333051025e-5 K before; 22 years and the first relaxed year
+    // as before).
+    assert_eq!(t.change_k.to_bits(), 8.763926916799392e-5_f64.to_bits());
     for month in t.sea_level_k.iter().chain(&t.surface_k) {
         assert!(month.iter().all(|v| v.is_finite() && *v > 0.0));
     }
@@ -1096,7 +1111,10 @@ fn the_hottest_orbit_settles_with_the_bounded_circulation() {
     // from year 12 and settles in 24 years: the largest residual falls from
     // 1,261 K in year 2 to 2.81 K in year 10 and grows to 2.91 K in year 11,
     // reversing (a scratch trace of ticket M4-43's implementation; the same
-    // years with the stall of ticket M4-48). Its months keep their
+    // years with the stall of ticket M4-48). With the land left out of the
+    // acceleration and the step's damping released once accelerated (ticket
+    // M4-56) it settles in 26 years, relaxed from year 12 as before. Its
+    // months keep their
     // temperatures beyond the bound, and its winds are those of an
     // atmosphere at most at the bound (measured 497.6 m/s at most, 533.0
     // since ticket M4-28, 530.4 since ticket M4-37, 472.2 since ticket
@@ -1124,7 +1142,7 @@ fn the_hottest_orbit_settles_with_the_bounded_circulation() {
     );
     assert!(t.converged);
     assert!(t.change_k <= PERIODIC_TOLERANCE_K);
-    assert_eq!(t.years, 24);
+    assert_eq!(t.years, 26);
     assert_eq!(coupled.relaxed_from_year, Some(12));
     assert!(warmest > 10_000.0);
     assert!(strongest < 1_000.0);
@@ -1195,7 +1213,11 @@ fn golden_fingerprint_of_the_hottest_orbit() {
 /// Recorded again in ticket M4-51 (the balance step's sunlight without the
 /// land's snow feedback; world-breaking; was 0x7C45_71E4_4FEB_2964) after the other tests
 /// passed and the maps of out/M4-51 were viewed (24 years, as before).
-const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0x3FB8_68E2_A568_A35D;
+/// Recorded again in ticket M4-56 (the land left out of the acceleration
+/// and the step's damping released once accelerated; world-breaking; was
+/// 0x3FB8_68E2_A568_A35D) after the other tests passed and the maps of
+/// out/M4-56 were viewed (26 years).
+const HOTTEST_ORBIT_GOLDEN_FINGERPRINT: u64 = 0xE74E_6DA1_40EB_CF71;
 
 // ---------------------------------------------------------------------------
 // The loop on the mixed layer (ticket M4-35).
@@ -1590,7 +1612,11 @@ fn golden_fingerprint_of_the_coupled_mixed_layer() {
 /// Recorded again in ticket M4-51 (the balance step's sunlight without the
 /// land's snow feedback; world-breaking; was 0x58FC_1C65_C137_F2EF) after the other tests
 /// passed and the maps of out/M4-51 were viewed (20 years, as before).
-const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x207D_E07C_18E9_B938;
+/// Recorded again in ticket M4-56 (the land left out of the acceleration
+/// and the step's damping released once accelerated; world-breaking; was
+/// 0x207D_E07C_18E9_B938) after the other tests passed and the maps of
+/// out/M4-56 were viewed (20 years, as before).
+const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0xC7D3_7DE8_09FF_7515;
 
 // ---------------------------------------------------------------------------
 // The sea surface's solver fallbacks (ticket M4-42).
@@ -2225,8 +2251,11 @@ fn a_dry_planet_s_coupled_loop_settles() {
     // planets; the ticket's scratch probe). In that scan 32 of corner 16's
     // 96 loops were not periodic after 100 years, the energy balance of the
     // sea surface's `A` and `D` alone in 31, 29 of them the same runs. With
-    // the land's snow out of the step 8 of the 96 loops are not (follow-up
-    // M4-56), and this one settles in 24 years.
+    // the land's snow out of the step 8 of the 96 loops are not, and this
+    // one settles in 24 years; with the land left out of the acceleration and
+    // the step's damping released once accelerated (ticket M4-56) 1 is not
+    // (its energy balance's own slow mode, follow-up M4-57), and this one
+    // settles in 28.
     // Release builds only (a few seconds).
     if cfg!(debug_assertions) {
         return;
@@ -2241,5 +2270,150 @@ fn a_dry_planet_s_coupled_loop_settles() {
     println!(
         "{years} years, relaxed from {:?}, {range:?} K",
         c.relaxed_from_year
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The accelerated loops off the bounds tests' box (ticket M4-56).
+
+#[test]
+fn the_acceleration_leaves_out_the_land() {
+    // Ticket M4-56: of a state of four cells, two of them ocean, and their
+    // two air nodes, the acceleration takes the ocean's cells and every air
+    // node; the weights are the drive's (each month's cell its area), each
+    // kept node's (twelve times its cell's area, twelve times the mean area
+    // of a cell for an air node) and the deep water's (twelve times the
+    // sphere's), by hand.
+    let ocean = [true, false, true, false];
+    let nodes = accelerated_nodes(&ocean, 6);
+    assert_eq!(nodes, vec![0, 2, 4, 5]);
+    let areas_sr = [0.5, 1.0, 2.0, 4.0];
+    let weights = acceleration_weights(&areas_sr, &nodes);
+    let sphere = 4.0 * core::f64::consts::PI;
+    let mut expected = Vec::new();
+    for _ in 0..MONTHS {
+        expected.extend_from_slice(&areas_sr);
+    }
+    expected.extend_from_slice(&[6.0, 24.0, 12.0 * sphere / 4.0, 12.0 * sphere / 4.0]);
+    expected.push(12.0 * sphere);
+    assert_eq!(weights.len(), expected.len());
+    for (w, e) in weights.iter().zip(&expected) {
+        assert_eq!(w.to_bits(), e.to_bits(), "{w} against {e}");
+    }
+    // Without land every node of the state is kept, in order.
+    assert_eq!(accelerated_nodes(&[true, true], 4), vec![0, 1, 2, 3]);
+    // Without ocean, only the drive and the deep water.
+    assert!(accelerated_nodes(&[false, false], 2).is_empty());
+}
+
+#[test]
+fn a_dry_planet_s_accelerated_loop_settles() {
+    // Ticket M4-56: corner 16 of the bounds tests (1,500 km, the gravity of
+    // the smallest bulk density, 8-hour days, a 90-day year, 2,500 W/m², no
+    // water, 0.1 bar; its seas the cells at its sea level, −8,000 m) at
+    // obliquity 90°, e = 0.0167 and seed 7 (1,000 cells), off the box. Its
+    // loop stalls and is accelerated from year 6; with the land's start in
+    // the acceleration's values it was not periodic after 100 years, its
+    // last change 1.42 K, the largest change of every year from the 20th on
+    // its equatorial highlands of 5.5–5.8 km, whose surface crosses the
+    // snow's ramp in the months about the equinoxes (14 K a year on average,
+    // up to 57 K), though the loop without relaxation settles in 38 years
+    // and by `β` alone in 55 (the ticket's scratch probe,
+    // `out/M4-56/probe/`). With the land's cells left out of the
+    // acceleration (module documentation, "Relaxation") it settles in 45
+    // years (the prototype). Release builds only (a few seconds).
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let params = PlanetParams {
+        obliquity_rad: 90.0 * core::f64::consts::PI / 180.0,
+        orbital_eccentricity: 0.0167,
+        ..bounds_corner(16)
+    };
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 7).expect("a partial world");
+    let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
+    let c = coupled_sea_surface(&params, &world.grid, h, world.sea_level_m, &start);
+    let years = assert_settled("corner 16 at 90° at seed 7", &c, 60);
+    let range = check_finite(&c, (100.0, 700.0));
+    // The years before the acceleration are those of the loop before the
+    // ticket, bit for bit: it is accelerated from the same year.
+    assert_eq!(c.relaxed_from_year, Some(6));
+    // It reaches the periodic state of the loop without relaxation (`β` = 1,
+    // never accelerated; 38 years), within the tolerance's reach: the
+    // largest difference of a monthly mean 4.9 × 10⁻⁴ K.
+    let control = Control {
+        relaxation: 1.0,
+        ..stage_control()
+    };
+    let plain = coupled_run(
+        &params,
+        &world.grid,
+        h,
+        world.sea_level_m,
+        &start,
+        control,
+        &SeaSurfaceParams::earth(),
+    );
+    assert!(plain.sea_surface.temperature.converged);
+    assert_eq!(plain.relaxed_from_year, None);
+    let difference = largest_change_k(
+        &c.sea_surface.temperature.sea_level_k,
+        &plain.sea_surface.temperature.sea_level_k,
+    );
+    println!(
+        "{years} years, relaxed from {:?}, {range:?} K; the loop without relaxation in {} \
+         years, {difference:e} K away",
+        c.relaxed_from_year, plain.sea_surface.temperature.years
+    );
+    assert!(difference <= 1e-2, "{difference:e}");
+}
+
+#[test]
+fn a_hot_water_world_s_accelerated_loop_settles() {
+    // Ticket M4-56: corner 48 of the bounds tests (1,500 km, the gravity of
+    // the smallest bulk density, 8-hour days, a 90-day year, 2,500 W/m², the
+    // most water, 0.1 bar; all ocean) at obliquity 45°, e = 0.3 and seed 4
+    // (1,000 cells), off the box, the CLI's warnings planet until the
+    // ticket. Relaxed, and so accelerated, from year 4, it was not periodic
+    // after 100 years, its last change 0.337 K, its residual 0.34–11 K and
+    // its deep water 377–383 K throughout, against the 385.6 K of the fixed
+    // point that the loop without relaxation reaches in 22 years (by `β`
+    // alone in 36): the step's damping, whose factors 37 to 359 of its 2,000
+    // nodes had below 1 in the accelerated years, a count changing every
+    // year, changed the map that the acceleration takes (the ticket's
+    // scratch probe, `out/M4-56/probe/`). With the damping released once the
+    // loop is accelerated (module documentation, "Relaxation") it settles
+    // in 23 years (the prototype), at the periodic state of the loop without
+    // relaxation (the planet has at least two: held instead of released, the
+    // damping took the loop in 47 years to another, its deep water 382.7 K,
+    // its equator 12 K warmer). Release builds only (a few seconds).
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let params = PlanetParams {
+        obliquity_rad: 45.0 * core::f64::consts::PI / 180.0,
+        orbital_eccentricity: 0.3,
+        ..bounds_corner(48)
+    };
+    let c = stage_run_on(&params, 1_000, 4);
+    let years = assert_settled("corner 48 at 45° at seed 4", &c, 40);
+    let range = check_finite(&c, (200.0, 700.0));
+    println!(
+        "{years} years, relaxed from {:?}, deep water {} K, {range:?} K",
+        c.relaxed_from_year, c.deep_water_k
+    );
+    assert_eq!(c.relaxed_from_year, Some(4));
+    // The deep water of the periodic state that the loop without relaxation
+    // reaches (385.615 K in the prototype's trace).
+    assert!(
+        (c.deep_water_k - 385.615).abs() < 0.01,
+        "{}",
+        c.deep_water_k
     );
 }

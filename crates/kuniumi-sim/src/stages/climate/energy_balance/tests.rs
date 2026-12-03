@@ -2272,6 +2272,29 @@ fn the_damping_halves_a_swinging_step() {
     }
 }
 
+#[test]
+fn a_released_damping_doubles_back() {
+    // Ticket M4-56: the coupled loop, once accelerated, applies the step's
+    // damping released. Cell 0 swings twice (its drift turns and is as
+    // large), so its factor halves twice, to 1/4; cell 1 keeps its sign.
+    // Released, the factors double back to 1 whatever the drifts, through
+    // further swings, and scale the shifts (1 K beyond the end of the year);
+    // a cell whose factor is 1 keeps its shift bit for bit.
+    let mut damping = StepDamping::new(2);
+    let start = [0.0, 0.0];
+    for end in [[1.0, 1.0], [-1.0, 1.0], [1.0, 1.0]] {
+        let mut stepped: Vec<f64> = end.iter().map(|e| e + 1.0).collect();
+        damping.apply(&start, &end, &mut stepped);
+    }
+    let ends = [[-1.0, 1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]];
+    for (end, factor) in ends.iter().zip([0.5, 1.0, 1.0, 1.0]) {
+        let mut stepped: Vec<f64> = end.iter().map(|e| e + 1.0).collect();
+        damping.apply_released(end, &mut stepped);
+        assert_same(stepped[0] - end[0], factor, "the released factor");
+        assert_eq!(stepped[1].to_bits(), (end[1] + 1.0).to_bits());
+    }
+}
+
 /// The starts `x_k = x* + Σ_m c_m λ_mᵏ v_m` of a sequence of three cells
 /// converging geometrically along the modes `(c_m, λ_m, v_m)` to `x*`.
 fn geometric_start(limit: &[f64; 3], modes: &[(f64, f64, [f64; 3])], k: i32) -> Vec<f64> {

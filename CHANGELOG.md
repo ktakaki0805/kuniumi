@@ -1676,6 +1676,30 @@ section: every change after which an existing seed produces a different world
   `β` = 1 (27 years). New tests `a_dry_planet_s_mountains_settle` and
   `a_dry_planet_s_coupled_loop_settles`; `the_step_adds_no_sea_ice` is now
   `the_step_moves_no_snow_and_adds_no_sea_ice`.
+- M4-56: once the coupled loop is accelerated, Anderson's acceleration takes
+  the drive, the ocean's state (its cells and their air nodes) and the deep
+  water, and a land cell's start is the year's own, after the balance step;
+  and the step's damping is released, each node's factor doubling back to 1
+  every year instead of halving and doubling with the drifts, which then run
+  from the acceleration's start. On the dry corner 16 the acceleration had
+  thrown the land's highlands back through the snow's ramp year after year,
+  and on the hot water world corner 48 the damping's factors had changed
+  the accelerated map every year. In M4-38's scan of 864 planets (1,000
+  cells) 1 coupled loop is not periodic after 100 years instead of 10, the
+  slow mode of corner 16's energy balance at seed 2, 90°, e = 0.3 (follow-up
+  M4-57), and the loops take 15,176 years summed instead of 16,745; the
+  bounds planets settle as before at seeds 1 to 3 (corner 114 at seed 1 in
+  92 years instead of 48); on 10,000 cells 27 of the 33 loops of the hot
+  water worlds, as before (corner 113 at seed 2 now, at seed 1 no longer);
+  Earth's loop in the same 20 and 25 years on 10,000 and 40,000 cells. Some
+  hot water worlds have several periodic states (corner 48 at 45°: a cold
+  equatorial band or a warm equator, 5.7 K RMS apart at seed 4), which an
+  accelerated loop reaches one or the other of. New tests
+  `a_dry_planet_s_accelerated_loop_settles`,
+  `a_hot_water_world_s_accelerated_loop_settles`,
+  `the_acceleration_leaves_out_the_land` and `a_released_damping_doubles_back`;
+  the CLI's warnings test takes corner 16 at 90°, e = 0.3, seed 2, since
+  corner 48 at seed 4 settles.
 
 ### Removed
 
@@ -1826,6 +1850,18 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-56: every world whose coupled loop is accelerated changes (the land
+  left out of the acceleration and the step's damping released once
+  accelerated; Changed): Earth's loop moves within its tolerance; of M4-38's
+  864 planets the loops that settled before end within 0.01 K of their
+  states before but 3 (corner 48 at 45°, e = 0.3, seed 8 and at 0°,
+  e = 0.0167, seed 2, now at another of their periodic states, 5.8 and 18.4 K
+  RMS apart; orbit 0 at seed 5 within 1.05 K), of the bounds planets but 2
+  (corners 113 and 114 at seed 1, 3.4 and 3.0 K RMS). The golden values of
+  the relaxed loop (corner 121), the hottest orbit, the coupled loop on the
+  mixed layer, the Climate stage's 30 fields and the CLI's world's 30
+  climate fields are recorded again; the 16 other fields of the CLI's world
+  are unchanged.
 - M4-51: every world with land in the ramp of the snow's albedo during the
   balance step changes (the step's sunlight without the land's snow
   feedback; Changed): Earth's energy balance moves within its tolerance

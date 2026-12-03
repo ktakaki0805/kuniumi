@@ -1162,8 +1162,17 @@
 //!   before, whose loops were those of its energy balance with the sea
 //!   surface's `A` and `D`, cycling in the step on its mountains), left
 //!   unsettled by the loop's relaxation and acceleration, 9 of them
-//!   settling relaxed by `β` alone or without the relaxation (follow-up
-//!   M4-56). Earth's own
+//!   settling relaxed by `β` alone or without the relaxation. With the
+//!   land left out of the acceleration and the step's damping released
+//!   once accelerated (ticket M4-56; [`super::coupling`], "Relaxation", "The
+//!   land and the damping") those 9 settle and 1 loop of the 864 is not
+//!   periodic, corner 16's at seed 2, 90°, e = 0.3 (its energy balance's own
+//!   slow mode, follow-up M4-57); the bounds planets settle as before, and
+//!   on 10,000 cells 27 of the 33 loops of the hot water worlds, corner 113
+//!   at seed 2 now and at seed 1 no longer. Corner 48 at obliquity 45° has
+//!   two periodic states, one with a cold equatorial band, which its loop
+//!   without relaxation reaches, and one with a warm equator, 5.7 K RMS
+//!   apart at seed 4; its accelerated loops reach one or the other. Earth's own
 //!   loop with the overturning (M4-40's `A` and `D`, the stage's sea
 //!   surface since ticket M4-49) settled in 46 and 56 years on 10,000 and
 //!   40,000 cells but was not periodic after [`MAX_YEARS`] on 160,000,

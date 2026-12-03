@@ -620,6 +620,11 @@ fn generate_writes_a_world_that_reads_back() {
 /// snow feedback, world-breaking; `temperature_annual` was
 /// 0x9CBB_F0F0_5554_53FC) after the tests of `stages::climate` passed and the
 /// maps of `out/M4-51` were looked at; the 16 others are unchanged by it.
+/// And again by ticket M4-56 (the coupled loop's acceleration without the
+/// land's start and with the step's damping released once accelerated,
+/// world-breaking; `temperature_annual` was 0x45A0_FE3C_1530_C7F0) after the
+/// tests of `stages::climate` passed and the maps of `out/M4-56` were looked
+/// at; the 16 others are unchanged by it.
 const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("cell_area", 0x3293_5063_C4BF_C82D),
     ("neighbor_count", 0xBCFA_B43E_DA1C_53F6),
@@ -634,36 +639,36 @@ const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("uplift_rate", 0x05E7_9013_D625_1ECB),
     ("trench", 0xA2D4_773C_1D13_3C93),
     ("surface_height", 0xDB1E_0D68_718E_F38C),
-    ("temperature_annual", 0x45A0_FE3C_1530_C7F0),
-    ("temperature_m01", 0x4074_45F9_9D03_2D6F),
-    ("temperature_m02", 0x07AD_68E4_2055_002D),
-    ("temperature_m03", 0x9BFB_E275_29FD_F8C8),
-    ("temperature_m04", 0x9CC4_60E7_7A7C_DD29),
-    ("temperature_m05", 0x2F92_E8E1_8EAB_DEAD),
-    ("temperature_m06", 0xBF93_4C92_C290_8CA5),
-    ("temperature_m07", 0xA2C5_9CF2_3BE3_AECF),
-    ("temperature_m08", 0x1F61_F065_027C_806A),
-    ("temperature_m09", 0x6C2D_2598_24A3_0428),
-    ("temperature_m10", 0xC45D_6699_2012_5694),
-    ("temperature_m11", 0xF2AB_83E4_918D_E695),
-    ("temperature_m12", 0x9D1D_5E99_C83D_FD09),
-    ("precipitation_annual", 0x7B91_2693_3C6C_251C),
-    ("precipitation_m01", 0x4FD2_E372_A3DC_69DB),
-    ("precipitation_m02", 0xB8B2_FF91_04CD_DA27),
-    ("precipitation_m03", 0x6B84_47C8_E1E7_4F5B),
-    ("precipitation_m04", 0x6D04_FCD8_7AED_0A64),
-    ("precipitation_m05", 0x532A_2813_D2E1_1CFE),
-    ("precipitation_m06", 0xBB15_4DF6_FBD8_5E27),
-    ("precipitation_m07", 0xB283_918F_1AEF_0D77),
-    ("precipitation_m08", 0xC7F3_2680_E1F2_17C2),
-    ("precipitation_m09", 0x17E9_D2AB_DE63_A635),
-    ("precipitation_m10", 0xF592_95DA_255B_FDF2),
-    ("precipitation_m11", 0x4060_28B3_885E_C79C),
-    ("precipitation_m12", 0xB012_315E_7E9A_FCC8),
-    ("wind_east", 0xBCC1_DCCA_A4C3_F3E9),
-    ("wind_north", 0x88EC_9475_C83A_9A82),
-    ("current_east", 0xBA50_1671_26AE_62E4),
-    ("current_north", 0x1481_FB19_6DBA_ED70),
+    ("temperature_annual", 0x2180_BC88_F03B_CFCA),
+    ("temperature_m01", 0x5CC3_B421_C036_A440),
+    ("temperature_m02", 0x6A8A_8FAA_F8E7_5D5C),
+    ("temperature_m03", 0x53FF_F989_A94C_6C1D),
+    ("temperature_m04", 0xDC0B_033B_836D_11CB),
+    ("temperature_m05", 0x8D44_691F_79A9_61F2),
+    ("temperature_m06", 0x67E2_5E42_CCD4_1618),
+    ("temperature_m07", 0x1B7D_4B87_5260_620D),
+    ("temperature_m08", 0x4AE1_10FF_4ABD_B9FB),
+    ("temperature_m09", 0xE2F0_F422_38BF_CF11),
+    ("temperature_m10", 0xF959_46BA_03B8_4CA7),
+    ("temperature_m11", 0xA120_7689_984B_1E49),
+    ("temperature_m12", 0x08DB_A042_4599_8FC3),
+    ("precipitation_annual", 0x9510_DA1B_2F9C_D271),
+    ("precipitation_m01", 0xB01D_2F14_A736_9E57),
+    ("precipitation_m02", 0xEDEC_F259_7AE8_3807),
+    ("precipitation_m03", 0x6EA1_E506_C2F7_B3A6),
+    ("precipitation_m04", 0xCBC7_E44E_4EC7_2430),
+    ("precipitation_m05", 0x0A08_B91B_D13A_A3BA),
+    ("precipitation_m06", 0x85D9_A8A1_3CA8_F5EF),
+    ("precipitation_m07", 0x588E_C8C1_1F24_65A9),
+    ("precipitation_m08", 0xAD5B_CFA1_B0E8_E717),
+    ("precipitation_m09", 0x7BD6_3E27_77B7_68F2),
+    ("precipitation_m10", 0x2A13_C097_5C07_C0FE),
+    ("precipitation_m11", 0x6260_2BEB_C723_1BDF),
+    ("precipitation_m12", 0x0865_4E71_8F3D_2C2F),
+    ("wind_east", 0xFE2B_1FB5_3F34_5536),
+    ("wind_north", 0x1052_258F_680A_C527),
+    ("current_east", 0xED07_BCA6_4947_0548),
+    ("current_north", 0xEFBC_E14D_8A5D_CDFE),
     ("drainage_area", 0x74B7_97DE_863F_9C2A),
     ("discharge", 0x714B_06C0_204A_48F6),
     ("depression_depth", 0x2128_8731_7CB9_00EB),
@@ -1047,6 +1052,19 @@ fn generate_reads_the_planet_file_and_the_command_line_overrides_cells() {
 
 #[test]
 fn generate_prints_the_warnings_of_the_stages() {
+    // Since the coupled loop leaves the land out of its acceleration and
+    // releases the step's damping once accelerated (ticket M4-56), the
+    // planet this test took before (corner 48 at obliquity 45° and e = 0.3
+    // at seed 4, below) settles (23 years). Of the 864 planets of the scan
+    // of ticket M4-38 (below) one warns (10 before): corner 16 (1,500 km,
+    // the gravity of the smallest bulk density, 8-hour days, a 90-day
+    // orbit, 2,500 W/m², no water, 0.1 bar; `lib.rs`, `bound_planets`) at
+    // obliquity 90° and e = 0.3 at seed 2, which this test takes: its
+    // coupled loop changes by 0.055 K in its 100th year, the slow mode of
+    // the energy balance of the sea surface's `A` and `D` on one of its
+    // highlands (a factor of about 0.97 a year; follow-up M4-57), while the
+    // stage's energy balance (25 years) and its moisture settle (the
+    // ticket's scratch scan).
     // Since the equatorial easterly and the thermocline in the Climate stage
     // (ticket M4-52), with `A`, `D` and the gust speed fitted again, the
     // planet this test took before (orbit 0 at obliquity 0° at seed 4,
@@ -1155,16 +1173,16 @@ fn generate_prints_the_warnings_of_the_stages() {
     let planet = settings_file(
         "generate_warnings_planet",
         "[planet]\nradius_m = 1500000.0\nsurface_gravity_m_s2 = 1.2580759108725192\n\
-         rotation_period_s = 28800.0\nobliquity_rad = 0.7853981633974483\n\
+         rotation_period_s = 28800.0\nobliquity_rad = 1.5707963267948966\n\
          orbital_eccentricity = 0.3\norbital_period_s = 7776000.0\n\
-         stellar_flux_w_m2 = 2500.0\nocean_volume_m3 = 1e20\n\
+         stellar_flux_w_m2 = 2500.0\nocean_volume_m3 = 0.0\n\
          surface_pressure_pa = 10000.0\n[generation.erosion]\nsteps = 1\n",
     );
     let dir = scratch("generate_warnings");
     let out = dir.to_str().expect("UTF-8 path");
     let planet = planet.to_str().expect("UTF-8 path");
     let o = kuniumi(&[
-        "generate", "--seed", "4", "--cells", "1000", "--planet", planet, "--out", out,
+        "generate", "--seed", "2", "--cells", "1000", "--planet", planet, "--out", out,
     ]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
     // The progress lines, then the warning, then the missing stage.
@@ -1218,7 +1236,7 @@ fn generate_prints_the_warnings_of_the_stages() {
     let o = kuniumi(&[
         "generate",
         "--seed",
-        "4",
+        "2",
         "--cells",
         "1000",
         "--planet",
