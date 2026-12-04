@@ -313,7 +313,16 @@
 //! latitude): the strongest zonal-mean trades of each hemisphere within the
 //! Hadley cell, averaged, carried into a Gaussian band of half-width
 //! `L = φ_H / 6` ([`CirculationParams::with_equatorial_easterly`]; Earth's
-//! 5°, 2.9° for 8-hour days, 15° where the cell reaches the pole). The
+//! 5°, 2.9° for 8-hour days, 15° where the cell reaches the pole), or the
+//! grid's mean spacing `Δ = √(4π/n)` where that is wider
+//! ([`CirculationParams::EQUATORIAL_EASTERLY_MIN_SPACINGS`]; ticket M4-53):
+//! a narrower band falls between the rows of cells, the cell nearest the
+//! equator taking much of it or little as its latitude happens to lie,
+//! which kept the coupled loop of corner 123 of the bounds tests at seed 2
+//! from settling (13,000 km, 8-hour days: `L` = 2.0° on the 1,000 cells,
+//! 6.4° apart; with the band 6.4° wide it settles in 17 years). `L` itself
+//! wherever the grid resolves it: Earth from 1,650 cells, an Earth-sized
+//! planet of 8-hour days from 4,900, corner 123 from 10,300. The
 //! amplitude is the planet's own trades, so a planet without trades has
 //! none; the width is the model's choice (ticket M4-41's prototype, whose
 //! alternative, the zonal mean between the two hemispheres' strongest
@@ -397,13 +406,15 @@
 //!   circulation of the convective heating; without it no easterly crosses
 //!   the equator but that of the zonal contrasts, the zonal-mean zonal wind
 //!   there about 0 (Earth's coupled state of ticket M4-41: −0.01 m/s, −2.4
-//!   m/s at 18° N and S). On the 1,000 cells of the bounds tests (6.4°
-//!   apart) the band of a fast rotator is narrower than the grid (`L` of
-//!   2.0° and 6.0° on corners 123 and 112), and under it the coupled loops
-//!   of some hot water worlds of 10 bar and 8-hour days are chaotic: in the
-//!   scan of ticket M4-52 corner 112 at seed 1 and corner 123 at seed 2 are
-//!   not periodic after 100 years (every planet settles at seed 3, the
-//!   bounds tests'; follow-up M4-53).
+//!   m/s at 18° N and S). On a grid coarser than the band (the 1,000 cells
+//!   of the bounds tests, 6.4° apart, under a fast rotator: `L` of 2.0° and
+//!   6.0° on corners 123 and 112) the band takes the grid's spacing (above;
+//!   ticket M4-53), so its easterly reaches farther from the equator than
+//!   on a finer grid. Under it the coupled loops of the water worlds of
+//!   10 bar, 8-hour days and a 90-day orbit (corners 112 and 114) stay
+//!   chaotic on those cells, every change of the model moving which of
+//!   their seeds take more than 100 years ([`super::sea_surface`],
+//!   "Limitations"; follow-up M4-54).
 //! - The trades are weaker than observed (zonal means of about −3 against
 //!   −5 to −7 m/s).
 //! - Far beyond Earth (temperatures of hundreds of kelvin above it, a very
@@ -515,6 +526,9 @@ pub struct CirculationParams {
     /// [`with_equatorial_easterly`](Self::with_equatorial_easterly), as in
     /// [`for_planet`](Self::for_planet) since ticket M4-52 (Earth 5°); 0
     /// for none (the circulation of tickets M4-21 to M4-49, bit for bit).
+    /// A grid whose mean spacing is wider takes its spacing instead
+    /// ([`EQUATORIAL_EASTERLY_MIN_SPACINGS`](Self::EQUATORIAL_EASTERLY_MIN_SPACINGS);
+    /// ticket M4-53).
     pub equatorial_easterly_width_rad: f64,
 }
 
@@ -558,6 +572,14 @@ impl CirculationParams {
     /// over the edge of the Hadley cell (module documentation, "The
     /// equatorial easterly"; ticket M4-41): 1/6, Earth's 5°.
     pub const EQUATORIAL_EASTERLY_WIDTH_FRACTION: f64 = 1.0 / 6.0;
+
+    /// `s`, the least half-width of the band of the equatorial easterly in
+    /// mean spacings `Δ = √(4π/n)` of the grid of `n` cells (module
+    /// documentation, "The equatorial easterly"; ticket M4-53): 1, so that
+    /// the band spans more than the row of cells nearest the equator; the
+    /// band is `max(L, s Δ)` wide, `L` itself wherever the grid resolves it
+    /// (Earth's 5° from 1,650 cells).
+    pub const EQUATORIAL_EASTERLY_MIN_SPACINGS: f64 = 1.0;
 
     /// Earth's parameters: [`for_planet`](Self::for_planet) of
     /// [`PlanetParams::earth`].
@@ -1113,11 +1135,19 @@ struct Easterly {
 impl Easterly {
     /// The bands of the grid of `n` cells at the latitudes `lat_rad`, for
     /// the Hadley edge `hadley_rad` (at most π/2) and the half-width
-    /// `width_rad` (positive).
+    /// `width_rad` (positive), at least
+    /// [`CirculationParams::EQUATORIAL_EASTERLY_MIN_SPACINGS`] mean spacings
+    /// of the grid (ticket M4-53).
     fn new(lat_rad: &[f64], hadley_rad: f64, width_rad: f64) -> Self {
         let n = lat_rad.len();
         // At most `kuniumi_sphere::MAX_CELLS` cells: exact as f64.
         let spacing = (4.0 * PI / n as f64).sqrt();
+        let least_rad = CirculationParams::EQUATORIAL_EASTERLY_MIN_SPACINGS * spacing;
+        let width_rad = if width_rad < least_rad {
+            least_rad
+        } else {
+            width_rad
+        };
         // At least one band; about √(πn)/2 ≈ 0.89 √n (177 on 40,000 cells).
         let bands = ((PI / spacing).floor() as usize).max(1);
         let height = PI / bands as f64;

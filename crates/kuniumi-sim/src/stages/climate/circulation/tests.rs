@@ -1660,6 +1660,55 @@ fn the_equatorial_easterly_carries_the_trades() {
 }
 
 #[test]
+fn the_equatorial_easterly_is_at_least_a_grid_spacing_wide() {
+    // Ticket M4-53: the band's half-width is `max(L, Δ)`, `Δ = √(4π/n)` the
+    // grid's mean spacing, so that a coarse grid resolves it. On the 1,000
+    // cells of the bounds tests `Δ` = 6.4228° (Python:
+    // math.degrees(math.sqrt(4 * math.pi / 1000))), wider than Earth's
+    // `L` = 5°: the easterly adds `U_t exp(−φ²/(2Δ²))` to each cell's zonal
+    // wind (`U_t` the rule of `trades_of`), here under a zonal climate of
+    // 300 − 40 sin²φ K with a 4 K wave in longitude; on 10,000 cells (`Δ` =
+    // 2.03°) the band is `L` wide (`the_equatorial_easterly_carries_the_trades`);
+    // without the easterly (`L` = 0) nothing is added.
+    let grid = SphereGrid::fibonacci(1_000, 1).expect("grid");
+    let n = grid.len();
+    let spacing = (4.0 * PI / n as f64).sqrt();
+    assert_near(spacing / DEG, 6.422_847, 1e-6, "the spacing");
+    let with = CirculationParams::earth();
+    assert!(with.equatorial_easterly_width_rad < spacing);
+    let month: Vec<f64> = (0..n)
+        .map(|i| {
+            let p = grid.position(i as u32);
+            let (lat, lon) = coords::lat_lon(p);
+            300.0 - 40.0 * lat.sin() * lat.sin() + 4.0 * lon.cos()
+        })
+        .collect();
+    let a = CirculationModel::new(&balance_only(), &grid).month(&month);
+    let b = CirculationModel::new(&with, &grid).month(&month);
+    assert_eq!(a.pressure_pa, b.pressure_pa);
+    assert_eq!(a.wind_north_m_s, b.wind_north_m_s);
+    let trades = trades_of(&grid, &a.wind_east_m_s, with.hadley_edge_rad);
+    println!("1,000 cells: U_t {trades:+.3} m/s");
+    assert!(trades < -1.0, "{trades}");
+    let (mut worst, mut beyond) = (0.0_f64, 0.0_f64);
+    for i in 0..n {
+        let lat = latitude_rad(&grid, i);
+        let x = lat / spacing;
+        let added = trades * (-0.5 * x * x).exp();
+        let actual = b.wind_east_m_s[i] - a.wind_east_m_s[i];
+        worst = worst.max((actual - added).abs());
+        // What the band of `L` alone would add, where the two differ most.
+        let narrow = lat / with.equatorial_easterly_width_rad;
+        beyond = beyond.max((added - trades * (-0.5 * narrow * narrow).exp()).abs());
+    }
+    println!(
+        "the added easterly within {worst:e} m/s; the band of L alone off by up to {beyond:.3} m/s"
+    );
+    assert!(worst <= 1e-12, "{worst}");
+    assert!(beyond > 0.1 * trades.abs(), "{beyond}");
+}
+
+#[test]
 #[should_panic(expected = "finite positive parameters")]
 fn the_model_needs_a_non_negative_easterly_width() {
     let params = CirculationParams {

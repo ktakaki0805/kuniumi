@@ -769,11 +769,28 @@
 //!   [`thermocline_wave_speed_m_s`], `g′ = ε g`), from the annual-mean zonal
 //!   stress of the months (the currents' year) averaged over the band within
 //!   `3 L_R` of the equator, in bins of longitude of the grid's mean
-//!   spacing, with the mean depth `H` over each run of ocean bins (a ring of
-//!   ocean around the planet takes its stress less its mean); off the
+//!   spacing, with the mean depth `H` over each run of ocean bins before the
+//!   bounds below (a ring of ocean around the planet takes its stress less
+//!   its mean); off the
 //!   equator the depth returns to `H` with the weight
 //!   `g = exp(−φ² / (2 L_R²))`, `L_R = √(c/β)` the equatorial Rossby radius
-//!   ([`equatorial_radius_m`]; Earth 275 km, 2.47°): `h = H + g Δh(λ)`.
+//!   ([`equatorial_radius_m`]; Earth 275 km, 2.47°): `h = H + g Δh(λ)`,
+//!   bounded within the wind-driven layer, `0 ≤ h ≤ H_w` (ticket M4-53;
+//!   `H_w` = 1,000 m, [`OceanParams::layer_depth_m`], the layer whose
+//!   transport the currents carry). The linear balance is unbounded: under
+//!   strong stresses on a small or fast ocean it lifted the thermocline
+//!   above the surface (to −2,001 m on the planets of the bounds tests, 41
+//!   of the 381 with an equatorial ocean; the scan of ticket M4-53) and
+//!   pushed it below the layer (to +1,796 m). At the surface the
+//!   thermocline outcrops and the upwelled water's contrast is `κ(0)` =
+//!   0.893, where it saturated towards 0.972; at and below `H_w` it is
+//!   about 10⁻¹³ or less, so the lower bound alone changes the water. Earth's
+//!   thermocline lies within the bounds (39.9 to 148.8 m on 40,000 cells,
+//!   72.4 to 131.6 m on 10,000), and a mean depth `H` within the layer
+//!   keeps a flat thermocline at `H`. The bounds clip the depth without
+//!   moving its water elsewhere, so the warm layer's volume is not kept: a
+//!   run that outcrops has a mean depth greater than `H` (on corner 112 of the
+//!   bounds tests at seed 1, 0 to 722 m along the equator).
 //! - **The contrast** ([`upwelled_contrast`]): `κ(h) = κ F₁(h) / F₁(H)`,
 //!   `F₁(h) = (1 − tanh((h − z₀)/h*))/2`, the `tanh` of Jin (1997) and of
 //!   A. Timmermann, F.-F. Jin & J. Abshagen (2003, "A nonlinear theory for
@@ -782,8 +799,10 @@
 //!   thermocline (Table 1, as reproduced by A. Roberts, E. Widiasih, A.
 //!   Timmermann, C. K. R. T. Jones & J. Guckenheimer 2016, "Mixed mode
 //!   oscillations of the El Niño–Southern Oscillation", arXiv:1511.07472):
-//!   M4-05's `κ` = 0.3 at `h = H`, 0.08 at 150 m, 0.67 at 50 m, at most
-//!   0.972 under a thermocline at the surface.
+//!   M4-05's `κ` = 0.3 at `h = H`, 0.08 at 150 m, 0.67 at 50 m, and 0.893
+//!   under a thermocline at the surface, the bound of its depth above
+//!   (0.972 the function's limit as `h → −∞`, which the bound no longer
+//!   reaches).
 //! - **The water**: each cell's upwelled water is
 //!   `θ_i − κ_i (θ_i − T_ref,i)` with `κ_i = κ + g_i (κ(h_i) − κ)` and
 //!   `T_ref,i = T_d + g_i (T_th − T_d)`: in the equatorial band the
@@ -1149,7 +1168,7 @@
 //!   M4-52) every planet of the bounds tests still settles at seed 3, but
 //!   two hot water worlds of 10 bar and 8-hour days do not at seeds 1 and
 //!   2, chaotic under the easterly (corner 112 at seed 1, 0.56 K in its last
-//!   year, and corner 123 at seed 2, 0.083 K; follow-up M4-53); off the box
+//!   year, and corner 123 at seed 2, 0.083 K; ticket M4-53, below); off the box
 //!   35 of the 864 coupled loops are not periodic after 100 years (9 newly
 //!   unsettled, 6 of them corner 16's, corner 48 at obliquity 45° and
 //!   e = 0.3 at seeds 4 and 7 and orbit 0 at obliquity 0° at seed 5; 8
@@ -1171,7 +1190,20 @@
 //!   in 50 years, every loop of the 864 then settling); the bounds planets
 //!   settle as before, and
 //!   on 10,000 cells 27 of the 33 loops of the hot water worlds, corner 113
-//!   at seed 2 now and at seed 1 no longer. Corner 48 at obliquity 45° has
+//!   at seed 2 now and at seed 1 no longer. With the thermocline's depth
+//!   bounded (above, "The thermocline") and the equatorial easterly at least
+//!   a mean spacing of the grid wide (ticket M4-53; [`super::circulation`],
+//!   "The equatorial easterly") every coupled loop of the bounds planets
+//!   settles at seeds 1 to 3 (corner 123 at seed 2, whose easterly of 2.0°
+//!   fell between the 1,000 cells' rows, in 17 years; corner 114 at seed 3
+//!   in 100) and every one of the 864; the water worlds of 10 bar, 8-hour
+//!   days and a 90-day orbit (corners 112 and 114, 1,500 km) stay slow and
+//!   chaotic on 1,000 cells, every change of the model moving which of
+//!   their runs take more than 100 years (of corners 112–127 at seeds 1 to
+//!   10, 4 of the 160 loops, corner 112 at seeds 5 and 8 and corner 114 at
+//!   seeds 6 and 7, against 4 before; run on, such loops settle in 104 to
+//!   228 years; follow-up M4-54), and on 10,000 cells the same 27 of the 33
+//!   loops settle. Corner 48 at obliquity 45° has
 //!   two periodic states, one with a cold equatorial band, which its loop
 //!   without relaxation reaches, and one with a warm equator, 5.7 K RMS
 //!   apart at seed 4; its accelerated loops reach one or the other. Earth's own
@@ -1283,29 +1315,45 @@
 //!   them under the ice as over open water, and the ice does not move.
 //!   The ice has no thickness (`super::energy_balance`, "Limitations").
 //! - With the thermocline (above, "The thermocline"; the Climate stage's
-//!   since ticket M4-52): the equatorial balance is linear and unbounded, so
-//!   under strong stresses on a small or slow ocean the thermocline reaches
-//!   the surface and beyond (a negative `h`), where `κ(h)` saturates at its
-//!   largest value: in the review of ticket M4-41, on seven extreme planets
-//!   of the v1 range with both options (1,000 cells, seed 1), from −216 m to
-//!   +362 m on a planet under 2,500 W/m² with 10 bar and down to −26 m on
-//!   the smallest (`g` = 1.3 m/s², 8-hour days, `c` = 0.63 m/s); in the scan
-//!   of the Climate stage of ticket M4-52 (the 135 planets of the bounds
-//!   tests at seeds 1 to 3, 1,000 cells, the last year's thermocline of
-//!   each loop) from −2,199 m to +2,126 m (corner 112 at seed 1: 1,500 km,
-//!   8-hour days, a 90-day year, 2,500 W/m², the most water, 10 bar), and
-//!   42 of the 381 planets with an equatorial ocean have it above the
-//!   surface somewhere (Earth's world of seed 3 on those cells down to
-//!   0.5 m). Where the mixed layer is colder than `T_ref,i` the upwelled
-//!   water warms it, which a stratified ocean would not do: on the
-//!   calibration world 1.2 % of the upwelled volume, 2.3 TW of warming
-//!   against 2.65 PW of cooling (ticket M4-52; 1.3 %, about 3 TW, in the
-//!   review of ticket M4-41), none on Earth's 10,000 and 1,000 cells, but up
-//!   to 43 % of the upwelled volume on the hot water worlds of 10 bar and a
-//!   10-year orbit (corners 122, 124 and 126, `T_th` 398–410 K above
-//!   their cooler coupled equator) and as much warming as cooling on corner
-//!   88 at seed 3 (1.7 × 10¹⁴ W each); every value stays finite (follow-up
-//!   M4-53 for both). The thermocline is one
+//!   since ticket M4-52): the equatorial balance is linear, so under strong
+//!   stresses on a small or fast ocean its depth leaves the ocean, which
+//!   the bounds of ticket M4-53 stop at the surface and at the base of the
+//!   wind-driven layer: in the review of ticket M4-41, on seven extreme
+//!   planets of the v1 range (1,000 cells, seed 1), from −216 m to +362 m
+//!   on a planet under 2,500 W/m² with 10 bar and down to −26 m on the
+//!   smallest (`g` = 1.3 m/s², 8-hour days, `c` = 0.63 m/s); in the scan of
+//!   ticket M4-53 (the 135 planets of the bounds tests at seeds 1 to 3,
+//!   1,000 cells, the last year's thermocline of each loop) from −2,001 m to
+//!   +1,796 m before the bounds (corners 112 at seeds 2 and 1: 1,500 km,
+//!   8-hour days, a 90-day year, 2,500 W/m², the most water, 10 bar), 41 of
+//!   the 381 planets with an equatorial ocean above the surface somewhere,
+//!   and from 0 to 1,000 m with them (the linear depth −1,523 to +2,479 m;
+//!   Earth's world of seed 3 on those cells at the surface on 2 cells, its
+//!   linear depth −7.9 m). Where the mixed layer is colder than `T_ref,i`
+//!   the upwelled water warms it, which a stably stratified column would
+//!   not hold (follow-up M4-58): in that scan with the bounds, on 169 of the
+//!   405 planets, by the thermocline's water (`T_ref,i` above both the
+//!   mixed layer and `T_d`) on 104, at most 2.5 × 10¹⁵ W against
+//!   3.2 × 10¹⁵ W of cooling (corner 112 at seed 2) and nearly as much as
+//!   the cooling on corners 88 and 90 at seed 3 (1.6 and 1.9 × 10¹⁴ W); by
+//!   the deep water elsewhere, whose `T_d` is the coldest annual mean (above,
+//!   "The deep water"), in the long winters of a 10-year orbit (corners 124
+//!   and 126, 10 bar: 42–43 % of the upwelled volume below `T_d`, up to
+//!   8.6 × 10¹⁴ W of warming; on corner 122 13 %, its warming mostly the
+//!   thermocline's, `T_th` 409 K over `T_d` 392 K). Off the box (ticket M4-38's 864
+//!   planets) the thermocline's water warms more than the whole upwelling
+//!   cools on 135 planets, the small seas of dry worlds (corner 19 at seed 3,
+//!   obliquity 90°, e = 0.6: 5.3 × 10¹⁴ against 3.7 × 10¹³ W) and orbit 0 at
+//!   obliquity 90°, e = 0.6 (seed 4: 3.3 × 10¹⁵ against 2.3 × 10¹⁵ W), whose
+//!   `T_w` of the energy balance's state lies far above their coupled
+//!   equator. On the calibration world 1.16 % of the upwelled volume,
+//!   2.3 TW against 2.65 PW of cooling (1.3 %, about 3 TW, in the review of
+//!   ticket M4-41); none on Earth's 10,000 and 1,000 cells. Every value
+//!   stays finite. Bounded by the year before's monthly mean of the mixed
+//!   layer (the scratch prototype of ticket M4-53), the thermocline's
+//!   warming fell to 10¹¹ W and Earth's calibration moved by 0.005 K, but
+//!   the coupled loops took 3 to 15 % more years and several did not
+//!   settle. The thermocline is one
 //!   reduced-gravity layer in a band of the Rossby radius: no off-equatorial
 //!   Sverdrup depth, no seasonal adjustment (the annual stress), no Kelvin or
 //!   Rossby waves, and `T_th` one temperature for the planet.
@@ -2245,8 +2293,10 @@ impl SeaSurfaceModel {
     ///
     /// # Panics
     ///
-    /// As [`from_stress_with_deep_water`](Self::from_stress_with_deep_water)
-    /// and [`with_thermocline`](Self::with_thermocline).
+    /// As [`from_stress_with_deep_water`](Self::from_stress_with_deep_water),
+    /// [`with_thermocline`](Self::with_thermocline) and
+    /// [`equatorial_thermocline`] (a mean depth `H` below the wind-driven
+    /// layer, since ticket M4-53).
     pub fn from_stress_with_waters(
         balance: EnergyBalance,
         params: &SeaSurfaceParams,

@@ -610,7 +610,16 @@
 //! chaotic under the easterly, do not at seeds 1 and 2 (corner 112 at seed
 //! 1, 0.56 K in its last year, and corner 123 at seed 2, 0.083 K; follow-up
 //! M4-53), the other loops in 1,455, 1,484 and 1,412 years summed with
-//! those two (the ticket's scratch scan of the stage).
+//! those two (the ticket's scratch scan of the stage). With the
+//! thermocline's depth bounded within the wind-driven layer and the
+//! easterly at least a mean spacing of the grid wide (ticket M4-53;
+//! [`super::sea_surface`], "The thermocline"; [`super::circulation`], "The
+//! equatorial easterly") Earth's loop is the same bit for bit on 10,000 and
+//! 40,000 cells and settles in 17, 15 and 17 years on the 1,000 cells of
+//! seeds 1 to 3, and every planet of the bounds tests settles at seeds 1 to
+//! 3, the coupled loops in 1,511, 1,375 and 1,390 years summed, corner 123
+//! at seed 2 in 17 and corner 114 at seed 3 in 100 (the ticket's scratch
+//! scan of the stage).
 //! On 10,000 cells (ticket M4-46's scratch scan of the stage's loop at
 //! seeds 1 to 3) 27 of the 33 loops of the 11 hot water worlds of the
 //! bounds tests settle, corners 57, 59 and 122 among them, every value

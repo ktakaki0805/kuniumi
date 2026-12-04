@@ -1727,6 +1727,27 @@ section: every change after which an existing seed produces a different world
   instead of 0.95, which the slow mode now takes; the CLI's warnings test
   takes corner 123 at seed 2, since corner 16 at seed 2, 90°, e = 0.3
   settles.
+- M4-53: the equatorial thermocline's depth is bounded within the
+  wind-driven layer, `0 ≤ h ≤ H_w` (`H_w` = `OceanParams::layer_depth_m`,
+  1,000 m): the linear balance had lifted it above the surface on 41 of the
+  381 planets of the bounds tests with an equatorial ocean (to −2,001 m) and
+  pushed it to +1,796 m; at the surface the upwelled water's contrast is
+  `κ(0)` = 0.893 instead of up to 0.972. A thermocline whose mean depth `H`
+  lies below the layer panics. The equatorial easterly's band is at least a
+  mean spacing of the grid wide
+  (`CirculationParams::EQUATORIAL_EASTERLY_MIN_SPACINGS` = 1; Earth's 5°
+  from 1,650 cells), so that a coarse grid resolves it: on the 1,000 cells
+  of the bounds tests corner 123 at seed 2 (13,000 km, 8-hour days, its band
+  2.0°) settles in 17 years instead of not after 100, and every coupled
+  loop of the bounds planets settles at seeds 1 to 3 (1,511, 1,375 and 1,390
+  years summed), and every one of M4-38's 864. The thermocline's water
+  still warms colder mixed layers (stated in `sea_surface`'s "Limitations";
+  follow-up M4-58). New tests `the_thermocline_lies_within_the_wind_driven_layer`,
+  `the_mean_depth_lies_within_the_wind_driven_layer` and
+  `the_equatorial_easterly_is_at_least_a_grid_spacing_wide`; the
+  thermocline's tests of strong stresses expect the bounded depth; the
+  CLI's warnings test takes corner 112 at seed 8, since corner 123 at seed 2
+  settles.
 
 ### Removed
 
@@ -1877,6 +1898,15 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-53: every world whose equatorial thermocline would leave the
+  wind-driven layer, and every world on a grid whose mean spacing is wider
+  than its equatorial easterly's band (Earth below 1,650 cells, a planet of
+  8-hour days and Earth's radius below 4,900), changes (Changed). Of the
+  bounds planets (1,000 cells, seeds 1 to 3) 203 of the 405 climates change,
+  Earth's among them (its loop in 17, 15 and 17 years instead of 16, 15 and
+  17); of M4-38's 864, 826; of M4-46's hot water worlds on 10,000 cells, 21
+  of 33. Earth on 10,000 and 40,000 cells and every golden value of the
+  tests are unchanged.
 - M4-57: every world whose energy balance or coupled loop shows a slow mode
   that the extrapolation now takes changes (the extrapolation's slow mode;
   Changed). Of M4-38's 864 planets 19 climates change: corner 16's coupled

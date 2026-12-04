@@ -40,7 +40,18 @@ cells at seed 1 corners 112, 113 and 114 (4.8, 0.012 and 0.36 K).
   33) and costs the debug world's overturning its bounds; 2 spacings
   settle three of the six.
 
-In: these six loops (and the 40,000-cell ones), the mechanisms above, a
+- On 1,000 cells (M4-53, the owner's decision of 2026-12-04) the same
+  water worlds (corners 112 and 114) stay slow and chaotic: with M4-53's
+  thermocline bounds and easterly width 4 of the 160 loops of corners
+  112–127 at seeds 1 to 10 are not periodic after 100 years (corner 112 at
+  seeds 5 and 8, corner 114 at seeds 6 and 7; 0.09 to 1.53 K), every
+  change of the model moving which of their seeds take more than 100
+  years (corner 114 at seed 3, the bounds tests' seed, in exactly 100);
+  run on, such loops settle in 104 to 228 years (M4-53's
+  `out/M4-53/probe/`, `scan/br_hot1k`, `logs/long_*`).
+
+In: these six loops (and the 40,000-cell ones) and the 1,000-cell loops of
+corners 112 and 114 at seeds 1 to 10, the mechanisms above, a
 remedy within the design (for example for the fronts, which first-order
 upwind advection and the year's lag between the temperatures and the
 circulation leave at the scale of the cells), measured on the bounds
@@ -49,8 +60,8 @@ owner's choice among them. M4-53 may change these planets (its thermocline
 bounds and the easterly), so this ticket starts from its result.
 
 Out:
-- The 1,000-cell loops left by the easterly (corner 112 at seed 1, corner
-  123 at seed 2): M4-53.
+- The thermocline's bounds and the easterly's width (M4-53, done: corner
+  123 at seed 2 settles).
 
 ## Implementation notes
 

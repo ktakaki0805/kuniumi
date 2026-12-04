@@ -45,6 +45,13 @@ fn strip(grid: &SphereGrid) -> Vec<bool> {
         .collect()
 }
 
+/// The depth `h` (m) bounded within the wind-driven layer of `ocean`,
+/// `[0, H_w]` (the parent module's documentation, "The thermocline";
+/// ticket M4-53).
+fn bounded(h: f64, ocean: &OceanParams) -> f64 {
+    h.clamp(0.0, ocean.layer_depth_m)
+}
+
 #[test]
 fn the_wave_speed_and_the_rossby_radius_of_earth() {
     // `c = √(ε g H)` with Earth's `g′ = ε g` = 0.03 m/s² and `H` = 100 m:
@@ -137,7 +144,11 @@ fn a_uniform_easterly_tilts_the_thermocline_linearly() {
     // −103.6 m per radian, deep in the west and shallow in the east, with
     // the mean depth `H` in the middle of the run (180°), within 1 % of its
     // range (about 614 m) at the equator; off the equator the tilt falls
-    // with `g = exp(−φ²/(2 L_R²))`; on land `h = H`.
+    // with `g = exp(−φ²/(2 L_R²))`; on land `h = H`. Since ticket M4-53 the
+    // depth is bounded within `[0, H_w]`: at the equator the linear tilt
+    // lifts the thermocline above the surface east of about 125° W
+    // (100 m / 103.6 m per radian = 55.3° east of 180°), where it lies at
+    // the surface.
     let grid = grid_10k();
     let params = SeaSurfaceParams::earth();
     let ocean_params = OceanParams::earth();
@@ -161,7 +172,10 @@ fn a_uniform_easterly_tilts_the_thermocline_linearly() {
         // The distance east of 180° (rad), from −170° to +170°.
         let x = (lon.rem_euclid(360.0) - 180.0) * DEG;
         if lat.abs() < 0.5 {
-            let expected = params.thermocline_depth_m + t.weight[i] * slope * x;
+            let expected = bounded(
+                params.thermocline_depth_m + t.weight[i] * slope * x,
+                &ocean_params,
+            );
             worst = worst.max((t.depth_m[i] - expected).abs());
             checked += 1;
         }
@@ -187,7 +201,75 @@ fn a_uniform_easterly_tilts_the_thermocline_linearly() {
             .expect("a cell")
     };
     assert!(t.depth_m[near(20.0)] > params.thermocline_depth_m + 250.0);
-    assert!(t.depth_m[near(-20.0)] < params.thermocline_depth_m - 250.0);
+    assert_eq!(t.depth_m[near(-20.0)].to_bits(), 0.0_f64.to_bits());
+}
+
+#[test]
+fn the_thermocline_lies_within_the_wind_driven_layer() {
+    // Ticket M4-53: the depth of each ocean cell is bounded within the
+    // wind-driven layer, `0 ≤ h ≤ H_w` (`H_w` = 1,000 m, the ocean's
+    // `layer_depth_m`). A uniform easterly of 0.2 Pa between the coasts at
+    // 10° W and 10° E tilts the linear thermocline by
+    // 0.2 × 6.371 × 10⁶ / (1025 × 3) = 414.4 m per radian (Python:
+    // 0.2 * 6.371e6 / (1025 * 3)), from about 1,329 m at the western coast
+    // to −1,129 m at the eastern one at the equator: there the thermocline
+    // lies at `H_w` west of about 55° E (900 m / 414.4 m per radian = 124.4°
+    // west of 180°) and at the surface east of about 166° W (100 / 414.4 =
+    // 13.8° east of 180°), each exactly, and follows the linear tilt between
+    // them within 1 % of its range; every ocean cell's depth lies within the
+    // bounds, land keeps `H`.
+    let grid = grid_10k();
+    let params = SeaSurfaceParams::earth();
+    let ocean_params = OceanParams::earth();
+    assert_eq!(ocean_params.layer_depth_m.to_bits(), 1_000.0_f64.to_bits());
+    let ocean = strip(grid);
+    let tau = -0.2;
+    let t = equatorial_thermocline(&params, &ocean_params, grid, &ocean, &vec![tau; grid.len()]);
+    let slope = tau * ocean_params.radius_m / (ocean_params.seawater_density_kg_m3 * 3.0);
+    let range = slope.abs() * (340.0 * DEG);
+    let deepest = ocean_params.layer_depth_m;
+    let (mut worst, mut at_surface, mut at_bottom, mut between) = (0.0_f64, 0, 0, 0);
+    for (i, &sea) in ocean.iter().enumerate() {
+        let h = t.depth_m[i];
+        if !sea {
+            assert_eq!(h.to_bits(), params.thermocline_depth_m.to_bits(), "{i}");
+            continue;
+        }
+        assert!((0.0..=deepest).contains(&h), "cell {i}: {h} m");
+        let (lat, lon) = lat_lon_deg(grid, i);
+        if lat.abs() < 0.5 {
+            let x = (lon.rem_euclid(360.0) - 180.0) * DEG;
+            let linear = params.thermocline_depth_m + t.weight[i] * slope * x;
+            worst = worst.max((h - bounded(linear, &ocean_params)).abs());
+            if linear < -0.02 * range {
+                assert_eq!(h.to_bits(), 0.0_f64.to_bits(), "cell {i}: {linear} m");
+                at_surface += 1;
+            } else if linear > deepest + 0.02 * range {
+                assert_eq!(h.to_bits(), deepest.to_bits(), "cell {i}: {linear} m");
+                at_bottom += 1;
+            } else {
+                between += 1;
+            }
+        }
+    }
+    println!(
+        "strong easterly: {at_surface} equatorial cells at the surface, {at_bottom} at H_w, \
+         {between} between, worst {worst:.3} m of a range of {range:.1} m"
+    );
+    assert!(at_surface >= 5 && at_bottom >= 5 && between >= 5);
+    assert!(worst <= 0.01 * range, "{worst}");
+}
+
+#[test]
+#[should_panic(expected = "within the wind-driven layer")]
+fn the_mean_depth_lies_within_the_wind_driven_layer() {
+    let params = SeaSurfaceParams {
+        thermocline_depth_m: 1_200.0,
+        thermocline_entrainment_depth_m: 1_175.0,
+        ..SeaSurfaceParams::earth()
+    };
+    assert!(params.is_valid());
+    let _ = Thermocline::flat(&params, &OceanParams::earth(), &SphereGrid::octahedron());
 }
 
 #[test]
@@ -228,7 +310,8 @@ fn a_stress_that_turns_piles_the_water_where_it_converges() {
     // shallowest at 180° and as deep at both coasts, `|x| · 103.6 m/rad`
     // less its mean (a V; the mean of `|x|` over the run 85°), within 1.5 %
     // of its range at the equator (half a bin of longitude at the cells and
-    // at each coast).
+    // at each coast); since ticket M4-53 at the surface within about 30° of
+    // 180°, where the V reaches 53.7 m above it.
     let grid = grid_10k();
     let params = SeaSurfaceParams::earth();
     let ocean_params = OceanParams::earth();
@@ -250,7 +333,10 @@ fn a_stress_that_turns_piles_the_water_where_it_converges() {
         let (lat, lon) = lat_lon_deg(grid, i);
         if sea && lat.abs() < 0.5 {
             let x = (lon.rem_euclid(360.0) - 180.0).abs() * DEG;
-            let expected = params.thermocline_depth_m + t.weight[i] * per_rad * (x - 85.0 * DEG);
+            let expected = bounded(
+                params.thermocline_depth_m + t.weight[i] * per_rad * (x - 85.0 * DEG),
+                &ocean_params,
+            );
             worst = worst.max((t.depth_m[i] - expected).abs());
         }
     }
@@ -275,7 +361,10 @@ fn the_band_s_stress_is_weighted_towards_the_equator() {
     // `L_R`, `erf(1/√2) / erf(3/√2)` = 0.684538 (Python:
     // math.erf(1 / math.sqrt(2)) / math.erf(3 / math.sqrt(2)); the cells'
     // `cos φ` within 7.4° of the equator differs from 1 by under 1 %),
-    // within 2 % of the uniform tilt's range at the equator (40,000 cells).
+    // within 2 % of the uniform tilt's range at the equator (40,000 cells),
+    // bounded within `[0, H_w]` since ticket M4-53 (at the surface east of
+    // about 99° W, 100 m / (0.6845 × 103.6 m per radian) = 80.8° east of
+    // 180°).
     let grid = grid_40k();
     let params = SeaSurfaceParams::earth();
     let ocean_params = OceanParams::earth();
@@ -302,7 +391,10 @@ fn the_band_s_stress_is_weighted_towards_the_equator() {
         let (lat, lon) = lat_lon_deg(grid, i);
         if sea && lat.abs() < 0.3 {
             let x = (lon.rem_euclid(360.0) - 180.0) * DEG;
-            let expected = params.thermocline_depth_m + t.weight[i] * share * slope * x;
+            let expected = bounded(
+                params.thermocline_depth_m + t.weight[i] * share * slope * x,
+                &ocean_params,
+            );
             worst = worst.max((t.depth_m[i] - expected).abs());
         }
     }
@@ -318,7 +410,8 @@ fn an_island_is_a_coast_where_it_holds_half_the_band_s_weight() {
     // (`erf(0.3/√2)/erf(3/√2)` = 0.237 of the weight) leaves a ring of
     // ocean, whose thermocline stays at `H`; one reaching 1.5 `L_R` (0.868)
     // is a coast, against which the easterly piles the water: deep east of
-    // the island and shallow west of it (40,000 cells).
+    // the island and shallow west of it, at the surface since ticket M4-53
+    // (40,000 cells).
     let grid = grid_40k();
     let params = SeaSurfaceParams::earth();
     let ocean_params = OceanParams::earth();
@@ -356,7 +449,7 @@ fn an_island_is_a_coast_where_it_holds_half_the_band_s_weight() {
         "small island: flat within {flat:e} m; large island: {east_of:.1} m east of it, {west_of:.1} m west"
     );
     assert!(east_of > params.thermocline_depth_m + 250.0, "{east_of}");
-    assert!(west_of < params.thermocline_depth_m - 250.0, "{west_of}");
+    assert_eq!(west_of.to_bits(), 0.0_f64.to_bits(), "{west_of}");
 }
 
 #[test]

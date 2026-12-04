@@ -693,7 +693,7 @@ mod tests {
     /// smallest bulk density) at seed 1, 0.561 K in its last year, and
     /// corner 123 (13,000 km, the largest gravity, 40 m/s²,
     /// 8-hour days, a 10-year orbit, 2,500 W/m², the most water, 10 bar) at
-    /// seed 2, 0.083 K (follow-up M4-53); the coupled loops take 1,455, 1,484
+    /// seed 2, 0.083 K (ticket M4-53, below); the coupled loops take 1,455, 1,484
     /// and 1,412 years summed (with those two), every moisture within 7
     /// years, Earth 16, 15 and 17. Off the box, of the 864 planets of ticket
     /// M4-38's scan 37 warn, as before: 35 coupled loops are not periodic
@@ -745,6 +745,22 @@ mod tests {
     /// energy balance and every coupled loop of the 864 planets of ticket
     /// M4-38's scan settles, corner 16's at seed 2, obliquity 90° and
     /// e = 0.3 in 50 years.
+    ///
+    /// The thermocline's depth bounded within the wind-driven layer and the
+    /// equatorial easterly at least a mean spacing of the grid wide (ticket
+    /// M4-53) keep every list empty: the bounds tests at seed 3 in release
+    /// and debug builds, and a scratch scan of the stage's models of the 135
+    /// planets at seeds 1 to 3 in which every model of every planet settles
+    /// with every value finite and no warning, the coupled loops in 1,511,
+    /// 1,375 and 1,390 years summed (1,477, 1,416 and 1,383), corner 123 at
+    /// seed 2, whose band of 2.0° fell between these cells' rows, in 17,
+    /// corner 112 at seed 1 in 88, and corner 114 at seed 3, the slowest, in
+    /// 100 (57 before): the water worlds of 10 bar, 8-hour days and a 90-day
+    /// year (corners 112 and 114) stay chaotic on 1,000 cells, every change
+    /// of the model moving which of their seeds take more than 100 years
+    /// (corner 112 at seeds 5 and 8 and corner 114 at seeds 6 and 7 of seeds
+    /// 1 to 10; follow-up M4-54). Earth's in 17, 15 and 17. Off the box every
+    /// coupled loop of the 864 planets of ticket M4-38's scan settles.
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

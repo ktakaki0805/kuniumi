@@ -19,7 +19,8 @@ use crate::stages::climate::ocean::OceanParams;
 /// weight `g` in the equatorial band.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thermocline {
-    /// `h` of each cell (m): `H + g Δh(λ)` at an ocean cell, `H` on land.
+    /// `h` of each cell (m): `H + g Δh(λ)` at an ocean cell, bounded within
+    /// the wind-driven layer `[0, H_w]` (ticket M4-53), `H` on land.
     pub depth_m: Vec<f64>,
     /// `g = exp(−φ² / (2 L_R²))` of each cell, `L_R` the equatorial Rossby
     /// radius ([`equatorial_radius_m`]): 1 on the equator.
@@ -33,7 +34,8 @@ impl Thermocline {
     ///
     /// # Panics
     ///
-    /// If the parameters are not valid.
+    /// If the parameters are not valid, or `H` lies below the wind-driven
+    /// layer (`H > H_w`, [`OceanParams::layer_depth_m`]).
     pub fn flat(params: &SeaSurfaceParams, ocean: &OceanParams, grid: &SphereGrid) -> Self {
         check(params, ocean);
         Self {
@@ -43,7 +45,10 @@ impl Thermocline {
     }
 }
 
-/// Checks the parameters of the thermocline.
+/// Checks the parameters of the thermocline: its mean depth `H` within the
+/// wind-driven layer `H_w` too, so that the bounds of the depth (the parent
+/// module's documentation, "The thermocline"; ticket M4-53) keep a flat
+/// thermocline at `H`.
 fn check(params: &SeaSurfaceParams, ocean: &OceanParams) {
     assert!(
         params.is_valid(),
@@ -53,6 +58,27 @@ fn check(params: &SeaSurfaceParams, ocean: &OceanParams) {
         ocean.is_valid(),
         "the thermocline needs finite positive ocean parameters, got {ocean:?}"
     );
+    assert!(
+        params.thermocline_depth_m <= ocean.layer_depth_m,
+        "the thermocline's mean depth {} m must lie within the wind-driven layer of {} m",
+        params.thermocline_depth_m,
+        ocean.layer_depth_m
+    );
+}
+
+/// The depth `h` (m) bounded within the wind-driven layer, `[0, H_w]` with
+/// `H_w` = `deepest_m` (the parent module's documentation, "The
+/// thermocline"; ticket M4-53): at the surface where the linear balance
+/// would lift the thermocline above it, at the layer's base where it would
+/// push it below.
+fn within_layer(h: f64, deepest_m: f64) -> f64 {
+    if h < 0.0 {
+        0.0
+    } else if h > deepest_m {
+        deepest_m
+    } else {
+        h
+    }
 }
 
 /// `c = √(ε g H)` (m/s), the speed of the thermocline's long gravity waves:
@@ -103,13 +129,16 @@ fn weights(params: &SeaSurfaceParams, ocean: &OceanParams, grid: &SphereGrid) ->
 /// `c² ∂h/∂x = τ / ρ₀` with the mean depth `H` over the run (its integral
 /// at the bins' centres, `x` along the equator), and around a ring of
 /// ocean bins the stress less its mean; each ocean cell's depth `H + g Δh`
-/// of its bin. Without a zonal stress the thermocline is
-/// [`Thermocline::flat`], bit for bit.
+/// of its bin, bounded within the wind-driven layer `[0, H_w]`
+/// ([`OceanParams::layer_depth_m`] of `ocean_params`; ticket M4-53), which
+/// moves no water elsewhere, so a run that reaches a bound no longer has
+/// the mean depth `H`. Without
+/// a zonal stress the thermocline is [`Thermocline::flat`], bit for bit.
 ///
 /// # Panics
 ///
-/// If the parameters are not valid, or `ocean` or `east_pa` does not hold
-/// one finite value per cell.
+/// If the parameters are not valid (as [`Thermocline::flat`]), or `ocean`
+/// or `east_pa` does not hold one finite value per cell.
 pub fn equatorial_thermocline(
     params: &SeaSurfaceParams,
     ocean_params: &OceanParams,
@@ -209,10 +238,14 @@ pub fn equatorial_thermocline(
             }
         }
     }
+    let deepest = ocean_params.layer_depth_m;
     let depth_m = (0..n)
         .map(|i| {
             if ocean[i] {
-                params.thermocline_depth_m + weight[i] * tilt[bin_of[i]]
+                within_layer(
+                    params.thermocline_depth_m + weight[i] * tilt[bin_of[i]],
+                    deepest,
+                )
             } else {
                 params.thermocline_depth_m
             }
@@ -229,8 +262,11 @@ pub fn equatorial_thermocline(
 /// `F₁(h) = (1 − tanh((h − z₀)/h*))/2 = 1 / (1 + exp(2 (h − z₀)/h*))`
 /// (F.-F. Jin 1997; A. Timmermann, F.-F. Jin & J. Abshagen 2003, `z₀` =
 /// 75 m, `h*` = 62 m) and `κ`, `H`, `z₀`, `h*` of `params`: `κ` itself,
-/// bit for bit, at `h = H`; towards 0 under a deep thermocline and towards
-/// `κ (1 + exp(2 (H − z₀)/h*))` (Earth 0.972) under one at the surface.
+/// bit for bit, at `h = H`; towards 0 under a deep thermocline and
+/// `κ (1 + exp(2 (H − z₀)/h*)) / (1 + exp(−2 z₀/h*))` (Earth 0.893) under
+/// one at the surface, the bound of [`equatorial_thermocline`] (ticket
+/// M4-53); its limit as `h → −∞` is `κ (1 + exp(2 (H − z₀)/h*))` (Earth
+/// 0.972).
 pub fn upwelled_contrast(params: &SeaSurfaceParams, depth_m: f64) -> f64 {
     let e = |h: f64| {
         det::exp(

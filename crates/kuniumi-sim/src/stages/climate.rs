@@ -42,7 +42,9 @@
 //! equatorial easterly, [`sea_surface::SeaSurfaceParams::thermocline`] and
 //! [`circulation::CirculationParams::equatorial_easterly_width_rad`], the
 //! stage's since ticket M4-52, which make a warm pool in the west of the
-//! large oceans and a cold tongue in their east);
+//! large oceans and a cold tongue in their east, the thermocline within the
+//! wind-driven layer and the easterly's band at least a mean spacing of the
+//! grid wide since ticket M4-53);
 //! and the monthly precipitation, evaporation and column water
 //! vapour, the vapour carried by the surface winds, evaporated from the sea
 //! and recycled over land, raining where the column exceeds its share of

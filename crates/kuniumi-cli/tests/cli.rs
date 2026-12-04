@@ -1052,6 +1052,21 @@ fn generate_reads_the_planet_file_and_the_command_line_overrides_cells() {
 
 #[test]
 fn generate_prints_the_warnings_of_the_stages() {
+    // Since the thermocline's depth is bounded within the wind-driven layer
+    // and the equatorial easterly is at least a mean spacing of the grid
+    // wide (ticket M4-53), the planet this test took before (corner 123 at
+    // seed 2, below) settles (17 years), and so does every planet of the
+    // bounds tests at seeds 1 to 3 and every one of the 864 planets of the
+    // scan of ticket M4-38 (below). Of corners 112 to 127 at seeds 1 to 10
+    // four coupled loops are not periodic after 100 years (the ticket's
+    // scratch scan): corner 112 at seeds 5 and 8 and corner 114 at seeds 6
+    // and 7, the water worlds of 10 bar, 8-hour days and a 90-day orbit,
+    // chaotic on 1,000 cells (follow-up M4-54). This test takes corner 112
+    // (1,500 km, the gravity of the smallest bulk density, 8-hour days, a
+    // 90-day orbit, 2,500 W/m², the most water, 10 bar; `lib.rs`,
+    // `bound_planets`) at seed 8, the larger of its two: its loop changes by
+    // 0.683 K in its 100th year, while its energy balance (4 years) and its
+    // moisture (4) settle.
     // Since the extrapolation of the year's change takes a slow mode too
     // (ticket M4-57), the planet this test took before (corner 16 at
     // obliquity 90° and e = 0.3 at seed 2, below) settles (50 years), and
@@ -1186,8 +1201,8 @@ fn generate_prints_the_warnings_of_the_stages() {
     // erosion.
     let planet = settings_file(
         "generate_warnings_planet",
-        "[planet]\nradius_m = 13000000.0\nsurface_gravity_m_s2 = 40.0\n\
-         rotation_period_s = 28800.0\norbital_period_s = 315360000.0\n\
+        "[planet]\nradius_m = 1500000.0\nsurface_gravity_m_s2 = 1.2580759108725192\n\
+         rotation_period_s = 28800.0\norbital_period_s = 7776000.0\n\
          stellar_flux_w_m2 = 2500.0\nocean_volume_m3 = 1e20\n\
          surface_pressure_pa = 1000000.0\n[generation.erosion]\nsteps = 1\n",
     );
@@ -1195,7 +1210,7 @@ fn generate_prints_the_warnings_of_the_stages() {
     let out = dir.to_str().expect("UTF-8 path");
     let planet = planet.to_str().expect("UTF-8 path");
     let o = kuniumi(&[
-        "generate", "--seed", "2", "--cells", "1000", "--planet", planet, "--out", out,
+        "generate", "--seed", "8", "--cells", "1000", "--planet", planet, "--out", out,
     ]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
     // The progress lines, then the warning, then the missing stage.
@@ -1249,7 +1264,7 @@ fn generate_prints_the_warnings_of_the_stages() {
     let o = kuniumi(&[
         "generate",
         "--seed",
-        "2",
+        "8",
         "--cells",
         "1000",
         "--planet",
