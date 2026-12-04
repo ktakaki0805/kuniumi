@@ -544,7 +544,12 @@ fn a_flat_thermocline_is_the_model_without_it() {
     // With a flat thermocline and the deep water as the thermocline's
     // water, `κ_i = κ` and `T_ref,i = T_d`: the model of the overturning
     // without the option, bit for bit, over a year of sub-steps (Earth on
-    // 10,000 cells, both layers).
+    // 10,000 cells, both layers; the stage's sea surface without the lateral
+    // mixing of ticket M4-54, as M4-49's `overturning`).
+    let stage = SeaSurfaceParams {
+        lateral_mixing_m2_s: 0.0,
+        ..SeaSurfaceParams::earth()
+    };
     let (balance, ocean_params, transport, stress) = earth_parts();
     let grid = &earth_10k().world.grid;
     let mask = balance.ocean().to_vec();
@@ -563,16 +568,12 @@ fn a_flat_thermocline_is_the_model_without_it() {
     );
     let flat = SeaSurfaceModel::with_thermocline(
         balance,
-        &SeaSurfaceParams::earth(),
+        &stage,
         grid,
         ocean_params.radius_m,
         &transport,
         ekman,
-        (
-            t_fz,
-            Thermocline::flat(&SeaSurfaceParams::earth(), &ocean_params, grid),
-            t_fz,
-        ),
+        (t_fz, Thermocline::flat(&stage, &ocean_params, grid), t_fz),
     );
     let (a, _, _) = year_of(&without);
     let (b, _, _) = year_of(&flat);
@@ -782,7 +783,11 @@ fn earth_has_a_warm_pool() {
     // the loop of ticket M4-49's models with the same `A` and `D`
     // (`test_worlds::overturning`, `without_easterly`; printed) the warm
     // pool is the options': its western third is not warmer than its
-    // eastern by 4 K (24.82 and 22.93 °C, +1.89 K, 27 years). Debug, 10,000 cells (another world, its large ocean
+    // eastern by 4 K (24.82 and 22.93 °C, +1.89 K, 27 years). Since the
+    // lateral mixing of the mixed layer (ticket M4-54, `A` and `D`
+    // unchanged): 29.72 and 24.01 °C, 5.72 K; 3.11 and 3.38 K; 1.29, 1.33,
+    // 1.29 PW and −1.36, −1.44, −1.42; 18.91 °C; 26 years, accelerated from
+    // year 22. Debug, 10,000 cells (another world, its large ocean
     // 60° wide; the prototype's contrast +0.67 K): the loop settled, every
     // value finite.
     let run = earth_reference();

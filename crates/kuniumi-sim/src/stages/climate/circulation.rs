@@ -413,8 +413,9 @@
 //!   on a finer grid. Under it the coupled loops of the water worlds of
 //!   10 bar, 8-hour days and a 90-day orbit (corners 112 and 114) stay
 //!   chaotic on those cells, every change of the model moving which of
-//!   their seeds take more than 100 years ([`super::sea_surface`],
-//!   "Limitations"; follow-up M4-54).
+//!   their seeds take more than 100 years; the lateral mixing of the mixed
+//!   layer settles them on 10,000 cells but not on these (ticket M4-54;
+//!   [`super::sea_surface`], "The lateral mixing", "Limitations").
 //! - The trades are weaker than observed (zonal means of about −3 against
 //!   −5 to −7 m/s).
 //! - Far beyond Earth (temperatures of hundreds of kelvin above it, a very

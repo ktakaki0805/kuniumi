@@ -1128,7 +1128,8 @@ fn earth_hydrological_cycle_is_calibrated() {
     // its energy balance's state, and it rains more: 1.114 m/yr and
     // 23.75 kg/m² at the gust speed of 0.5 m/s (1.107 m/yr at 0 m/s, the
     // ticket's scratch probe), so the release bound is 1.15 m/yr, what it
-    // measures with a margin (the owner's decision in ticket M4-52), while
+    // measures with a margin (the owner's decision in ticket M4-52; 1.109
+    // m/yr and 23.72 kg/m² since the lateral mixing of ticket M4-54), while
     // the coupled state, the calibration's target, keeps 1.0 ± 0.1 m/yr
     // (1.097 m/yr); on 10,000 cells 0.947 m/yr and 21.98 kg/m².
     let earth = earth_moisture_reference();
@@ -2149,4 +2150,8 @@ fn golden_fingerprint_of_earth_moisture() {
 /// Recorded again in ticket M4-51 (the balance step's sunlight without the
 /// land's snow feedback; world-breaking; was 0x6896_9073_0983_B64E) after the other tests
 /// passed and the maps of out/M4-51 were viewed (3 years).
-const GOLDEN_FINGERPRINT: u64 = 0xC2CE_ACEB_586C_2052;
+/// Recorded again in ticket M4-54 (the lateral mixing of the sea surface's
+/// mixed layer in the coupled winds and temperatures that drive it;
+/// world-breaking; was 0xC2CE_ACEB_586C_2052) after the other tests passed and the maps of
+/// out/M4-54 were viewed (3 years).
+const GOLDEN_FINGERPRINT: u64 = 0x998F_678D_158D_AE24;

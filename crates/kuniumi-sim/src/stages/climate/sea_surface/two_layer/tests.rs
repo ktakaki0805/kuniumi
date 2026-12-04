@@ -174,7 +174,8 @@ fn the_parameters_of_the_mixed_layer() {
     // Ekman overturning (ticket M4-49) and the thermocline (ticket M4-52);
     // the single layer is the limit γ = ∞ of the same parameters with the
     // coastal upwelling of ticket M4-05, the stage's sea surface before
-    // ticket M4-49, without the overturning and so without the thermocline.
+    // ticket M4-49, without the overturning and so without the thermocline,
+    // and without the lateral mixing of ticket M4-54.
     let earth = SeaSurfaceParams::earth();
     assert_eq!(earth.air_sea_coupling_w_m2_k.to_bits(), 23.4_f64.to_bits());
     assert!(earth.has_mixed_layer() && earth.ekman_overturning && earth.thermocline);
@@ -185,6 +186,7 @@ fn the_parameters_of_the_mixed_layer() {
             air_sea_coupling_w_m2_k: f64::INFINITY,
             ekman_overturning: false,
             thermocline: false,
+            lateral_mixing_m2_s: 0.0,
             ..earth
         },
         single
@@ -907,6 +909,64 @@ fn a_frozen_sub_step_of_two_layers_is_its_whole_sub_step() {
 }
 
 #[test]
+fn a_frozen_sub_step_of_two_layers_with_the_mixing_is_its_whole_sub_step() {
+    // Ticket M4-54: as `a_frozen_sub_step_of_two_layers_is_its_whole_sub_
+    // step` with the lateral mixing of the mixed layer (the Climate stage's
+    // `K_h`, 3,000 m²/s), whose exchange between the surface nodes the
+    // frozen sub-step takes with the masks of the upwind advection. Every
+    // ocean cell below T_m at the start and its ocean neighbours, and the
+    // open cells next to a sea under full ice; each within
+    // `FROZEN_STEP_BOUND_K` of the whole sub-step.
+    let params = PlanetParams::earth();
+    let world = world_of(&params, 2_000);
+    let sea = SeaSurfaceParams {
+        lateral_mixing_m2_s: SeaSurfaceParams::LATERAL_MIXING_M2_S,
+        ..mixed()
+    };
+    let (model, insolation) = sea_of(&params, &world, &sea);
+    assert!(model.exchange.iter().any(|&e| e > 0.0));
+    let p = *model.balance().params();
+    let t_fz = model.params().freezing_temperature_k;
+    let n = model.len();
+    let ocean = model.balance().ocean().to_vec();
+    let mut state = model.warm_start(&insolation);
+    let month = 3;
+    for (k, q) in insolation.iter().enumerate().take(month) {
+        model.month(k, &mut state, q);
+    }
+    let mut whole = state.clone();
+    let budget = model.substep(month, &mut whole, &insolation[month]);
+    assert!(budget.settled && budget.solve.converged());
+    let next_to = |i: usize, set: &[bool]| {
+        world
+            .grid
+            .neighbors(i as u32)
+            .iter()
+            .any(|&j| set[j as usize])
+    };
+    let cold: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && state[i] < p.melting_temperature_k)
+        .collect();
+    let around_the_cold: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && (cold[i] || next_to(i, &cold)))
+        .collect();
+    let [_, iced, open, ..] = check_frozen_substep(
+        &model,
+        &insolation,
+        month,
+        (&state, &whole),
+        &around_the_cold,
+    );
+    assert!(iced > 10 && open > 10);
+    let below: Vec<bool> = (0..n).map(|i| ocean[i] && state[i] < t_fz).collect();
+    let the_edge: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && !below[i] && next_to(i, &below))
+        .collect();
+    let [seas, ..] = check_frozen_substep(&model, &insolation, month, (&state, &whole), &the_edge);
+    assert!(seas > 10);
+}
+
+#[test]
 fn a_frozen_sub_step_of_two_layers_with_the_overturning_is_its_whole_sub_step() {
     // Ticket M4-36 (review): as `a_frozen_sub_step_of_two_layers_is_its_
     // whole_sub_step` with the Ekman overturning, whose month's transports,
@@ -1428,7 +1488,10 @@ fn earth_with_a_mixed_layer_swings_with_the_seasons() {
     // Since the equatorial easterly and the thermocline of ticket M4-52, with
     // `A` and `D` fitted again: 4.60, 4.67, 6.01, 5.72 and 3.92 on 40,000
     // cells, 6.19 and 5.76 on 10,000; the frozen ocean 36.42 K (the single
-    // layer 41.08 K), 32.52 K (37.67 K) on 10,000.
+    // layer 41.08 K), 32.52 K (37.67 K) on 10,000. Since the lateral mixing
+    // of the mixed layer of ticket M4-54: 4.72, 4.65, 5.99, 5.75 and 4.41 on
+    // 40,000 cells, 6.15 and 5.73 on 10,000; the frozen ocean 35.90 K, 31.70 K on
+    // 10,000.
     // Since ticket M4-37 the shared run of the sea surface
     // (`test_worlds::earth_sea_reference`) has the mixed layer, and the
     // single layer is `earth_single_sea_reference`.

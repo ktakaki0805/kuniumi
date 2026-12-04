@@ -728,6 +728,14 @@ section: every change after which an existing seed produces a different world
   and 22.60 °C without), the coldest equatorial water at 17.74 °C instead
   of 11.05 °C, with the tropical heat transport of M4-36 kept (1.34–1.43 PW
   at 10–20° N).
+- The lateral mixing of the sea surface's mixed layer (M4-54): the mesoscale
+  eddies' exchange of heat between neighbouring ocean cells, `C_ml K
+  (ℓ_ij/d_ij) (θ_j − θ_i)` across each Voronoi edge (`C_ml` the 75 m mixed
+  layer's heat capacity, the water under ice at `T_fz`), in every operator of
+  the sea surface and in its heat convergence, symmetric and implicit;
+  `SeaSurfaceParams::lateral_mixing_m2_s` (`K_h`, `LATERAL_MIXING_M2_S` =
+  3,000 m²/s on every grid, 0 in `single_layer`). New tests in
+  `sea_surface::mixing::tests` and the frozen sub-steps with the mixing.
 
 ### Changed
 
@@ -1748,6 +1756,34 @@ section: every change after which an existing seed produces a different world
   thermocline's tests of strong stresses expect the bounded depth; the
   CLI's warnings test takes corner 112 at seed 8, since corner 123 at seed 2
   settles.
+- M4-54: the Climate stage's sea surface mixes laterally (Added): its
+  subtropical fronts, one cell wide under the upwind advection, now span
+  about a cell, and the coupled loops of the hot water worlds of 10 bar,
+  8-hour days and a 90-day orbit (corners 112–114) settle: on 10,000 cells
+  every one of the 33 loops of M4-46's 11 hot water worlds at seeds 1 to 3
+  (27 before; 1,260 years summed against 1,614), corners 112–114 at seeds 4
+  to 6, and at seed 1 on 40,000 cells. On 1,000 cells, whose fronts it
+  leaves a cell wide, corner 114 at seeds 2 and 3 is not periodic after 100
+  years (seed 3 is the bounds tests': their list of unsettled sea surfaces
+  takes corner 114), nor are 3 loops of corners 112–127 at seeds 1 to 10
+  (4 before) and 11 of M4-38's 864 (corner 48 at obliquity 0°; none
+  before), accepted by the owner; a mixing of the grid that settled them
+  was measured and left out. The mixing moves the sea surface of the small
+  water worlds of thin air (1,500 km, 0.1 bar, all water) by 19–26 K RMS on
+  every grid, the contrast of its zonal mean from about 130 K to 57–76 K
+  (the largest change, orbit 0 at e = 0.99 and obliquity 90°, 16 K on 1,000
+  cells and 58 K on 10,000 of a sea surface of 700–3,100 K).
+  Earth's calibration stays within its
+  bounds with `A` and `D` unchanged (288.135 K, `P₂` −27.534 K, the worst
+  band 4.70 K); its coastal upwelling bands and equatorial cold band are
+  warmer, and the debug builds' bound on the equator's coldness below its
+  5–10° N and S is 1.5 K instead of M4-36's 2 K (measured 1.90 K). M4-49's
+  machinery models (`test_worlds::overturning`, `coastal`) keep no mixing;
+  the tests of M4-56 and M4-57 run the stage's sea surface without it
+  (`unmixed`), whose planets settle otherwise; Earth's 10,000-cell loop no
+  longer stalls (24 years) and its 40,000-cell loop is accelerated from
+  year 22 (26 years); M4-46's release test takes corner 114 at seed 2 on
+  10,000 cells.
 
 ### Removed
 
@@ -1898,6 +1934,18 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-54: every world with ocean cells changes, those without water too,
+  whose lowest basin cells are their seas (the lateral mixing of the mixed
+  layer; Changed): Earth's on 10,000 and 40,000 cells (its annual sea
+  surface by 0.45 K RMS over the ocean on 40,000 cells, up to 5.9 K in its
+  coastal upwelling bands) and the planets of the bounds tests (on 1,000
+  cells 345 of the 405 coupled loops at seeds 1 to 3 end in another year or
+  with another last change; the small water worlds of thin air by 19–26 K
+  RMS) and their hot water worlds on finer grids. The
+  golden values of the Climate stage, of Earth's sea surface, of its
+  coupled mixed layer and of its moisture, and the CLI's golden world's
+  climate fields, are recorded again; those of M4-49's machinery models are
+  unchanged.
 - M4-53: every world whose equatorial thermocline would leave the
   wind-driven layer, and every world on a grid whose mean spacing is wider
   than its equatorial easterly's band (Earth below 1,650 cells, a planet of

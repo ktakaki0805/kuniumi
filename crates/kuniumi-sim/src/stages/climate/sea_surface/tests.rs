@@ -1760,6 +1760,74 @@ fn a_frozen_sub_step_of_the_sea_surface_is_its_whole_sub_step() {
 }
 
 #[test]
+fn a_frozen_sub_step_with_the_mixing_is_its_whole_sub_step() {
+    // Ticket M4-54: as `a_frozen_sub_step_of_the_sea_surface_is_its_whole_
+    // sub_step` with the lateral mixing of the mixed layer (the Climate
+    // stage's `K_h`, 3,000 m²/s), whose exchange the frozen sub-step takes
+    // with the masks of the upwind advection: towards another cell at that
+    // cell's end's water temperature `θ(T_j)` on the right-hand side (`T_fz`
+    // for a cell under full ice), between two frozen seas in the matrix,
+    // from a sea under full ice at `T_fz`. Two sets of seas: every ocean cell
+    // below T_m at the start and its ocean neighbours, and the open cells
+    // next to a sea under full ice (review of the ticket); each within
+    // `FROZEN_STEP_BOUND_K` of the whole sub-step.
+    let sea = SeaSurfaceParams {
+        lateral_mixing_m2_s: SeaSurfaceParams::LATERAL_MIXING_M2_S,
+        ..SeaSurfaceParams::single_layer()
+    };
+    let (world, model, insolation) = earth_sea_2k_with(&sea);
+    assert!(model.exchange.iter().any(|&e| e > 0.0));
+    let p = *model.balance().params();
+    let n = model.len();
+    let ocean = model.balance().ocean().to_vec();
+    let mut state = model.warm_start(&insolation);
+    let month = 3;
+    for (k, q) in insolation.iter().enumerate().take(month) {
+        model.month(k, &mut state, q);
+    }
+    let mut whole = state.clone();
+    let budget = model.substep(month, &mut whole, &insolation[month]);
+    assert!(budget.settled && budget.solve.converged());
+    let cold: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && state[i] < p.melting_temperature_k)
+        .collect();
+    let around_the_cold: Vec<bool> = (0..n)
+        .map(|i| {
+            ocean[i]
+                && (cold[i]
+                    || world
+                        .grid
+                        .neighbors(i as u32)
+                        .iter()
+                        .any(|&j| cold[j as usize]))
+        })
+        .collect();
+    let solved = check_frozen_substep(
+        &model,
+        &insolation,
+        month,
+        (&state, &whole),
+        &around_the_cold,
+    );
+    assert!(solved.iced > 10 && solved.open > 10 && solved.within > 10);
+    let t_fz = model.params().freezing_temperature_k;
+    let iced: Vec<bool> = (0..n).map(|i| ocean[i] && state[i] < t_fz).collect();
+    let the_edge: Vec<bool> = (0..n)
+        .map(|i| {
+            ocean[i]
+                && !iced[i]
+                && world
+                    .grid
+                    .neighbors(i as u32)
+                    .iter()
+                    .any(|&j| iced[j as usize])
+        })
+        .collect();
+    let solved = check_frozen_substep(&model, &insolation, month, (&state, &whole), &the_edge);
+    assert!(solved.cells > 10, "{}", solved.cells);
+}
+
+#[test]
 fn a_frozen_sub_step_with_the_overturning_is_its_whole_sub_step() {
     // Ticket M4-36 (review): the frozen sub-step with the Ekman overturning
     // (`sea_surface::overturning`), whose month's transports, `δ T_fz` in
@@ -2063,7 +2131,10 @@ fn earth_west_coasts_are_colder_and_eastern_high_latitudes_warmer() {
     // `A` and `D` fitted again: −2.53, −4.07, +2.20 and +4.84 K on 40,000
     // cells, the single layer −1.06, −2.08, +0.58 and +2.46 K; −2.38, −3.63, +2.88 and +7.20 K, the single layer
     // −0.85, −2.58, +2.09 and +3.91 K
-    // on 10,000.
+    // on 10,000. Since the lateral mixing of the mixed layer of ticket M4-54,
+    // which widens and warms the one-cell cold bands of coastal upwelling
+    // (the single layer has none): −2.02, −3.74, +2.09 and +4.70 K on 40,000
+    // cells; −2.09, −3.42, +2.95 and +6.95 K on 10,000.
     let run = earth_reference();
     let sea = earth_sea_reference();
     let single = earth_single_sea_reference();
@@ -2165,7 +2236,10 @@ fn earth_stays_calibrated() {
     // 4.68 K on 40,000 cells (without the overturning 287.156 K, −32.631 K,
     // 7.52 K; the single layer 286.854 K, −32.958 K, 10.54 K), 288.025 K and −26.646 K against
     // the energy balance alone's 288.332 K and −26.182 K on
-    // 10,000.
+    // 10,000. Since the lateral mixing of the mixed layer of ticket M4-54
+    // (the runs with the overturning; `A` and `D` unchanged): 287.868 K,
+    // −29.229 K, 4.25 K on 40,000 cells, 288.196 K and −26.003 K against
+    // 288.332 K and −26.182 K on 10,000.
     let run = earth_reference();
     let sea = earth_sea_reference();
     let grid = &run.world.grid;
@@ -2263,7 +2337,10 @@ fn the_frozen_polar_ocean_swings_as_observed() {
     // 22.83 K). Since the equatorial easterly and the thermocline of ticket
     // M4-52, with `A` and `D` fitted again: 34.54 K, −33.74 °C and +0.80 °C
     // (land 36.96 K, the south 24.85 K); on 10,000 cells 31.27 K, +0.60 °C
-    // and −30.66 °C (land 35.68 K, the south 21.83 K).
+    // and −30.66 °C (land 35.68 K, the south 21.83 K). Since the lateral
+    // mixing of the mixed layer of ticket M4-54: 34.00 K, −33.11 °C and
+    // +0.89 °C (land 36.46 K, the south 24.21 K); on 10,000 cells 30.43 K, +0.76 °C and
+    // −29.68 °C (land 35.19 K, the south 20.87 K).
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let grid = &run.world.grid;
@@ -3109,4 +3186,7 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// Recorded again in ticket M4-51 (the balance step's sunlight without the
 /// land's snow feedback; world-breaking; was 0x9794_30D4_B6EF_5C0E) after the other tests
 /// passed and the maps of out/M4-51 were viewed (17 years; 16 before).
-const GOLDEN_FINGERPRINT: u64 = 0xC3EC_EC15_407F_AE4F;
+/// Recorded again in ticket M4-54 (the lateral mixing of the sea surface's
+/// mixed layer; world-breaking; was 0xC3EC_EC15_407F_AE4F) after the other tests passed and
+/// the maps of out/M4-54 were viewed (15 years; 17 before).
+const GOLDEN_FINGERPRINT: u64 = 0xAC65_AA59_57D2_B111;

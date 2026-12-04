@@ -848,7 +848,14 @@ fn earth_s_ocean_carries_heat_through_the_tropics() {
     // 1.07, 0.98 and −0.89, −1.10, −1.08 (without 0.22, 0.32, 0.39) on
     // 40,000 cells; 0.89, 0.99, 0.93 and −1.10, −1.25, −1.24 (without 0.26, 0.35,
     // 0.40), coupled 1.15, 1.16, 1.10 and −1.43, −1.46, −1.44 (without 0.26,
-    // 0.34, 0.39) on 10,000.
+    // 0.34, 0.39) on 10,000. Since the lateral mixing of the mixed layer of
+    // ticket M4-54 (the runs with the overturning; those without it,
+    // `coastal`, have no mixing), whose heat the transport includes: 1.29,
+    // 1.33, 1.29 PW and −1.36, −1.44, −1.42 coupled, 0.93, 1.05, 1.01 and
+    // −0.87, −1.06, −1.09 with the energy balance's winds on 40,000 cells;
+    // coupled 1.09, 1.16, 1.12 and −1.37, −1.45, −1.45,
+    // with the energy balance's winds 0.85, 0.98, 0.96 and −1.06, −1.23,
+    // −1.25 on 10,000.
     let run = earth_reference();
     let grid = &run.world.grid;
     let sea = earth_sea_reference();
@@ -926,7 +933,14 @@ fn earth_s_equator_is_cold_in_the_coupled_loop() {
     // 30.2 °C at 55° E to 21.8 °C at 160° E under easterlies of 2.6 m/s in
     // the west to 4.5 m/s at 150° E; on 10,000 cells
     // 165° E to 135° W, 23.68 °C, 2.37 and 5.03 K colder (32.51 °C, 1.22 and
-    // 0.56 K warmer).
+    // 0.56 K warmer). Since the lateral mixing of the mixed layer of ticket
+    // M4-54 (`A` and `D` unchanged) the cold band is shallower: on 40,000
+    // cells 26.98 °C, 3.11 and 3.38 K colder (without the overturning, and
+    // without the mixing, 34.03 °C), from 30.6 °C at 55° E to 22.3 °C at
+    // 160° E under easterlies of 2.6 m/s in the west to 4.4 m/s at 150° E; on
+    // 10,000 cells 165° E to 135° W, 24.13 °C, 1.90 and 4.22 K colder
+    // (without the overturning 32.51 °C), so that the bound there is 1.5 K (the owner's
+    // decision).
     let run = earth_reference();
     let grid = &run.world.grid;
     let coupled = earth_coupled_reference();
@@ -981,8 +995,12 @@ fn earth_s_equator_is_cold_in_the_coupled_loop() {
         lon += 5.0;
     }
     println!("along the equator: {}", profile.join(", "));
-    assert!(north - equator >= 2.0, "{}", north - equator);
-    assert!(south - equator >= 2.0, "{}", south - equator);
+    // M4-36's 2 K; 1.5 K on the debug builds' 10,000 cells since the
+    // lateral mixing of ticket M4-54 (the owner's decision), which leaves
+    // their equator 1.90 K below its 5–10° N (2.37 K before).
+    let least = if cfg!(debug_assertions) { 1.5 } else { 2.0 };
+    assert!(north - equator >= least, "{}", north - equator);
+    assert!(south - equator >= least, "{}", south - equator);
     assert!(e0 > n0 - 2.0 && e0 > s0 - 2.0);
 }
 
@@ -1034,6 +1052,12 @@ fn the_overturning_carries_heat_on_other_worlds() {
     // - seed 18: 24 years, never relaxed; 2.29, 2.15, 1.91 and 2.64, 2.43,
     //   2.19 PW; `f_eq` 0.876, 274.8 Sv; 175° W–20° E, 25.54 °C, 2.97 and
     //   5.61 K.
+    // Since the lateral mixing of the mixed layer of ticket M4-54: seed 7 in
+    // 24 years, relaxed from year 18, 1.73, 1.78, 1.75 and 1.14, 1.10,
+    // 0.98 PW, 133.2 Sv, 26.79 °C, 3.68 and 1.35 K; seed 14 in 21, never
+    // relaxed, 2.52, 2.43, 2.26 and 2.05, 1.98, 1.85 PW, 233.4 Sv, 25.99 °C,
+    // 4.91 and 2.58 K; seed 18 in 21, never relaxed, 2.18, 2.14, 1.94 and
+    // 2.55, 2.43, 2.22 PW, 268.7 Sv, 25.90 °C, 2.48 and 4.85 K.
     // The transport is that of the deep ocean's heat returned by area (the
     // parent module's documentation, "Limitations"): with it returned where
     // the water rises the world of seed 1 carries 0.02–0.06 PW and has no

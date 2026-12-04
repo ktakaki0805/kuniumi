@@ -143,7 +143,30 @@ impl Layout {
                 // The surface node: the coupling and the advection.
                 let mut diag = exchange;
                 let mut surface = Vec::with_capacity(w.len() + 1);
-                if advect {
+                if advect && !model.exchange.is_empty() {
+                    // The advection and the lateral mixing's exchange
+                    // (the parent module's "The lateral mixing"), with the
+                    // same masks of the water under ice.
+                    let entries = model.offsets[i] as usize..model.offsets[i + 1] as usize;
+                    for ((&q, &j), &e) in advection[entries.clone()]
+                        .iter()
+                        .zip(&model.neighbors[entries.clone()])
+                        .zip(&model.exchange[entries])
+                    {
+                        if !frozen[i] {
+                            if q > 0.0 {
+                                diag += q;
+                            }
+                            diag += e;
+                        }
+                        if !frozen[j as usize] {
+                            let off = if q < 0.0 { q - e } else { -e };
+                            if off != 0.0 {
+                                surface.push((j, off));
+                            }
+                        }
+                    }
+                } else if advect {
                     let entries = model.offsets[i] as usize..model.offsets[i + 1] as usize;
                     for (&q, &j) in advection[entries.clone()]
                         .iter()
@@ -831,6 +854,9 @@ impl SeaSurfaceModel {
         let mut air_rows = Vec::with_capacity(m);
         let mut air_rhs = Vec::with_capacity(m);
         let mut edges: Vec<(Option<usize>, f64)> = Vec::new();
+        // The lateral mixing's exchange `e_ij` of each edge, in the order of
+        // `edges` (0 without the mixing).
+        let mut exchanged: Vec<f64> = Vec::new();
         let mut first_edge = Vec::with_capacity(m + 1);
         let mut inflow = Vec::with_capacity(m);
         for (l, &i) in seas.iter().enumerate() {
@@ -864,6 +890,15 @@ impl SeaSurfaceModel {
                 if local.is_none() && q < 0.0 {
                     brought -= q * self.water_k(around_end[j]);
                 }
+                let e = if self.exchange.is_empty() {
+                    0.0
+                } else {
+                    self.exchange[k]
+                };
+                if local.is_none() && e != 0.0 {
+                    brought += e * self.water_k(around_end[j]);
+                }
+                exchanged.push(e);
                 edges.push((local, q));
             }
             let exchange = areas[i] * gamma;
@@ -966,8 +1001,33 @@ impl SeaSurfaceModel {
                     }
                     r += share[l] * back;
                 }
+                // The lateral mixing's exchange, with the advection's masks.
+                if !self.exchange.is_empty() {
+                    for edge in first_edge[l]..first_edge[l + 1] {
+                        let e = exchanged[edge];
+                        if e == 0.0 {
+                            continue;
+                        }
+                        if iced[l] {
+                            r -= e * t_fz;
+                        } else {
+                            diag += e;
+                        }
+                        if let Some(k) = edges[edge].0 {
+                            if iced[k] {
+                                r += e * t_fz;
+                            } else {
+                                // At most `MAX_CELLS` frozen nodes.
+                                row.push((k as u32, -e));
+                            }
+                        }
+                    }
+                }
                 row.push((air_of[l] as u32, -exchange));
                 row.sort_unstable_by_key(|e| e.0);
+                if !self.exchange.is_empty() {
+                    merge_columns(&mut row);
+                }
                 diagonal.push(diag + areas[i] * (c_o / dt + b) + couplings[l]);
                 rows.push(row);
                 rhs[l] = r;
@@ -1009,6 +1069,21 @@ impl SeaSurfaceModel {
         );
         (iterations, settled)
     }
+}
+
+/// Sums the entries of the sorted row `row` that share a column, the
+/// inflow of the advection and the mixing's exchange from the same frozen
+/// sea, and drops those that sum to 0, as the prototype of ticket M4-54.
+fn merge_columns(row: &mut Vec<(u32, f64)>) {
+    let mut merged: Vec<(u32, f64)> = Vec::with_capacity(row.len());
+    for &(column, value) in row.iter() {
+        match merged.last_mut() {
+            Some(last) if last.0 == column => last.1 += value,
+            _ => merged.push((column, value)),
+        }
+    }
+    merged.retain(|e| e.1 != 0.0);
+    *row = merged;
 }
 
 /// The shares of the atmosphere's transport under the winter inversion that

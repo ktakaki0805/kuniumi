@@ -628,9 +628,19 @@
 //! at seeds 1 to 3), are accelerated from year 4 or 5 but keep changing,
 //! at fronts of the sea surface one or two cells wide or in a planet-wide
 //! mode with several periodic states ([`super::sea_surface`],
-//! "Limitations"; follow-up M4-54); neither a deeper acceleration (10 or
-//! 20 iterates) nor a wider frictional layer settles every hot water world
-//! (1.5 spacings settles the six but unsettles three others).
+//! "Limitations"); neither a deeper acceleration (10 or 20 iterates) nor a
+//! wider frictional layer settles every hot water world (1.5 spacings
+//! settles the six but unsettles three others). The lateral mixing of the
+//! mixed layer (ticket M4-54; [`super::sea_surface`], "The lateral
+//! mixing"), which gives those fronts a width of about a cell, settles every
+//! one of the 33 on 10,000 cells (in 1,260 years summed against 1,614) and
+//! corners 112–114 at seed 1 on 40,000 cells; on 1,000 cells, whose fronts
+//! it leaves a cell wide, corner 114 at seeds 2 and 3 is not periodic after
+//! 100 years (the bounds planets in 1,384, 1,328 and 1,332 years summed),
+//! nor are 3 of corners 112–127 at seeds 1 to 10 and 11 of the 864 off the
+//! box (corner 48 at obliquity 0°; none before), accepted by the owner.
+//! Earth's loop settles in 26 years on 40,000 cells, accelerated from year
+//! 22, and in 24 on 10,000, never relaxed.
 //! Off the bounds tests' box (ticket M4-38's scan of 864 planets, 1,000
 //! cells) 32 loops of the dry corner 16 (1,500 km, 8-hour days, a 90-day
 //! year, 2,500 W/m², no water, 0.1 bar) were not periodic after 100 years

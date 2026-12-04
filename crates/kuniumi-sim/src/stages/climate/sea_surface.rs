@@ -7,7 +7,9 @@
 //! `ekman_overturning` off and in [`SeaSurfaceParams::single_layer`]), whose
 //! upwelled water rises in the equatorial band from a thermocline that
 //! follows the zonal stress along the equator (below, "The thermocline";
-//! ticket M4-41), the Climate stage's since ticket M4-52.
+//! ticket M4-41), the Climate stage's since ticket M4-52, and whose mixed
+//! layer mixes laterally with its neighbours (below, "The lateral mixing";
+//! ticket M4-54), the Climate stage's since that ticket.
 //!
 //! The design asks that the currents move heat ("海流で熱を移流") and that
 //! coastal upwelling on the eastern shores of the oceans cool the sea
@@ -932,6 +934,132 @@
 //! 5–10° N instead of 2.37 K, 0.97–1.03 PW northwards at 10–20° N instead of
 //! 1.10–1.16.
 //!
+//! # The lateral mixing
+//!
+//! (Ticket M4-54, the owner's choice among the remedies measured in its
+//! refinement; [`SeaSurfaceParams::lateral_mixing_m2_s`], in the Climate
+//! stage's [`SeaSurfaceParams::earth`].) The upwind advection carries each
+//! cell's water into its neighbours downstream, and its numerical diffusion
+//! acts along the flow. Where the surface layer's transport converges, as at
+//! the subtropical and subpolar convergences of the Ekman transport where
+//! the zonal wind changes sign, the water enters a cell from both sides, and
+//! nothing gives the front between the two waters a width of its own: it
+//! lies in one cell. On the hot water worlds of 10 bar, 8-hour days and a
+//! 90-day orbit among the corners of the bounds tests (corners 112–114,
+//! 1,500 km) those fronts were steps of about 7 K one cell wide, and a small
+//! shift of the zero of the zonal wind moved them by a cell, turning a cell
+//! from warm to cold water: the coupled loop's map was steep at the scale of
+//! the cells, where the acceleration's secant model fails ([`super::coupling`],
+//! "Relaxation"), and on 10,000 cells six of their loops were not periodic
+//! after 100 years (below, "Limitations"; the ticket's maps of corner 112 at
+//! seed 1, its year-to-year changes largest in single cells along the
+//! fronts). The mesoscale eddies of the surface ocean mix it down its
+//! gradients with a diffusivity of the order of 10³ m²/s, up to about 10⁴
+//! in the boundary currents (R. P. Abernathey & J. Marshall 2013, "Global
+//! surface eddy diffusivities derived from satellite altimetry", J.
+//! Geophys. Res. Oceans 118, 901–916; V. Zhurbas & I. S. Oh 2004,
+//! "Drifter-derived maps of lateral diffusivity in the Pacific and Atlantic
+//! Oceans in relation to surface circulation patterns", J. Geophys. Res.
+//! 109, C05015), which ocean models carry as a lateral diffusivity (S. M.
+//! Griffies 2004, *Fundamentals of Ocean Climate Models*, Princeton
+//! University Press). So the mixed layer exchanges heat with each ocean
+//! neighbour across their Voronoi edge,
+//!
+//! ```text
+//! C_ml K (ℓ_ij / d_ij) (θ_j − θ_i)   (W)
+//! e_ij = C_ml K w_ij / R²            (the rows' units per kelvin)
+//! ```
+//!
+//! with `C_ml = ρ_w c_w H_ml` the mixed layer's heat capacity per square
+//! metre (the energy balance's 75 m: 3.07 × 10⁸ J m⁻² K⁻¹), `ℓ_ij R` the
+//! edge's length and `d_ij R` the distance of the two centres (`w_ij =
+//! ℓ_ij / d_ij` the weight of the energy balance's Laplacian), on the water
+//! temperatures `θ = max(T, T_fz)` with the masks of the advection (the
+//! water under full ice at `T_fz`: off the matrix, `e_ij T_fz` on the
+//! right-hand side), and 0 across a coast ([`SeaSurfaceModel`]'s operators
+//! of the months, of the iterations under ice, of the warm start and the
+//! balance step, the frozen seas' sub-steps of the partial years, and
+//! [`SeaSurfaceModel::ocean_heat_convergence_w`]; not in
+//! [`SeaSurfaceModel::advective_heat_flux_w`], the advection's). Symmetric,
+//! the same from both sides bit for bit, it moves heat without creating
+//! any, and implicit in the sub-step, whose matrix stays an M-matrix whose
+//! columns sum to the masses, it keeps every temperature within the range
+//! of its neighbours'. With the mixed layer (above) it acts between the
+//! surface nodes. `K_h` = 3,000 m²/s
+//! ([`SeaSurfaceParams::LATERAL_MIXING_M2_S`], provisional, the smallest of
+//! the ticket's 1,000, 2,000 and 3,000 m²/s that settles the six): a cell's
+//! mixing time `Δx²/K` is 11 days on the 10,000 cells of corners 112–114
+//! (Δx = 53 km) and 2.7 days on 40,000, 196 days on Earth's 10,000 cells
+//! (225 km) and 48 on its 40,000.
+//!
+//! **Coarse grids.** The diffusivity is `K_h` on every grid. On a coarser
+//! grid the fronts stay one cell wide under it (a cell's mixing time 110
+//! days on the 1,000 cells of corners 112–114, 168 km apart), and the
+//! mixing only changes which of their chaotic loops take more than 100
+//! years, as every change of the model had (ticket M4-53). The ticket
+//! measured a mixing of the grid, `K = K_h max(1, n₀/n)` with `n₀` = 10,000,
+//! which gives a cell of a coarser grid the mixing time of the 10,000-cell
+//! grid's and settles every loop of the bounds planets on 1,000 cells; but
+//! it makes the climate of a coarse grid depart from the same planet's on a
+//! fine one (below), and the owner left it out.
+//!
+//! **Measured** (ticket M4-54; its prototype `out/M4-54/probe/`, the
+//! branch's stage the same line for line, and its scans of the stage;
+//! release). On 10,000 cells every one of the 33 coupled loops of the 11
+//! hot water worlds of the bounds tests at seeds 1 to 3 settles (27 before),
+//! in 1,260 years summed (1,614): the six of corners 112 to 114 in 75, 86,
+//! 89, 40, 40 and 64 years, corners 57 and 59 in 13 to 16 (20 to 25 before),
+//! corner 122 in 23 (19). With 1,000 m²/s three of the six settle, with
+//! 2,000 five. At seeds 4 to 6 corners 112–114 settle in 31 to 81 years
+//! (4 of the 9 did not); on 20,000 cells 8 of the 9 loops at seeds 1 to 3
+//! (corner 114 at seed 1 not, 0.67 K; 4 of the 9 settled before); on 40,000
+//! cells at seed 1 corners 112, 113 and 114 in 61, 98 and 44 years (112 and
+//! 114 not before, 7.9 K and 3.2 × 10⁻² K in their last year). Corner 112 at
+//! seed 1 settles in a state whose fronts are smoother and farther from the
+//! equator (41–45° S and 27° N against ±33–37°; 3 K across 4° against 7 K).
+//! On 1,000 cells the bounds planets settle at seeds 1 to 3 in 1,384, 1,328
+//! and 1,332 years summed (1,511, 1,375 and 1,390) but for corner 114 at
+//! seeds 2 and 3 (6.4 × 10⁻³ and 0.060 K in the 100th year; at seed 3 in
+//! exactly 100 before); of corners 112–127 at seeds 1 to 10 three loops do
+//! not settle (four before), and off the box (ticket M4-38's 864 planets) 11
+//! (none before): corner 48 at obliquity 0° at seeds 1, 3, 4, 7 and 8 with
+//! e = 0.3 and 1, 3, 4, 5, 7 and 8 with e = 0.0167 (2.6 × 10⁻² to 0.59 K a
+//! year after 300 years); the owner accepted them.
+//!
+//! The mixing changes the climates of the small water worlds of thin air,
+//! whose air carries almost no heat: on corners 48, 50, 56 and 58 (1,500 km,
+//! 0.1 bar, 2,500 W/m², all water; their air's `D` about 0.005 W m⁻² K⁻¹
+//! against the mixing's `C_ml K_h / R²` of 0.41) the annual sea surface moves
+//! by 19–26 K RMS on 1,000 and 10,000 cells alike and the contrast of its
+//! zonal mean from the warmest band to the coldest falls from 128–136 K to
+//! 57–76 K (the probe's `climate_change.py` on the bounds planets at seed 3;
+//! the zonal profiles of 1,000 and 10,000 cells within 0.4–3.3 K RMS of each
+//! other). Of the 134 bounds planets with a sea 19 move by more than 1 K on
+//! 1,000 cells and 24 on 10,000, 9 by more than 5 K on each, half of them by
+//! at most 0.01 K; the largest change, orbit 0 (Earth's radius, 0.1 bar,
+//! 2,500 W/m², e = 0.99, obliquity 90°), is 16 K RMS on 1,000 cells and
+//! 58 K on 10,000, a few per cent of its sea surface of 700–3,100 K. With
+//! the mixing of the grid the same four moved by 32–35 K
+//! on 1,000 cells, their contrast down to 14 K against 57–76 K on 10,000, and
+//! Earth's 1,000 cells by 2.4 K. Earth's calibration world (40,000 cells, `A`
+//! and `D` unchanged) lies at 288.135 K, `P₂` −27.534 K and its worst band
+//! 4.70 K from North & Coakley's fit (288.023 K, −27.984 K and 4.45 K before;
+//! the bounds of `coupling`'s calibration test 288.0 ± 0.3 K, −28.0 ± 0.5 K
+//! and 5 K): the mixing carries heat polewards. Its annual sea surface moves
+//! by 0.45 K RMS over the ocean, 590 cells by more than 1 K: the one-cell cold
+//! bands of coastal upwelling on the continents' west coasts warm by up to
+//! 5.9 K, the equatorial cold band and the ice edges by about 0.5–1 K, the
+//! tropics and subtropics between them cool by about 0.5 K; the large
+//! ocean's warm pool and cold tongue are at 29.72 and 24.01 °C (29.18 and
+//! 23.36), its equator 3.11 and 3.38 K below its 5–10° N and S (4.08 and
+//! 4.36), and the ocean carries 1.29, 1.33 and 1.29 PW northwards at 10°, 15°
+//! and 20° N (1.35, 1.35, 1.26). On the 10,000 cells of the debug builds the
+//! equator lies 1.90 K below its 5–10° N (2.37 K), below M4-36's bound of
+//! 2 K, which the owner lowered to 1.5 K there; Earth's 1,000-cell world of
+//! seed 3 moves by 0.32 K. Earth's coupled loop settles in 26 years on
+//! 40,000 cells, accelerated from year 22 (25, from year 20), and in 24 on
+//! 10,000, never relaxed (20, from year 14).
+//!
 //! # Calibration
 //!
 //! `D` of the energy balance alone stands for the heat carried by the
@@ -1048,6 +1176,13 @@
 //! energy balance, which have the easterly too, gives 287.741 K, −29.735 K
 //! and every band within 4.68 K (with the thermocline's water at `T_fz`
 //! instead, 288.339 K and −26.259 K).
+//! With the lateral mixing of the mixed layer (ticket M4-54; above, "The
+//! lateral mixing"), which carries heat polewards, the coupled state with
+//! those `A` and `D` lies at 288.135 K, −27.534 K and every band within
+//! 4.70 K, 1.097 m/yr and 23.8 kg/m², within the calibration's bounds, which
+//! the owner kept without a new fit; the frozen ocean north of 70° N swings
+//! by 34.00 K (−33.11 °C to +0.89 °C), and the sea surface alone with the
+//! winds of the energy balance gives 287.868 K, −29.229 K and 4.25 K.
 //! Provisional until ticket M4-08 calibrates on Earth's topography.
 //!
 //! # Limitations
@@ -1151,8 +1286,9 @@
 //!   has a planet-wide mode, its equatorial band against the rest of the
 //!   ocean, and at least two periodic states (the deep water at 369.72 and
 //!   at 359.58 K). Run on to 300 years corner 112 settles at seeds 1 and 2
-//!   (216 and 114 years) and corner 113 at seed 2 (158), corner 114 at none
-//!   (follow-up M4-54). The Climate
+//!   (216 and 114 years) and corner 113 at seed 2 (158), corner 114 at none;
+//!   the lateral mixing of ticket M4-54 (above, "The lateral mixing")
+//!   settles them, below. The Climate
 //!   stage, which takes the overturning since ticket M4-49, warns of such a
 //!   loop ([`super::Climate::warnings`]); of the 864 planets of ticket
 //!   M4-38's scan (1,000 cells, off the bounds tests' box) 34 have a coupled
@@ -1202,8 +1338,22 @@
 //!   their runs take more than 100 years (of corners 112–127 at seeds 1 to
 //!   10, 4 of the 160 loops, corner 112 at seeds 5 and 8 and corner 114 at
 //!   seeds 6 and 7, against 4 before; run on, such loops settle in 104 to
-//!   228 years; follow-up M4-54), and on 10,000 cells the same 27 of the 33
-//!   loops settle. Corner 48 at obliquity 45° has
+//!   228 years), and on 10,000 cells the same 27 of the 33 loops settle.
+//!   With the lateral mixing of the mixed layer (ticket M4-54; above, "The
+//!   lateral mixing") every one of the 33 loops settles on 10,000 cells,
+//!   corners 112–114 at seeds 4 to 6 too and at seed 1 on 40,000 cells; the
+//!   mixing does not settle every such loop on every grid: on 20,000 cells
+//!   corner 114 at seed 1 is not periodic after 100 years (0.67 K in its last
+//!   year; 8 of the 9 loops of corners 112–114 at seeds 1 to 3 settle), on
+//!   5,000 cells corner 112 at seed 1 and corner 113 at seed 1 (0.87 and
+//!   3.4 K; 7 of the 9), corner 113's planet-wide mode on cells of 13,000 km
+//!   hardly reached by the mixing, and on 1,000 cells, where the fronts stay
+//!   a cell wide, the water worlds of 10 bar stay chaotic: corner 114 at
+//!   seeds 2 and 3 (6.4 × 10⁻³ and 0.060 K; the bounds tests' list of
+//!   unsettled loops takes corner 114) and of corners 112–127 at seeds 1 to
+//!   10 corner 112 at seed 8 and corner 114 at seeds 2 and 3; of the 864 off
+//!   the box 11 loops of corner 48 at obliquity 0° (none before, none after
+//!   300 years either); the owner accepted them. Corner 48 at obliquity 45° has
 //!   two periodic states, one with a cold equatorial band, which its loop
 //!   without relaxation reaches, and one with a warm equator, 5.7 K RMS
 //!   apart at seed 4; its accelerated loops reach one or the other. Earth's own
@@ -1259,6 +1409,19 @@
 //! - The whole wind-driven layer carries the surface temperature, which
 //!   over-states the heat of water that cools with depth; the gyres of
 //!   ticket M4-04 are weak (about 13 Sv against 30–50 Sv observed).
+//! - The lateral mixing (above; ticket M4-54) is one diffusivity for every
+//!   sea and planet (the observed surface diffusivities vary from a few
+//!   hundred to about 10⁴ m²/s with the eddies' energy), Laplacian and
+//!   horizontal, not along isopycnals, and independent of the winds that
+//!   drive the eddies, so that on the small water worlds of thin air, whose
+//!   air carries almost no heat, it carries most of the heat polewards and
+//!   moves their sea surface by 19–26 K RMS (the contrast of their zonal
+//!   mean from 128–136 K to 57–76 K; above), where weaker winds would make
+//!   weaker eddies. On 1,000 cells it does not widen the fronts of the hot
+//!   water worlds of 10 bar (above). On Earth's calibration world it widens
+//!   and warms the one-cell cold bands of coastal upwelling (by up to 5.9 K)
+//!   and makes the equatorial cold band about 1 K shallower, within the
+//!   calibration's bounds.
 //! - The upwelled heat is returned evenly over the ocean, not where the
 //!   water sinks; `κ` is provisional. This return, not the Ekman transport
 //!   across the tropics, carries the overturning's tropical heat transport
@@ -1475,6 +1638,14 @@ pub struct SeaSurfaceParams {
     /// [`THERMOCLINE_WATER_FRACTION`](Self::THERMOCLINE_WATER_FRACTION),
     /// provisional.
     pub thermocline_water_fraction: f64,
+    /// `K_h`, the lateral diffusivity of the mixed layer, the mixing of its
+    /// mesoscale eddies down the gradients of the sea surface (m²/s, finite
+    /// and at least 0; module documentation, "The lateral mixing"; ticket
+    /// M4-54), the same on every grid:
+    /// [`LATERAL_MIXING_M2_S`](Self::LATERAL_MIXING_M2_S) = 3,000 in
+    /// [`earth`](Self::earth), the Climate stage's; 0, none, in
+    /// [`single_layer`](Self::single_layer).
+    pub lateral_mixing_m2_s: f64,
 }
 
 impl SeaSurfaceParams {
@@ -1522,6 +1693,16 @@ impl SeaSurfaceParams {
     /// Timmermann, Jin & Abshagen's 16 °C under a surfaced thermocline
     /// between `T_fz` and their 29.5 °C would give 0.57.
     pub const THERMOCLINE_WATER_FRACTION: f64 = 0.625;
+
+    /// `K_h` (m²/s; module documentation, "The lateral mixing"): 3,000, of
+    /// the observed eddy diffusivities of the surface ocean, of the order of
+    /// 10³ m²/s and up to about 10⁴ in the boundary currents (R. P.
+    /// Abernathey & J. Marshall 2013; V. Zhurbas & I. S. Oh 2004), the
+    /// smallest of the values measured in ticket M4-54 (1,000, 2,000 and
+    /// 3,000 m²/s) with which every coupled loop of the hot water worlds of
+    /// the bounds tests settles on 10,000 cells at seeds 1 to 3 (the owner's
+    /// choice; provisional).
+    pub const LATERAL_MIXING_M2_S: f64 = 3_000.0;
 
     /// `T_fz` (K): −1.8 °C, the conventional freezing point of sea water in
     /// climate models: by the formula of N. P. Fofonoff & R. C. Millard
@@ -1572,15 +1753,17 @@ impl SeaSurfaceParams {
     /// The parameters (the same for every planet), with the mixed layer
     /// under the air, `γ` =
     /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K), the
-    /// Ekman overturning of ticket M4-36 with its friction of the grid and
-    /// the equatorial thermocline of ticket M4-41: the sea surface of the
+    /// Ekman overturning of ticket M4-36 with its friction of the grid, the
+    /// equatorial thermocline of ticket M4-41 and the lateral mixing of
+    /// ticket M4-54: the sea surface of the
     /// Climate stage (module documentation, "The mixed layer", "The Ekman
-    /// overturning" and "The thermocline"; the mixed layer since ticket
-    /// M4-37, the single layer before it; the overturning since ticket
-    /// M4-49, the coastal upwelling of ticket M4-05 before it, which
-    /// `ekman_overturning: false` with `thermocline: false` gives; the
+    /// overturning", "The thermocline" and "The lateral mixing"; the mixed
+    /// layer since ticket M4-37, the single layer before it; the overturning
+    /// since ticket M4-49, the coastal upwelling of ticket M4-05 before it,
+    /// which `ekman_overturning: false` with `thermocline: false` gives; the
     /// thermocline since ticket M4-52, which `thermocline: false` leaves
-    /// out).
+    /// out; the mixing since ticket M4-54, which `lateral_mixing_m2_s: 0.0`
+    /// leaves out).
     pub fn earth() -> Self {
         Self {
             upwelling_contrast: Self::UPWELLING_CONTRAST,
@@ -1597,6 +1780,7 @@ impl SeaSurfaceParams {
             thermocline_entrainment_depth_m: Self::THERMOCLINE_ENTRAINMENT_DEPTH_M,
             thermocline_sharpness_m: Self::THERMOCLINE_SHARPNESS_M,
             thermocline_water_fraction: Self::THERMOCLINE_WATER_FRACTION,
+            lateral_mixing_m2_s: Self::LATERAL_MIXING_M2_S,
         }
     }
 
@@ -1604,7 +1788,8 @@ impl SeaSurfaceParams {
     /// M4-34, one temperature per cell, and its coastal upwelling (ticket
     /// M4-05): the limit `γ = ∞` of the mixed layer (module documentation,
     /// "The mixed layer") without the Ekman overturning, and so without the
-    /// thermocline, for tests and comparisons. It takes the same
+    /// thermocline, and without the lateral mixing of ticket M4-54, for
+    /// tests and comparisons. It takes the same
     /// [`energy_balance`](Self::energy_balance), whose `A` and `D⊕` are
     /// fitted with the mixed layer, the overturning and the thermocline
     /// (tickets M4-37, M4-49 and M4-52).
@@ -1613,6 +1798,7 @@ impl SeaSurfaceParams {
             air_sea_coupling_w_m2_k: f64::INFINITY,
             ekman_overturning: false,
             thermocline: false,
+            lateral_mixing_m2_s: 0.0,
             ..Self::earth()
         }
     }
@@ -1638,7 +1824,8 @@ impl SeaSurfaceParams {
     }
 
     /// Whether `κ` is in `[0, 1]`, `γ` positive (infinite for the single
-    /// layer), `s` finite and at least 0 and the others finite and positive;
+    /// layer), `s` and `K_h` finite and at least 0 and the others finite and
+    /// positive;
     /// with the thermocline, the Ekman overturning too, `H`, `ε` and `h*`
     /// finite and positive, `z₀` finite, `λ` in `[0, 1]` and the largest
     /// contrast `κ (1 + exp(2 (H − z₀)/h*))` at most 1 (module
@@ -1652,7 +1839,9 @@ impl SeaSurfaceParams {
             // Written so that NaN fails.
             && self.air_sea_coupling_w_m2_k > 0.0
             && self.ekman_layer_spacings >= 0.0
-            && self.ekman_layer_spacings.is_finite();
+            && self.ekman_layer_spacings.is_finite()
+            && self.lateral_mixing_m2_s >= 0.0
+            && self.lateral_mixing_m2_s.is_finite();
         if !self.thermocline {
             return base;
         }
@@ -1879,14 +2068,16 @@ enum Vertical {
     Ekman([Vec<f64>; MONTHS], f64, Option<(Thermocline, f64)>),
 }
 
-/// The diffusion of `balance` and the upwind advection `advection` (the
-/// units of the rows per kelvin, per CSR entry `(offsets, neighbors)`, out
-/// of the cell): off the diagonal `−D w_ij + min(q_e, 0)`, on it
-/// `Σ_j D w_ij + Σ_e max(q_e, 0)`.
+/// The diffusion of `balance`, the upwind advection `advection` and the
+/// lateral mixing's exchange `exchange` (the units of the rows per kelvin,
+/// per CSR entry `(offsets, neighbors)`, the advection out of the cell; the
+/// exchange empty without the mixing): off the diagonal `−D w_ij +
+/// min(q_e, 0) − e_ij`, on it `Σ_j D w_ij + Σ_e max(q_e, 0) + Σ_j e_ij`.
 fn advection_operator(
     balance: &EnergyBalance,
     (offsets, neighbors): (&[u32], &[u32]),
     advection: &[f64],
+    exchange: &[f64],
 ) -> SparseMatrix {
     let n = balance.len();
     let d = balance.params().diffusion_w_m2_k;
@@ -1905,6 +2096,10 @@ fn advection_operator(
                 sum += q;
             } else {
                 off += q;
+            }
+            if !exchange.is_empty() {
+                sum += exchange[k];
+                off -= exchange[k];
             }
             row.push((neighbors[k], off));
         }
@@ -1981,6 +2176,10 @@ pub struct SeaSurfaceModel {
     /// The thermocline and its water's temperature `T_th` (K; module
     /// documentation, "The thermocline"; ticket M4-41), none without it.
     thermocline: Option<(Thermocline, f64)>,
+    /// The lateral mixing's exchange `e_ij = C_ml K w_ij / R²` per CSR entry
+    /// (the units of the rows per kelvin; module documentation, "The lateral
+    /// mixing"; ticket M4-54), empty without the mixing.
+    exchange: Vec<f64>,
 }
 
 impl SeaSurfaceModel {
@@ -2555,7 +2754,8 @@ impl SeaSurfaceModel {
                 }
             };
         let advection: Vec<f64> = heat_flow_w_k.iter().map(|f| f / r2).collect();
-        let operator = advection_operator(&balance, (&offsets, &neighbors), &advection);
+        let exchange = mixing::lateral_exchange(params, &balance, (&offsets, &neighbors), radius_m);
+        let operator = advection_operator(&balance, (&offsets, &neighbors), &advection, &exchange);
         let mut mean_upwelling_coupling = vec![0.0; n];
         for month in &upwelling_coupling {
             for (m, u) in mean_upwelling_coupling.iter_mut().zip(month) {
@@ -2602,6 +2802,7 @@ impl SeaSurfaceModel {
             overturning,
             deep_water_k,
             thermocline,
+            exchange,
         };
         if params.has_mixed_layer() {
             model.two_layer = Some(TwoLayer::new(&model, params.air_sea_coupling_w_m2_k));
@@ -2631,6 +2832,7 @@ impl SeaSurfaceModel {
                 &self.balance,
                 (&self.offsets, &self.neighbors),
                 &o.advection[month],
+                &self.exchange,
             )),
         }
     }
@@ -2801,10 +3003,11 @@ impl SeaSurfaceModel {
     /// Ekman overturning the surface layer's transport) bring in less what
     /// they carry out, `−Σ_e q_e θ_up(e)`; the vertical exchange,
     /// `−c_i (θ_i − T_d) + δ_i T_d` (the upwelling `−u_i (θ_i − T_fz)`
-    /// without the overturning); and the return of the deep ocean's heat,
+    /// without the overturning); the return of the deep ocean's heat,
     /// `s_i Σ_j [c_j (θ_j − T_d) − δ_j T_d]` (module documentation, "The
     /// Ekman overturning", with the deep water's `T_d`, "The deep water");
-    /// times `R²`, averaged over the months. It is 0 on
+    /// and the lateral mixing's, `Σ_j e_ij (θ_j − θ_i)` ("The lateral
+    /// mixing"; ticket M4-54); times `R²`, averaged over the months. It is 0 on
     /// land and sums to 0 over the planet up to rounding.
     /// [`northward_heat_transport_w`] gives the northward transport it
     /// implies. For a month's transports it is linear in `θ`, so at the
@@ -2852,6 +3055,9 @@ impl SeaSurfaceModel {
                         water[self.neighbors[k] as usize]
                     };
                     x -= q * upwind;
+                    if !self.exchange.is_empty() {
+                        x -= self.exchange[k] * (water[i] - water[self.neighbors[k] as usize]);
+                    }
                 }
                 x += match reference {
                     None => delta(i) * t_d - c[i] * (water[i] - t_d) + self.share[i] * deep,
@@ -2882,12 +3088,13 @@ impl SeaSurfaceModel {
         }
     }
 
-    /// The diffusion and the advection of [`Self::operator`] with the
-    /// advection of the water of the cells `frozen` (whose water lies at
-    /// `T_fz` under their ice) taken out of the matrix: their outflow off
-    /// their diagonal and their inflow into their neighbours off the
-    /// neighbours' rows (the constant `q_e T_fz` goes to the right-hand
-    /// side, [`Self::frozen_inflow`]); and, with `factors`, the diffusion
+    /// The diffusion, the advection and the lateral mixing of
+    /// [`Self::operator`] with the advection and the mixing of the water of
+    /// the cells `frozen` (whose water lies at `T_fz` under their ice) taken
+    /// out of the matrix: their outflow off their diagonal and their inflow
+    /// into their neighbours off the neighbours' rows (the constants `q_e
+    /// T_fz` and `e_ij T_fz` go to the right-hand side,
+    /// [`Self::frozen_inflow`]); and, with `factors`, the diffusion
     /// of each edge multiplied by the harmonic mean of its two cells'
     /// shares of the transport under the winter inversion (ticket M4-28,
     /// as [`crate::operators::Laplacian::matrix_with_factors`]), the
@@ -2929,6 +3136,16 @@ impl SeaSurfaceModel {
                 } else if !frozen[j as usize] {
                     off += q;
                 }
+                // The lateral mixing, with the advection's masks.
+                if !self.exchange.is_empty() {
+                    let e = self.exchange[k];
+                    if !frozen[i] {
+                        sum += e;
+                    }
+                    if !frozen[j as usize] {
+                        off -= e;
+                    }
+                }
                 row.push((j, off));
             }
             row.sort_by_key(|e| e.0);
@@ -2940,16 +3157,32 @@ impl SeaSurfaceModel {
 
     /// The advective heat of the water of the cells `frozen` at `T_fz` in
     /// the row of cell `i`, `−Σ_e q_e T_fz` over the edges of `i` out of a
-    /// frozen `i` and into `i` from a frozen neighbour (in CSR order), for
-    /// the right-hand side.
+    /// frozen `i` and into `i` from a frozen neighbour (in CSR order), and
+    /// the lateral mixing's, `−Σ_j e_ij T_fz` of a frozen `i` and `+e_ij T_fz`
+    /// of each frozen neighbour (in CSR order, after the advection's; module
+    /// documentation, "The lateral mixing"), for the right-hand side.
     fn frozen_inflow(&self, month: usize, i: usize, frozen: &[bool]) -> f64 {
         let freezing = self.params.freezing_temperature_k;
         let entries = self.offsets[i] as usize..self.offsets[i + 1] as usize;
         let advection = &self.month_advection(month)[entries.clone()];
         let mut sum = 0.0;
-        for (&q, &j) in advection.iter().zip(&self.neighbors[entries]) {
+        for (&q, &j) in advection.iter().zip(&self.neighbors[entries.clone()]) {
             if (q > 0.0 && frozen[i]) || (q < 0.0 && frozen[j as usize]) {
                 sum -= q * freezing;
+            }
+        }
+        // The lateral mixing's exchange with the water at `T_fz` of a frozen
+        // cell and of its frozen neighbours.
+        if !self.exchange.is_empty() {
+            for k in entries {
+                let e = self.exchange[k];
+                let j = self.neighbors[k] as usize;
+                if frozen[i] {
+                    sum -= e * freezing;
+                }
+                if frozen[j] {
+                    sum += e * freezing;
+                }
             }
         }
         sum
@@ -3426,10 +3659,11 @@ impl SeaSurfaceModel {
             .collect();
         // Each edge of a frozen sea, in CSR order: the neighbour's number
         // among the frozen seas (none for another cell), the transport
-        // `D w_ij h_ij` and the advection `q_e` out of the sea; towards
-        // another cell, that cell's end in the diffusion and the water its
-        // current brings in, on the right-hand side.
-        let mut edges: Vec<(Option<usize>, f64, f64)> = Vec::new();
+        // `D w_ij h_ij`, the advection `q_e` out of the sea and the lateral
+        // mixing's exchange `e_ij`; towards another cell, that cell's end in
+        // the diffusion, the water its current brings in and the water the
+        // mixing exchanges, on the right-hand side.
+        let mut edges: Vec<(Option<usize>, f64, f64, f64)> = Vec::new();
         let mut first_edge = Vec::with_capacity(m + 1);
         let mut boundary = Vec::with_capacity(m);
         for (l, &i) in cells.iter().enumerate() {
@@ -3451,13 +3685,21 @@ impl SeaSurfaceModel {
                 };
                 let conductance = d * weights[s] * h;
                 let q = advection[k];
+                let e = if self.exchange.is_empty() {
+                    0.0
+                } else {
+                    self.exchange[k]
+                };
                 if local.is_none() {
                     edge += conductance * around_end[j];
                     if q < 0.0 {
                         edge -= q * self.water_k(around_end[j]);
                     }
+                    if e != 0.0 {
+                        edge += e * self.water_k(around_end[j]);
+                    }
                 }
-                edges.push((local, conductance, q));
+                edges.push((local, conductance, q, e));
             }
             boundary.push(edge);
         }
@@ -3533,7 +3775,7 @@ impl SeaSurfaceModel {
                 }
                 let mut diag = areas[i] * (c / dt + b) + couplings[l];
                 let mut row = Vec::with_capacity(first_edge[l + 1] - first_edge[l]);
-                for &(local, conductance, q) in &edges[first_edge[l]..first_edge[l + 1]] {
+                for &(local, conductance, q, e) in &edges[first_edge[l]..first_edge[l + 1]] {
                     diag += conductance;
                     // The outflow at the sea's own water temperature.
                     if q > 0.0 {
@@ -3541,6 +3783,14 @@ impl SeaSurfaceModel {
                             r -= q * t_fz;
                         } else {
                             diag += q;
+                        }
+                    }
+                    // The mixing's exchange from the sea's own water.
+                    if e != 0.0 {
+                        if iced[l] {
+                            r -= e * t_fz;
+                        } else {
+                            diag += e;
                         }
                     }
                     if let Some(k) = local {
@@ -3551,6 +3801,14 @@ impl SeaSurfaceModel {
                                 r -= q * t_fz;
                             } else {
                                 off += q;
+                            }
+                        }
+                        // The exchange with a frozen sea's water.
+                        if e != 0.0 {
+                            if iced[k] {
+                                r += e * t_fz;
+                            } else {
+                                off -= e;
                             }
                         }
                         // At most `MAX_CELLS` frozen seas, numbered from 0.
@@ -4080,6 +4338,7 @@ pub fn standalone_waters_k(
     )
 }
 
+mod mixing;
 mod overturning;
 mod thermocline;
 mod two_layer;
