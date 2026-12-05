@@ -960,6 +960,35 @@
 //! before; corner 114 at seed 1 settles in 204 when run on; below,
 //! "Limitations").
 //!
+//! **The hot water worlds of 10 bar** (ticket M4-59, its scratch probe on
+//! 10,000 cells; the owner accepted the remainder). The law makes their
+//! loops slower: of the 36 loops of corners 112–114 at seeds 1 to 12, 9 are
+//! not periodic after 100 years with it and 1 without it. Their
+//! thermocline's water (408–410 K on corner 114, made of the energy
+//! balance's warmest water) lies 6–16 K above their coupled equator, so
+//! every upwelling cell of the equatorial band (about 300 of corner 114's
+//! 10,000) takes its water at its own temperature all year: the upwelling
+//! no longer holds the equator towards `T_th` from either side, and the deep
+//! ocean's heat that warmed it is returned by area (corner 114 at seed 1:
+//! the tropics up to 3.9 K colder, the extratropics up to 5.8 K warmer, the
+//! contrast of its zonal sea surface 10.2 K instead of 15.6 K, 3.0 K RMS
+//! from its state without the law). The equator against the extratropics is
+//! then a weakly damped mode with several periodic states (corner 114 at
+//! seeds 4 and 6 settle with the equator at 403.0–403.1 K, at seed 1 at
+//! 399.4 K), and the loops wander for 100 years or more before landing on
+//! one: corner 112's and 114's at the steep subtropical (about 37°) and
+//! subpolar fronts ("The lateral mixing"), the air's residual at
+//! 0.04–0.55 K while single front cells change by up to 2.5 K a year
+//! (corner 114 at seeds 1, 4 and 6, years 30 to 100; at seed 8 1.5 and
+//! 4.1 K, corner 112 at seed 10 1.1 and 3.4 K), corner 113's near the
+//! equator (6–10°). Not the law's kink on corner 114: with every month
+//! sub-step's masks held from year 30 its loops at seeds 1, 4 and 6 still
+//! change by up to 1.5 K a year after 117–132 years (corner 113 at seed 5
+//! settles with them in 82 years instead of 118). Run on, 7 of the 9 settle
+//! within 300 years (118–259; corner 114 at seeds 10 and 11 not), the 100th
+//! year of the four at seeds 1 to 6 within 0.001–1.6 K RMS of the periodic
+//! state each reaches.
+//!
 //! # The friction of the grid
 //!
 //! (Ticket M4-45, the owner's choice among the remedies measured in its
@@ -1595,10 +1624,14 @@
 //!   of the hot water worlds of 10 bar and 8-hour days (corners 112–114 at
 //!   seeds 1 to 6), which the lateral mixing had settled, are not periodic
 //!   after 100 years (corner 113 at seed 5, corner 114 at seeds 1, 4 and 6;
-//!   0.02 to 2.5 K in their last year), accepted by the owner (follow-up
-//!   M4-59): the law takes a large term out of their balance (their
-//!   thermocline's water had warmed their equator more than their whole
-//!   upwelling cooled it). The thermocline is one
+//!   0.02 to 2.5 K in their last year; at seeds 7 to 12 5 of 18, without the
+//!   law 1), accepted by the owner (ticket M4-59): their thermocline's water
+//!   lies above their coupled equator, whose upwelling the law takes out of
+//!   the exchange, and their equator against the extratropics becomes a
+//!   weakly damped mode with several periodic states, along which the loops
+//!   wander for 100 years or more (above, "The stable column"); the last
+//!   year of the four at seeds 1 to 6 lies 0.001–1.6 K RMS from the
+//!   periodic state each reaches when run on. The thermocline is one
 //!   reduced-gravity layer in a band of the Rossby radius: no off-equatorial
 //!   Sverdrup depth, no seasonal adjustment (the annual stress), no Kelvin or
 //!   Rossby waves, and `T_th` one temperature for the planet.

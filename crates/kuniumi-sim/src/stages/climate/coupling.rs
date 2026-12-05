@@ -647,7 +647,24 @@
 //! not periodic after 100 years (corner 112 at seeds 1 and 8, corner 114 at
 //! seed 8) and the same 11 of the 864; on 10,000 cells 4 of the 18 loops of
 //! corners 112–114 at seeds 1 to 6 are not (corner 114 at seeds 1, 4 and 6,
-//! corner 113 at seed 5), accepted by the owner (follow-up M4-59).
+//! corner 113 at seed 5), accepted by the owner (ticket M4-59), nor are 5 of
+//! the 18 at seeds 7 to 12 (1 without the stable column): their equatorial
+//! band's upwelling out of the exchange, their equator against the
+//! extratropics is a weakly damped mode with several periodic states, along
+//! which the acceleration wanders for 100 years or more (corner 112's and
+//! 114's loops at the subtropical and subpolar fronts, corner 113's near
+//! the equator;
+//! [`super::sea_surface`], "The stable column"); neither the law's kink
+//! (the masks held from year 30 settle none of corner 114's three; corner
+//! 113 at seed 5 settles with them in 82 years instead of 118) nor the
+//! acceleration's tuning (a restart growth of 10 leaves 5 of the 18 at
+//! seeds 1 to 6, a depth of 10 three, and on 1,000 cells 2, 4 and 12 of the
+//! bounds planets, corners 112–127 and the 864 against 1, 3 and 11). Run on,
+//! 7 of the 9 settle within 300 years (118 to 259), and so do the three
+//! such loops on 1,000 cells (115 to 164), not the 11 of corner 48 at
+//! obliquity 0°. Every other loop of the bounds planets at seeds 1 to 3 on
+//! 10,000 cells settles within 100 years (1,470, 1,471 and 1,398 years
+//! summed; the ticket's scratch probe).
 //! Earth's loop settles in 26 years on 40,000 cells, accelerated from year
 //! 22, and in 24 on 10,000, never relaxed.
 //! Off the bounds tests' box (ticket M4-38's scan of 864 planets, 1,000

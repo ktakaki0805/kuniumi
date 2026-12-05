@@ -1810,6 +1810,16 @@ section: every change after which an existing seed produces a different world
   to 6. Earth's calibration and warm pool stay within their bounds
   (288.136 K, `P₂` −27.531 K, 29.72 and 24.00 °C), their measured comments
   updated.
+- M4-59: the documentation of the sea surface (`sea_surface`, "The stable
+  column" and "Limitations"), of the coupled loop (`coupling`,
+  "Convergence") and the design document's 計算の流れ record why the hot
+  10-bar water worlds' loops are slower on 10,000 cells under the stable
+  column (9 of the 36 loops of corners 112–114 at seeds 1 to 12 not
+  periodic after 100 years, 1 without it): their equatorial band's
+  upwelling out of the exchange, their equator against the extratropics a
+  weakly damped mode with several periodic states; not the law's kink on
+  corner 114 nor the acceleration's tuning; 7 of the 9 settle within 300 years. The owner
+  accepted the remainder; no change to the model.
 
 ### Removed
 

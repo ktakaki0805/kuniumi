@@ -2310,9 +2310,18 @@ fn the_hot_water_worlds_settle_on_finer_grids() {
     // Ticket M4-58: with the stable column (`sea_surface`, "The stable
     // column") corner 114 at seed 2 settles in 24 years, accelerated from
     // year 4, within 387.4–403.7 K, corners 57 and 59 as before (15 and 13
-    // years, 177.6–465.1 and 177.5–465.2 K); 4 of the 18 loops of corners 112–114 at seeds 1 to 6 on these
-    // cells are not periodic after 100 years (the ticket's scan; follow-up
-    // M4-59).
+    // years, 177.6–465.1 and 177.5–465.2 K); 4 of the 18 loops of corners
+    // 112–114 at seeds 1 to 6 on these cells are not periodic after 100
+    // years (the ticket's scan).
+    //
+    // Ticket M4-59 (its scratch probe, `out/M4-59/probe/`): of corners
+    // 112–114 at seeds 1 to 12 on these cells 9 of the 36 loops are not
+    // periodic after 100 years with the stable column and 1 without it, the
+    // equatorial band's upwelling out of the exchange and the equator
+    // against the extratropics a weakly damped mode with several periodic
+    // states (`sea_surface`, "The stable column"); corner 114 at seed 2, the
+    // planet here, settles in 24 years as above. The owner accepted the
+    // remainder.
     // Release builds only (about 4 minutes); a 10,000-cell loop is about ten
     // times slower in debug builds.
     if cfg!(debug_assertions) {
