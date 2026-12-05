@@ -545,7 +545,9 @@ fn a_flat_thermocline_is_the_model_without_it() {
     // water, `κ_i = κ` and `T_ref,i = T_d`: the model of the overturning
     // without the option, bit for bit, over a year of sub-steps (Earth on
     // 10,000 cells, both layers; the stage's sea surface without the lateral
-    // mixing of ticket M4-54, as M4-49's `overturning`).
+    // mixing of ticket M4-54, as M4-49's `overturning`). With the stable
+    // column of ticket M4-58 on (the stage's) and off (`overturning`): no
+    // upwelled water is warmer than its mixed layer, as `T_ref,i = T_fz`.
     let stage = SeaSurfaceParams {
         lateral_mixing_m2_s: 0.0,
         ..SeaSurfaceParams::earth()
@@ -744,6 +746,135 @@ fn the_thermocline_s_water_warms_the_equator_s_upwelled_water() {
 }
 
 #[test]
+fn the_stable_column_keeps_the_thermocline_s_water_from_warming_the_sea() {
+    // Ticket M4-58: with the thermocline's water at 330 K, warmer than every
+    // equatorial sea (Earth on 10,000 cells, the energy balance's winds,
+    // both layers, the stage's sea surface with the stable column), over a
+    // year of sub-steps from the warm start each upwelling cell's water
+    // rises at `θ_i − κ_i (θ_i − T*_i)` with `T*_i = min(T_ref,i, θ_i)`:
+    // the budget's upwelling of every sub-step, the deep ocean's heat, is
+    // `Σ_{δ<0} (−δ_i) θ_i − Σ_{δ>0} δ_i (θ_i − κ_i (θ_i − T*_i))` at the
+    // sub-step's end over the planet's area, computed here within 10⁻⁹ of
+    // the heat it moves, while hundreds of cells' water is capped at their
+    // own temperature (without the stable column the budget takes
+    // `T_ref,i`, and so does this sum with the cap off).
+    let (balance, ocean_params, transport, stress) = earth_parts();
+    let grid = &earth_10k().world.grid;
+    let n = grid.len();
+    let params = SeaSurfaceParams::earth();
+    let t_fz = params.freezing_temperature_k;
+    let t_th = 330.0;
+    let model = SeaSurfaceModel::from_stress_with_waters(
+        balance,
+        &params,
+        &ocean_params,
+        grid,
+        &transport,
+        &stress,
+        (t_fz, t_th),
+    );
+    let (thermocline, _) = model.thermocline().expect("the thermocline");
+    let overturning = model.overturning.as_ref().expect("the overturning");
+    let ocean = model.balance().ocean().to_vec();
+    let areas: Vec<f64> = (0..n).map(|i| grid.area_sr(i as u32)).collect();
+    let total: f64 = areas.iter().sum();
+    let kappa: Vec<f64> = (0..n)
+        .map(|i| {
+            let (h, g) = (thermocline.depth_m[i], thermocline.weight[i]);
+            params.upwelling_contrast
+                + g * (upwelled_contrast(&params, h) - params.upwelling_contrast)
+        })
+        .collect();
+    let reference: Vec<f64> = thermocline
+        .weight
+        .iter()
+        .map(|g| t_fz + g * (t_th - t_fz))
+        .collect();
+    let insolation = monthly_insolation(&PlanetParams::earth(), grid);
+    let mut t = model.warm_start(&insolation);
+    // The deep ocean's heat at the end `t` of a sub-step of `month` (W/m²)
+    // and the heat it moves; counts the capped cells into `capped`.
+    let deep_ocean = |month: usize, t: &[f64], capped: &mut usize| -> (f64, f64) {
+        let (mut heat, mut moved) = (0.0, 0.0);
+        for i in 0..n {
+            let d = overturning.divergence[month][i];
+            if !ocean[i] || d == 0.0 {
+                continue;
+            }
+            let theta = if t[i] < t_fz { t_fz } else { t[i] };
+            let gain = if d > 0.0 {
+                let own = theta < reference[i];
+                *capped += usize::from(own);
+                let rising = if own { theta } else { reference[i] };
+                -d * (theta - kappa[i] * (theta - rising))
+            } else {
+                -d * theta
+            };
+            heat += gain;
+            moved += gain.abs();
+        }
+        (heat / total, moved / total)
+    };
+    let (mut capped, mut worst): (usize, f64) = (0, 0.0);
+    let mut crossed = None;
+    for (month, ins) in insolation.iter().enumerate() {
+        for step in 0..energy_balance::SUBSTEPS_PER_MONTH {
+            let start = t.clone();
+            let b = model.substep(month, &mut t, ins);
+            assert!(b.solve.converged() && b.settled, "{b:?}");
+            let (heat, moved) = deep_ocean(month, &t, &mut capped);
+            worst = worst.max((b.upwelling_w_m2 - heat).abs() / moved);
+            if (month, step) == (6, 0) {
+                // Review round 2 of the ticket: the same sub-step from a
+                // guess that lifts every capped cell 1 K above `T_ref,i`,
+                // so that Newton's iteration crosses back: its end within
+                // 10⁻⁵ K of the sub-step's (the bound of the months' path
+                // against the sub-steps solved afresh,
+                // `the_months_take_the_year_before_s_prediction`) and its
+                // budget the deep ocean's heat at that end.
+                let mut guess = t.clone();
+                let mut lifted = 0;
+                for i in 0..n {
+                    let d = overturning.divergence[month][i];
+                    if ocean[i] && d > 0.0 && t[i] >= t_fz && t[i] < reference[i] {
+                        guess[i] = reference[i] + 1.0;
+                        lifted += 1;
+                    }
+                }
+                let two = model.two_layer.as_ref().expect("the mixed layer");
+                let operator = two.month_operator(&model, month);
+                let mut again = start;
+                let g = model.step_two_layer(
+                    month,
+                    &mut again,
+                    ins,
+                    &operator,
+                    (&mut None, Some(&guess)),
+                );
+                assert!(
+                    g.solve.converged() && g.settled && g.iterations >= 2,
+                    "{g:?}"
+                );
+                let off = (0..t.len()).fold(0.0_f64, |w, i| w.max((again[i] - t[i]).abs()));
+                let (heat, moved) = deep_ocean(month, &again, &mut 0);
+                let difference = (g.upwelling_w_m2 - heat).abs() / moved;
+                crossed = Some((lifted, g.iterations, off, difference));
+                assert!(off <= 1e-5, "{off:e}");
+                assert!(difference <= 1e-9, "{difference:e}");
+            }
+        }
+    }
+    println!(
+        "{capped} cell sub-steps with their water capped; the budget's upwelling within \
+         {worst:e} of the heat moved; with the capped cells guessed above T_ref (lifted, \
+         iterations, K from the sub-step, the budget's difference): {crossed:?}"
+    );
+    assert!(capped > 100, "{capped}");
+    assert!(worst <= 1e-9, "{worst:e}");
+    assert!(crossed.is_some_and(|c| c.0 > 10), "{crossed:?}");
+}
+
+#[test]
 #[should_panic(expected = "the thermocline takes `SeaSurfaceModel::with_thermocline`")]
 fn the_thermocline_needs_its_constructor() {
     let (balance, ocean_params, transport, _) = earth_parts();
@@ -787,7 +918,11 @@ fn earth_has_a_warm_pool() {
     // lateral mixing of the mixed layer (ticket M4-54, `A` and `D`
     // unchanged): 29.72 and 24.01 °C, 5.72 K; 3.11 and 3.38 K; 1.29, 1.33,
     // 1.29 PW and −1.36, −1.44, −1.42; 18.91 °C; 26 years, accelerated from
-    // year 22. Debug, 10,000 cells (another world, its large ocean
+    // year 22. Since the stable column (ticket M4-58), whose cap acts on
+    // the equator in some sub-steps (1.1 TW of the thermocline's water's
+    // warming gone): 29.72 and 24.00 °C, 5.72 K; 3.12 and 3.38 K; 1.29,
+    // 1.33, 1.29 PW and −1.37, −1.44, −1.42; 18.91 °C; 26 years, accelerated
+    // from year 22. Debug, 10,000 cells (another world, its large ocean
     // 60° wide; the prototype's contrast +0.67 K): the loop settled, every
     // value finite.
     let run = earth_reference();

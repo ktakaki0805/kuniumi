@@ -26,6 +26,7 @@ use kuniumi_math::units::ZERO_CELSIUS_K;
 
 use super::{
     IcedSystem, SOLVER_MAX_ITERATIONS, SOLVER_TOLERANCE, SeaSurfaceBudget, SeaSurfaceModel,
+    Upwelled,
 };
 use crate::multigrid::{self, Multigrid};
 use crate::operators::Solve;
@@ -375,14 +376,25 @@ impl SeaSurfaceModel {
         let mut pieces = start.clone();
         let mut frozen = Vec::with_capacity(n);
         frozen_into(&before[..n], &mut frozen);
+        // The water each cell's upwelling brings (the parent module's "The
+        // stable column").
+        let upwelled_into = |t: &[f64], out: &mut Vec<Upwelled>| {
+            out.clear();
+            out.extend((0..n).map(|i| self.upwelled(month, i, t[i])));
+        };
+        let mut upwelled = Vec::with_capacity(n);
+        upwelled_into(&before[..n], &mut upwelled);
         let (mut next_pieces, mut next_frozen) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        let mut next_upwelled = Vec::with_capacity(n);
         if let Some(guess) = guess {
             assert_eq!(guess.len(), total, "one guess per node");
             balance.pieces_into(&guess[..n], &mut next_pieces);
             frozen_into(&guess[..n], &mut next_frozen);
-            if next_pieces != pieces || next_frozen != frozen {
+            upwelled_into(&guess[..n], &mut next_upwelled);
+            if next_pieces != pieces || next_frozen != frozen || next_upwelled != upwelled {
                 core::mem::swap(&mut pieces, &mut next_pieces);
                 core::mem::swap(&mut frozen, &mut next_frozen);
+                core::mem::swap(&mut upwelled, &mut next_upwelled);
                 state_k.copy_from_slice(guess);
             }
         }
@@ -392,8 +404,11 @@ impl SeaSurfaceModel {
         let mut masses = vec![0.0; total];
         let mut iterations = 0;
         // The heat a deep water warmer than `T_fz` brings to the frozen
-        // cells (the parent module's "The deep water").
+        // cells (the parent module's "The deep water"), and the reference
+        // heat that the water rising at its own temperature leaves out of the
+        // deep ocean's constant ("The stable column").
         let mut brought;
+        let mut dropped;
         let (solve, settled) = loop {
             iterations += 1;
             let any_frozen = frozen.iter().any(|&f| f);
@@ -401,8 +416,10 @@ impl SeaSurfaceModel {
                 factors.is_none() && !any_frozen && pieces.iter().all(|&q| q == Piece::Open);
             let mut coupled = 0.0;
             brought = 0.0;
+            dropped = 0.0;
             for i in 0..n {
-                couplings[i] = if frozen[i] { 0.0 } else { u[i] };
+                let c_i = self.coupling_in(month, i, upwelled[i]);
+                couplings[i] = if frozen[i] { 0.0 } else { c_i };
                 coupled += couplings[i];
                 let c = balance.capacity_in(i, pieces[i]);
                 let stored =
@@ -420,11 +437,13 @@ impl SeaSurfaceModel {
                         rhs[i] += self.frozen_inflow(month, i, &frozen);
                     }
                     if let Some(heat) = self.divergence_heat(Some(month), i) {
-                        rhs[i] += heat;
+                        let r = self.dropped_heat(month, i, upwelled[i]);
+                        rhs[i] += heat - r;
+                        dropped += r;
                     }
                     if let (Some(excess), true) = (warm, frozen[i]) {
-                        rhs[i] += u[i] * excess;
-                        brought += u[i] * excess;
+                        rhs[i] += c_i * excess;
+                        brought += c_i * excess;
                     }
                     let k = two.layout.air[i] as usize;
                     masses[k] = two.step_mass[k];
@@ -437,7 +456,7 @@ impl SeaSurfaceModel {
             if returns {
                 let mut returned = coupled * t_d;
                 if let Some(deep) = self.deep_heat(Some(month)) {
-                    returned += deep;
+                    returned += deep - dropped;
                 }
                 if warm.is_some() {
                     returned += brought;
@@ -457,7 +476,11 @@ impl SeaSurfaceModel {
             } else {
                 let decoupled = factors.is_some();
                 let same = |s: &IcedSystem| {
-                    !decoupled && !s.decoupled && s.pieces == pieces && s.frozen == frozen
+                    !decoupled
+                        && !s.decoupled
+                        && s.pieces == pieces
+                        && s.frozen == frozen
+                        && s.upwelled == upwelled
                 };
                 let mut own = None;
                 if !system.as_ref().is_some_and(same) {
@@ -472,6 +495,7 @@ impl SeaSurfaceModel {
                         *system = Some(IcedSystem {
                             pieces: pieces.clone(),
                             frozen: frozen.clone(),
+                            upwelled: upwelled.clone(),
                             decoupled,
                             multigrid: Multigrid::with_fallbacks(matrix, &two.symmetric),
                         });
@@ -495,7 +519,8 @@ impl SeaSurfaceModel {
             }
             balance.pieces_into(&state_k[..n], &mut next_pieces);
             frozen_into(&state_k[..n], &mut next_frozen);
-            if next_pieces == pieces && next_frozen == frozen {
+            upwelled_into(&state_k[..n], &mut next_upwelled);
+            if next_pieces == pieces && next_frozen == frozen && next_upwelled == upwelled {
                 break (solve, true);
             }
             if iterations >= ENTHALPY_ITERATIONS {
@@ -503,9 +528,10 @@ impl SeaSurfaceModel {
             }
             core::mem::swap(&mut pieces, &mut next_pieces);
             core::mem::swap(&mut frozen, &mut next_frozen);
+            core::mem::swap(&mut upwelled, &mut next_upwelled);
         };
         let (mut area, mut gained, mut emitted, mut stored) = (0.0, 0.0, 0.0, 0.0);
-        let (mut upwelled, mut exchanged) = (0.0, 0.0);
+        let (mut upwelled_heat, mut exchanged) = (0.0, 0.0);
         for i in 0..n {
             let s = areas[i];
             area += s;
@@ -519,13 +545,13 @@ impl SeaSurfaceModel {
                     s * (c_air * (state_k[k] - before[k]) - c_air * (state_k[i] - before[i])) / dt;
                 exchanged += s * two.layout.coupling_w_m2_k * (state_k[i] - state_k[k]);
             }
-            upwelled += couplings[i] * (state_k[i] - t_d);
+            upwelled_heat += couplings[i] * (state_k[i] - t_d);
         }
         if let Some(deep) = self.deep_heat(Some(month)) {
-            upwelled -= deep;
+            upwelled_heat -= deep - dropped;
         }
         if warm.is_some() {
-            upwelled -= brought;
+            upwelled_heat -= brought;
         }
         debug_assert!(
             state_k.iter().all(|t| t.is_finite()),
@@ -535,7 +561,7 @@ impl SeaSurfaceModel {
             absorbed_w_m2: gained / area,
             emitted_w_m2: emitted / area,
             storage_w_m2: stored / area,
-            upwelling_w_m2: upwelled / area,
+            upwelling_w_m2: upwelled_heat / area,
             exchanged_w_m2: exchanged / area,
             solve,
             iterations,
@@ -913,11 +939,22 @@ impl SeaSurfaceModel {
         // The upwelled heat of the other cells at their ends, which the
         // return brings to the frozen seas, and the nodes' shares of it.
         let returns = self.returns_heat(u);
+        // The water each cell's upwelling brings (the parent module's "The
+        // stable column"): the other cells' at their ends, the frozen seas'
+        // of each iteration below.
+        let upwelled: Vec<Upwelled> = (0..n)
+            .map(|k| self.upwelled(month, k, around_end[k]))
+            .collect();
         let mut returned = 0.0;
+        // The other cells' reference heat their water leaves out of the deep
+        // ocean's constant.
+        let mut others_dropped = 0.0;
         if returns {
             for k in 0..n {
                 if frozen.local(k).is_none() {
-                    returned += u[k] * (self.water_k(around_end[k]) - t_d);
+                    returned += self.coupling_in(month, k, upwelled[k])
+                        * (self.water_k(around_end[k]) - t_d);
+                    others_dropped += self.dropped_heat(month, k, upwelled[k]);
                 }
             }
         }
@@ -926,18 +963,22 @@ impl SeaSurfaceModel {
             .map(|&k| if k < n { self.share[k] } else { 0.0 })
             .collect();
         // With the Ekman overturning, the deep ocean's constant `Σ δ T_d`.
-        let deep = self.deep_heat(Some(month));
+        let deep = self.deep_heat(Some(month)).map(|d| d - others_dropped);
         let before = values.to_vec();
         let start: Vec<Piece> = (0..m).map(|l| p.ocean_piece(before[l])).collect();
         let mut pieces = start.clone();
         let mut iced: Vec<bool> = (0..m).map(|l| before[l] < t_fz).collect();
+        let upwelled_of = |l: usize, t: f64| self.upwelled(month, seas[l], t);
+        let mut own: Vec<Upwelled> = (0..m).map(|l| upwelled_of(l, before[l])).collect();
         if let Some(guess) = guess {
             assert_eq!(guess.len(), total, "one guess per frozen node");
             let predicted: Vec<Piece> = (0..m).map(|l| p.ocean_piece(guess[l])).collect();
             let predicted_iced: Vec<bool> = (0..m).map(|l| guess[l] < t_fz).collect();
-            if predicted != pieces || predicted_iced != iced {
+            let predicted_own: Vec<Upwelled> = (0..m).map(|l| upwelled_of(l, guess[l])).collect();
+            if predicted != pieces || predicted_iced != iced || predicted_own != own {
                 pieces = predicted;
                 iced = predicted_iced;
+                own = predicted_own;
                 values.copy_from_slice(guess);
             }
         }
@@ -949,13 +990,18 @@ impl SeaSurfaceModel {
             let mut coupled = 0.0;
             // The heat a warm deep water brings to the seas under ice.
             let mut brought = 0.0;
+            // The frozen seas' reference heat their water leaves out.
+            let mut dropped = 0.0;
             for l in 0..m {
-                couplings[l] = if iced[l] { 0.0 } else { u[seas[l]] };
+                let c = self.coupling_in(month, seas[l], own[l]);
+                couplings[l] = if iced[l] { 0.0 } else { c };
                 coupled += couplings[l];
                 if let (Some(excess), true) = (warm, iced[l]) {
-                    brought += u[seas[l]] * excess;
+                    brought += c * excess;
                 }
+                dropped += self.dropped_heat(month, seas[l], own[l]);
             }
+            let deep = deep.map(|d| d - dropped);
             let mut diagonal = Vec::with_capacity(total);
             let mut rows = Vec::with_capacity(total);
             for (l, &i) in seas.iter().enumerate() {
@@ -970,10 +1016,10 @@ impl SeaSurfaceModel {
                     + couplings[l] * t_d
                     + inflow[l];
                 if let Some(heat) = self.divergence_heat(Some(month), i) {
-                    r += heat;
+                    r += heat - self.dropped_heat(month, i, own[l]);
                 }
                 if let (Some(excess), true) = (warm, iced[l]) {
-                    r += u[i] * excess;
+                    r += self.coupling_in(month, i, own[l]) * excess;
                 }
                 let mut diag = exchange;
                 let mut row = Vec::with_capacity(first_edge[l + 1] - first_edge[l] + 1);
@@ -1054,7 +1100,8 @@ impl SeaSurfaceModel {
             }
             let next: Vec<Piece> = (0..m).map(|l| p.ocean_piece(values[l])).collect();
             let next_iced: Vec<bool> = (0..m).map(|l| values[l] < t_fz).collect();
-            if next == pieces && next_iced == iced {
+            let next_own: Vec<Upwelled> = (0..m).map(|l| upwelled_of(l, values[l])).collect();
+            if next == pieces && next_iced == iced && next_own == own {
                 break true;
             }
             if iterations >= ENTHALPY_ITERATIONS {
@@ -1062,6 +1109,7 @@ impl SeaSurfaceModel {
             }
             pieces = next;
             iced = next_iced;
+            own = next_own;
         };
         debug_assert!(
             values.iter().all(|t| t.is_finite()),

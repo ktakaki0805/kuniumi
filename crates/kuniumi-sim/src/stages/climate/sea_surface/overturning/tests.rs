@@ -31,6 +31,13 @@
 //! `the_heat_convergence_follows_the_deep_water`; the frozen sub-steps with
 //! it in the sea surface's and the two layers' tests.
 //!
+//! The stable column of ticket M4-58:
+//! `the_stable_column_raises_the_water_at_the_mixed_layer_s_own_temperature`,
+//! `under_the_stable_column_a_frozen_cell_takes_no_heat_from_below` and
+//! `the_stable_column_conserves_heat_with_the_mixed_layer`; with the
+//! thermocline's water in the thermocline's tests, the frozen sub-steps in
+//! the sea surface's and the two layers' tests.
+//!
 //! The friction of the grid of ticket M4-45:
 //! `the_overturning_friction_resolves_the_equatorial_layer`,
 //! `a_fast_planet_s_equator_upwells_through_the_friction_of_the_grid` and
@@ -1448,6 +1455,394 @@ fn the_mixed_layer_conserves_a_warm_deep_water_s_heat() {
     println!("{budget:?}; H {h:e} W/m²");
     assert!(budget.storage_w_m2.abs() <= 1e-5);
     assert!((budget.upwelling_w_m2 - h).abs() <= 1e-5);
+}
+
+/// The single layer with the overturning and the stable column of ticket
+/// M4-58.
+fn single_stable() -> SeaSurfaceParams {
+    SeaSurfaceParams {
+        stable_column: true,
+        ..single_overturning()
+    }
+}
+
+#[test]
+fn the_stable_column_raises_the_water_at_the_mixed_layer_s_own_temperature() {
+    // Ticket M4-58: `upwelling_and_subduction_by_hand_with_a_deep_water`
+    // with the deep water at T_d = 300 K, above the mixed layer, and the
+    // stable column, from cell a at 290 K, b at 295 K and the rest at
+    // 290 K: a's water rises at min(T_d, T'_a) = T'_a, its own temperature,
+    // so a loses q of water at T'_a through its edge and gains as much at
+    // T'_a from below; b gains q at T'_a and sends q at T'_b down; the deep
+    // ocean's heat H = q (T'_b − T'_a) returns by area:
+    //
+    //   m_a (T'_a − T_a0) = s_a H
+    //   m_b (T'_b − T_b0) = q (T'_a − T'_b) + s_b H
+    //   m_i (T'_i − T_i0) = s_i H              (the other ocean cells)
+    //
+    // by Cramer's rule. Without the stable column a's water would rise at
+    // T'_a − κ (T'_a − T_d), 3 K warmer than a, and warm it. At a uniform
+    // 290 K nothing moves heat: the ocean's heat convergence is 0 in every
+    // cell, where the deep water would bring a κ q (T_d − 290).
+    let t_d = 300.0;
+    let (model, a, b) = one_flux_from(&single_stable(), t_d);
+    let n = model.len();
+    let earth = PlanetParams::earth();
+    let r2 = earth.radius_m * earth.radius_m;
+    let q = 1025.0 * 3990.0 * 1e6 / r2;
+    let (t0, tb0) = (290.0, 295.0);
+    let dt = earth.orbital_period_s / 48.0;
+    let c_ocean = EnergyBalanceParams::earth().ocean_heat_capacity_j_m2_k;
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let areas: Vec<f64> = (0..n).map(|i| grid.area_sr(i as u32)).collect();
+    let ocean_area: f64 = areas[1..].iter().sum();
+    let m = |i: usize| areas[i] * c_ocean / dt;
+    let s = |i: usize| areas[i] / ocean_area;
+    // Rows of T'_a and T'_b with H = q (T'_b − T'_a).
+    let (a11, a12) = (m(a) + s(a) * q, -s(a) * q);
+    let (a21, a22) = (-q + s(b) * q, m(b) + q - s(b) * q);
+    let (b1, b2) = (m(a) * t0, m(b) * tb0);
+    let det = a11 * a22 - a12 * a21;
+    let ta = (b1 * a22 - a12 * b2) / det;
+    let tb = (a11 * b2 - a21 * b1) / det;
+    let h = q * (tb - ta);
+    let mut t = vec![t0; n];
+    t[b] = tb0;
+    let before = t.clone();
+    let budget = model.substep(0, &mut t, &vec![0.0; n]);
+    println!(
+        "a {:.9} against {ta:.9} K, b {:.9} against {tb:.9} K, H {h:e}; {budget:?}",
+        t[a], t[b]
+    );
+    assert!(budget.settled && budget.solve.converged());
+    assert!((t[a] - ta).abs() <= 1e-9 && (t[b] - tb).abs() <= 1e-9);
+    assert!(t[a] < t_d && h > 0.0);
+    let mut heat = 0.0;
+    for i in 0..n {
+        heat += areas[i] * model.balance().heat_capacity_j_m2_k()[i] * (t[i] - before[i]);
+        if i != 0 && i != a && i != b {
+            assert!(
+                (t[i] - (before[i] + s(i) * h / m(i))).abs() <= 1e-9,
+                "cell {i}"
+            );
+        }
+    }
+    assert!(heat.abs() <= 1e-9 * h * dt);
+    let total: f64 = areas.iter().sum();
+    assert!((budget.upwelling_w_m2 - h / total).abs() <= 1e-9 * h / total);
+    // The heat convergence at a uniform 290 K.
+    let uniform: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![t0; n]);
+    let moved = q * t0 * r2;
+    let convergence = model.ocean_heat_convergence_w(&uniform);
+    let largest = convergence.iter().fold(0.0_f64, |l, c| l.max(c.abs()));
+    println!("the heat convergence at a uniform 290 K: at most {largest:e} W");
+    assert!(largest <= 1e-9 * moved, "{largest:e} W");
+}
+
+#[test]
+fn under_the_stable_column_a_frozen_cell_takes_no_heat_from_below() {
+    // Ticket M4-58: `a_frozen_cell_takes_the_heat_of_a_warm_deep_water`
+    // (cell a under full ice at 260 K, its water at T_fz, the deep water at
+    // T_d = 280 K, the single layer) with the stable column: a's water
+    // leaves for b at T_fz and rises at min(T_d, T_fz) = T_fz, so a takes
+    // no heat from below and stores only s_a H, b stores q (T_fz − T'_b) +
+    // s_b H and every other ocean cell s_i H, with H = q (T'_b − T_fz) of
+    // b's computed T'_b; a stays under ice, the planet's heat does not
+    // change and the budget's upwelling is H. Without the stable column a
+    // would store κ q (T_d − T_fz) more and H be κ q (T_d − T_fz) less.
+    let t_d = 280.0;
+    let (model, a, b) = one_flux_from(&single_stable(), t_d);
+    let n = model.len();
+    let earth = PlanetParams::earth();
+    let r2 = earth.radius_m * earth.radius_m;
+    let q = 1025.0 * 3990.0 * 1e6 / r2;
+    let t_fz = 273.15 - 1.8;
+    let t0 = 290.0;
+    let dt = earth.orbital_period_s / 48.0;
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let areas: Vec<f64> = (0..n).map(|i| grid.area_sr(i as u32)).collect();
+    let ocean_area: f64 = areas[1..].iter().sum();
+    let s = |i: usize| areas[i] / ocean_area;
+    let mut before = vec![t0; n];
+    before[a] = 260.0;
+    let mut t = before.clone();
+    let budget = model.substep(0, &mut t, &vec![0.0; n]);
+    assert!(budget.settled && budget.solve.converged());
+    assert!(t[a] < t_fz, "{}", t[a]);
+    let stored = |i: usize| areas[i] * model.balance().stored_j_m2(i, before[i], t[i]) / dt;
+    let h = q * (t[b] - t_fz);
+    let scale = q * (t_d - t_fz);
+    println!(
+        "a stores {:e} against {:e}, b {:e} against {:e}; H {h:e}",
+        stored(a),
+        s(a) * h,
+        stored(b),
+        q * (t_fz - t[b]) + s(b) * h
+    );
+    assert!((stored(a) - s(a) * h).abs() <= 1e-8 * scale);
+    assert!((stored(b) - (q * (t_fz - t[b]) + s(b) * h)).abs() <= 1e-8 * scale);
+    let mut heat = 0.0;
+    for i in 0..n {
+        heat += stored(i);
+        if i != 0 && i != a && i != b {
+            assert!((stored(i) - s(i) * h).abs() <= 1e-8 * scale, "cell {i}");
+        }
+    }
+    assert!(heat.abs() <= 1e-8 * scale);
+    let total: f64 = areas.iter().sum();
+    assert!((budget.upwelling_w_m2 - h / total).abs() <= 1e-8 * scale / total);
+}
+
+#[test]
+fn the_stable_column_conserves_heat_with_the_mixed_layer() {
+    // Ticket M4-58, the two layers (`the_mixed_layer_conserves_a_warm_deep_
+    // water_s_heat` with the stable column): `one_flux` with the deep water
+    // at 300 K over open water (cell b's surface and air at 295 K, the rest
+    // at 290 K) and at 280 K under the ice of a (its surface and air at
+    // 260 K): the planet's heat (the sub-step's storage) changes by at most
+    // 10⁻⁵ W/m², the two layers' tolerance, and the budget's upwelling is the
+    // deep ocean's heat of a's water rising at its own temperature,
+    // q (T'_b − θ'_a) with b's and a's surfaces by hand.
+    let earth = PlanetParams::earth();
+    let r2 = earth.radius_m * earth.radius_m;
+    let q = 1025.0 * 3990.0 * 1e6 / r2;
+    let t_fz = 273.15 - 1.8;
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let sea = SeaSurfaceParams {
+        stable_column: true,
+        ..overturning()
+    };
+    for (t_d, ta0, tb0) in [(300.0, 290.0, 295.0), (280.0, 260.0, 290.0)] {
+        let (model, a, b) = one_flux_from(&sea, t_d);
+        let n = model.len();
+        let mut t = vec![290.0; model.state_len()];
+        for (cell, start) in [(a, ta0), (b, tb0)] {
+            t[cell] = start;
+            t[model.air_node(cell).expect("an ocean cell")] = start;
+        }
+        let budget = model.substep(0, &mut t, &vec![0.0; n]);
+        assert!(budget.settled && budget.solve.converged());
+        let total: f64 = (0..n).map(|i| grid.area_sr(i as u32)).sum();
+        let water_a = if t[a] < t_fz { t_fz } else { t[a] };
+        let h = q * (t[b] - water_a) / total;
+        println!(
+            "T_d {t_d} K: a {:.4} K, b {:.4} K; {budget:?}; H {h:e} W/m²",
+            t[a], t[b]
+        );
+        assert!(water_a < t_d);
+        assert!(budget.storage_w_m2.abs() <= 1e-5);
+        assert!((budget.upwelling_w_m2 - h).abs() <= 1e-5);
+    }
+}
+
+/// The sub-step of `one_flux` by hand where cell `a`'s water rises at its
+/// own temperature (ticket M4-58), the single layer, from `a` at `ta0`, `b`
+/// at `tb0` and the other ocean cells anywhere: with `m_i = a_i C_i / Δt`,
+/// the share `s_i = a_i / Σ_ocean a` and `H = q (T'_b − T'_a)`,
+///
+///   m_a (T'_a − T_a0) = s_a H
+///   m_b (T'_b − T_b0) = q (T'_a − T'_b) + s_b H
+///
+/// by Cramer's rule: `T'_a`, `T'_b` and `H` (W per steradian of R²).
+fn own_water_by_hand(a: usize, b: usize, (ta0, tb0): (f64, f64)) -> (f64, f64, f64) {
+    let earth = PlanetParams::earth();
+    let q = 1025.0 * 3990.0 * 1e6 / (earth.radius_m * earth.radius_m);
+    let dt = earth.orbital_period_s / 48.0;
+    let c_ocean = EnergyBalanceParams::earth().ocean_heat_capacity_j_m2_k;
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let ocean_area: f64 = (1..grid.len()).map(|i| grid.area_sr(i as u32)).sum();
+    let m = |i: usize| grid.area_sr(i as u32) * c_ocean / dt;
+    let s = |i: usize| grid.area_sr(i as u32) / ocean_area;
+    let (a11, a12) = (m(a) + s(a) * q, -s(a) * q);
+    let (a21, a22) = (-q + s(b) * q, m(b) + q - s(b) * q);
+    let (b1, b2) = (m(a) * ta0, m(b) * tb0);
+    let det = a11 * a22 - a12 * a21;
+    let ta = (b1 * a22 - a12 * b2) / det;
+    let tb = (a11 * b2 - a21 * b1) / det;
+    (ta, tb, q * (tb - ta))
+}
+
+#[test]
+fn newton_s_iteration_corrects_a_wrong_guess_of_the_upwelled_water() {
+    // Review of ticket M4-58: the water each cell's upwelling brings is one
+    // of the masks of Newton's method, so a sub-step whose guess predicts
+    // the wrong water ends where the sub-step without a guess does.
+    // `the_stable_column_raises_the_water_at_the_mixed_layer_s_own_
+    // temperature` (`one_flux`, T_d = 300 K, a at 290 K, b at 295 K, the
+    // rest at 290 K) with a cell c far from a and b under full ice at 260 K,
+    // so that every iteration solves the system under ice (the single
+    // layer's open-water fast path excluded; no winter inversion, as A = B =
+    // 0), and a guess that puts a at 310 K, above T_d: the first iteration
+    // takes a's water from T_d, which warms a by about 0.1 K and leaves it
+    // below T_d, so the second takes it at a's own temperature. The first
+    // iteration makes the sub-step's system (`IcedSystem`) with its masks;
+    // then the same sub-step again without a guess through that kept
+    // system, whose masks are not the sub-step's. The single layer: a and b
+    // within 10⁻⁹ K of Cramer's rule (`own_water_by_hand`; c, which takes
+    // only its share of H, does not enter a's and b's rows), at least two
+    // iterations with the guess, every sub-step settled, within 10⁻⁹ K of
+    // the sub-step without a guess. Both layers: the same two sub-steps
+    // within 10⁻⁶ K of the sub-step without a guess (the solves' tolerance) and
+    // the budget's upwelling the deep ocean's heat q (T'_b − T'_a) of their
+    // surfaces within 10⁻⁵ W/m², the two layers' tolerance. A sub-step that
+    // stopped with a's water from T_d would leave a 0.1 K warmer, one that
+    // solved with the kept system's coupling of a (`c_a = u_a − δ_a` for
+    // `−δ_a`) would not be the sub-step's.
+    let t_d = 300.0;
+    let (ta0, tb0) = (290.0, 295.0);
+    let earth = PlanetParams::earth();
+    let q = 1025.0 * 3990.0 * 1e6 / (earth.radius_m * earth.radius_m);
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let total: f64 = (0..grid.len()).map(|i| grid.area_sr(i as u32)).sum();
+    let mixed = SeaSurfaceParams {
+        stable_column: true,
+        ..overturning()
+    };
+    for sea in [single_stable(), mixed] {
+        let (model, a, b) = one_flux_from(&sea, t_d);
+        let n = model.len();
+        let c = 1_500;
+        assert!(![0, a, b].contains(&c) && !grid.neighbors(a as u32).contains(&(c as u32)));
+        let mut start = vec![290.0; model.state_len()];
+        for (cell, t) in [(a, ta0), (b, tb0), (c, 260.0)] {
+            start[cell] = t;
+            if let Some(air) = model.air_node(cell) {
+                start[air] = t;
+            }
+        }
+        let zeros = vec![0.0; n];
+        let mut fresh = start.clone();
+        let alone = model.substep(0, &mut fresh, &zeros);
+        assert!(alone.settled && alone.solve.converged(), "{alone:?}");
+        let mut guess = fresh.clone();
+        guess[a] = 310.0;
+        let mut system = None;
+        let mut runs = Vec::new();
+        for guess in [Some(guess.as_slice()), None] {
+            let mut t = start.clone();
+            let budget = if sea.has_mixed_layer() {
+                let two = model.two_layer.as_ref().expect("the mixed layer");
+                let operator = two.month_operator(&model, 0);
+                model.step_two_layer(0, &mut t, &zeros, &operator, (&mut system, guess))
+            } else {
+                let operator = model.month_operator(0);
+                let matrix =
+                    with_couplings(&operator, &model.step_mass, &model.upwelling_coupling[0]);
+                model.step(
+                    (&operator, &matrix),
+                    0,
+                    &mut t,
+                    &zeros,
+                    (&mut system, guess),
+                )
+            };
+            assert!(budget.settled && budget.solve.converged(), "{budget:?}");
+            assert!(t[c] < sea.freezing_temperature_k && t[a] < t_d);
+            if guess.is_some() {
+                assert!(budget.iterations >= 2, "{budget:?}");
+            }
+            runs.push((t, budget));
+        }
+        let (ta, tb, h) = own_water_by_hand(a, b, (ta0, tb0));
+        // The two layers' solves stop at 10⁻¹⁰ of their right-hand sides
+        // (measured 3.1 × 10⁻⁸ K).
+        let bound = if sea.has_mixed_layer() { 1e-6 } else { 1e-9 };
+        for (t, budget) in &runs {
+            let off = (0..t.len()).fold(0.0_f64, |w, i| w.max((t[i] - fresh[i]).abs()));
+            println!(
+                "{} layer(s): a {:.9} K, b {:.9} K ({ta:.9} and {tb:.9} by hand with one \
+                 layer), {off:.2e} K from the sub-step without a guess, {} iterations",
+                1 + usize::from(sea.has_mixed_layer()),
+                t[a],
+                t[b],
+                budget.iterations
+            );
+            assert!(off <= bound, "{off:e}");
+            if sea.has_mixed_layer() {
+                let upwelled = q * (t[b] - t[a]) / total;
+                assert!(
+                    (budget.upwelling_w_m2 - upwelled).abs() <= 1e-5,
+                    "{budget:?}"
+                );
+            } else {
+                assert!((t[a] - ta).abs() <= 1e-9 && (t[b] - tb).abs() <= 1e-9);
+                let upwelled = h / total;
+                assert!((budget.upwelling_w_m2 - upwelled).abs() <= 1e-9 * upwelled);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_stable_column_drops_the_thermocline_s_heat() {
+    // Ticket M4-58 (review): `one_flux` with a thermocline whose weight is 1
+    // at cell a and 0 elsewhere, flat (h = H, so κ_a = κ), the deep water at
+    // T_fz and the thermocline's water at T_th = 300 K, the single layer with
+    // the stable column: a's reference water T_ref,a = T_th lies above its
+    // mixed layer, so a's water rises at its own temperature and its
+    // reference heat r_a = u_a (T_th − T_fz) leaves its row and the deep
+    // ocean's constant. From a at 290 K, b at 295 K and the rest at 290 K
+    // the sub-step is `own_water_by_hand`'s, a and b within 10⁻⁹ K; at a
+    // uniform 290 K the ocean's heat convergence is 0 in every cell within
+    // 10⁻⁹ of the heat the flux moves (with r_a kept a would gain
+    // κ q (T_th − T_fz) and the other cells lose it by area).
+    let sea = SeaSurfaceParams {
+        thermocline: true,
+        ..single_stable()
+    };
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let n = grid.len();
+    let ocean: Vec<bool> = (0..n).map(|i| i != 0).collect();
+    let silent = EnergyBalanceParams {
+        olr_at_freezing_w_m2: 0.0,
+        olr_slope_w_m2_k: 0.0,
+        diffusion_w_m2_k: 0.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let a = 1_000;
+    let b = grid.neighbors(a as u32)[0] as usize;
+    let off = offsets(&grid);
+    let mut flux = vec![0.0; off[n]];
+    let k = off[a]
+        + grid
+            .neighbors(a as u32)
+            .iter()
+            .position(|&j| j as usize == b)
+            .expect("b");
+    flux[k] = 1e6;
+    flux[reverse_entry(&grid, &off, a, b)] = -1e6;
+    let thermocline = Thermocline {
+        depth_m: vec![sea.thermocline_depth_m; n],
+        weight: (0..n).map(|i| if i == a { 1.0 } else { 0.0 }).collect(),
+    };
+    let earth = PlanetParams::earth();
+    let t_th = 300.0;
+    let model = SeaSurfaceModel::with_thermocline(
+        balance_of(&grid, &ocean, &silent),
+        &sea,
+        &grid,
+        earth.radius_m,
+        &vec![0.0; off[n]],
+        every_month(flux),
+        (sea.freezing_temperature_k, thermocline, t_th),
+    );
+    let mut t = vec![290.0; n];
+    t[b] = 295.0;
+    let budget = model.substep(0, &mut t, &vec![0.0; n]);
+    let (ta, tb, h) = own_water_by_hand(a, b, (290.0, 295.0));
+    println!(
+        "a {:.9} against {ta:.9} K, b {:.9} against {tb:.9} K; {budget:?}",
+        t[a], t[b]
+    );
+    assert!(budget.settled && budget.solve.converged());
+    assert!((t[a] - ta).abs() <= 1e-9 && (t[b] - tb).abs() <= 1e-9 && h > 0.0);
+    let q = 1025.0 * 3990.0 * 1e6 / (earth.radius_m * earth.radius_m);
+    let uniform: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![290.0; n]);
+    let moved = q * 290.0 * earth.radius_m * earth.radius_m;
+    let convergence = model.ocean_heat_convergence_w(&uniform);
+    let largest = convergence.iter().fold(0.0_f64, |l, c| l.max(c.abs()));
+    println!("the heat convergence at a uniform 290 K: at most {largest:e} W");
+    assert!(largest <= 1e-9 * moved, "{largest:e} W");
 }
 
 /// The sea surface of the 2,000 cells of `one_flux` with a continent

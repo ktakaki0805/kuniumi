@@ -2154,4 +2154,8 @@ fn golden_fingerprint_of_earth_moisture() {
 /// mixed layer in the coupled winds and temperatures that drive it;
 /// world-breaking; was 0xC2CE_ACEB_586C_2052) after the other tests passed and the maps of
 /// out/M4-54 were viewed (3 years).
-const GOLDEN_FINGERPRINT: u64 = 0x998F_678D_158D_AE24;
+/// Recorded again in ticket M4-58 (the stable column of the sea surface in
+/// the coupled temperatures that drive it, which on this world change only
+/// by Newton's path; world-breaking; was 0x998F_678D_158D_AE24) after the
+/// other tests passed and the maps of out/M4-58 were viewed (3 years).
+const GOLDEN_FINGERPRINT: u64 = 0x0CE1_FB93_C4D8_1E6B;

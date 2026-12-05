@@ -736,6 +736,19 @@ section: every change after which an existing seed produces a different world
   `SeaSurfaceParams::lateral_mixing_m2_s` (`K_h`, `LATERAL_MIXING_M2_S` =
   3,000 m²/s on every grid, 0 in `single_layer`). New tests in
   `sea_surface::mixing::tests` and the frozen sub-steps with the mixing.
+- The stable column of the sea surface (M4-58): the water that the Ekman
+  overturning brings up rises from `min(T_ref,i, θ_i)`, never warmer than
+  the mixed layer it rises into (neither the thermocline's water nor the
+  deep water; under ice at `T_fz`), a mask of Newton's method in every
+  sub-step of the months and of the partial years (not the warm start);
+  `SeaSurfaceParams::stable_column` (on in `earth`, off in `single_layer`
+  and in the machinery models `test_worlds::overturning`, `coastal` and
+  the coupling tests' `unmixed`). New tests: the hand sub-steps of
+  `one_flux` with a warmer deep water and under ice, the two layers'
+  conservation, the thermocline's water at 330 K on Earth, the frozen
+  sub-steps of one and two layers with the stable column and with capped
+  thermocline water, a thermocline's dropped reference heat by hand, and
+  Newton's iteration from a wrong guess of the upwelled water.
 
 ### Changed
 
@@ -1784,6 +1797,19 @@ section: every change after which an existing seed produces a different world
   longer stalls (24 years) and its 40,000-cell loop is accelerated from
   year 22 (26 years); M4-46's release test takes corner 114 at seed 2 on
   10,000 cells.
+- M4-58: the Climate stage's upwelled water is never warmer than its mixed
+  layer (Added): the warming of colder seas by the thermocline's water and
+  by the deep water, on 167 of the bounds tests' 405 planets at seeds 1 to
+  3 (up to 2.5 × 10¹⁵ W) and 487 of the 864 off the box (more than the whole
+  upwelling cooled on 139), is gone; a frozen sea no longer takes the heat
+  of a warm deep water (M4-44's `c_i (T_d − T_fz)`). The coupled loops of
+  the bounds planets take 4,031 years summed at seeds 1 to 3 (4,044), one
+  not periodic after 100 years (corner 112 at seed 1; two before), so the
+  bounds tests' list of unsettled sea surfaces is empty; the 864 keep their
+  11; on 10,000 cells corners 112–114 leave 4 of their 18 loops at seeds 1
+  to 6. Earth's calibration and warm pool stay within their bounds
+  (288.136 K, `P₂` −27.531 K, 29.72 and 24.00 °C), their measured comments
+  updated.
 
 ### Removed
 
@@ -1934,6 +1960,21 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-58: the Climate stage changes wherever the overturning's upwelled
+  water was warmer than its mixed layer (the stable column; Added): the hot
+  worlds whose thermocline's water lay above their coupled equator (orbit 0
+  at seed 4, obliquity 90°, e = 0.6: 9.1 K RMS over its ocean on 1,000
+  cells, its equatorial basins up to 37 K colder), the winter seas of slow
+  orbits below the deep water (orbit 1: 0.29 K RMS), seas under ice over a
+  warm deep water; on 1,000 cells 161 of the bounds tests' 405 coupled loops
+  at seeds 1 to 3 end otherwise; Earth's calibration world by 0.001 K, its
+  10,000-cell world by at most 4 × 10⁻¹² K (Newton's path). The golden
+  values of the Climate stage, of Earth's sea surface, of its coupled mixed
+  layer and of its moisture, and the CLI's climate fields, recorded again.
+  The bounds tests' list of unsettled sea surfaces is empty again (corner
+  114 at seed 3 settles in 69 years); on 10,000 cells 4 of the 18 loops of
+  corners 112–114 at seeds 1 to 6 are not periodic after 100 years (none
+  before), accepted by the owner (follow-up M4-59).
 - M4-54: every world with ocean cells changes, those without water too,
   whose lowest basin cells are their seas (the lateral mixing of the mixed
   layer; Changed): Earth's on 10,000 and 40,000 cells (its annual sea

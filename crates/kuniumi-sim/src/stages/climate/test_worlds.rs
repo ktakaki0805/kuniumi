@@ -259,6 +259,40 @@ pub(crate) fn sea_model_deep(
     )
 }
 
+/// [`sea_model_with`] with the waters `(T_d, T_th)` (K;
+/// [`SeaSurfaceModel::from_stress_with_waters`], tickets M4-41 and M4-52):
+/// the deep water and, where `sea` asks for the thermocline, its water.
+pub(crate) fn sea_model_waters(
+    params: &PlanetParams,
+    grid: &SphereGrid,
+    (heights, sea_level): (&[f64], f64),
+    temperature: &Temperature,
+    sea: &SeaSurfaceParams,
+    waters_k: (f64, f64),
+) -> SeaSurfaceModel {
+    let circulation = monthly_circulation(params, grid, temperature);
+    let currents = ocean_currents(params, grid, heights, sea_level, &circulation, temperature);
+    let balance = EnergyBalance::new(
+        &SeaSurfaceParams::energy_balance(params),
+        grid,
+        heights,
+        sea_level,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(params, grid),
+    );
+    let ocean_params = OceanParams::for_planet(params);
+    let stress = monthly_wind_stress(&ocean_params, &circulation, &temperature.sea_level_k);
+    SeaSurfaceModel::from_stress_with_waters(
+        balance,
+        sea,
+        &ocean_params,
+        grid,
+        &currents.transport_m3_s,
+        &stress,
+        waters_k,
+    )
+}
+
 /// The sea surface with the parameters `sea` of the run `run` with Earth's
 /// parameters.
 fn earth_sea(run: &Run, sea: &SeaSurfaceParams) -> EarthSea {
@@ -352,12 +386,14 @@ pub(crate) fn earth_coupled_reference() -> &'static Coupled {
 /// ticket M4-05, the stage's sea surface of tickets M4-37 to M4-48 (ticket
 /// M4-49), for the comparisons with the model without the overturning and
 /// the tests of the machinery of [`SeaSurfaceModel::new`]; without the
-/// lateral mixing of ticket M4-54, so that those stay bit for bit.
+/// lateral mixing of ticket M4-54 and the stable column of ticket M4-58, so
+/// that those stay bit for bit.
 pub(crate) fn coastal() -> SeaSurfaceParams {
     SeaSurfaceParams {
         ekman_overturning: false,
         thermocline: false,
         lateral_mixing_m2_s: 0.0,
+        stable_column: false,
         ..SeaSurfaceParams::earth()
     }
 }
@@ -414,12 +450,13 @@ pub(crate) fn earth_coastal_coupled_reference() -> &'static Coupled {
 /// [`without_easterly`]: the models of the tests of the coupled loop's and
 /// the overturning's machinery (tickets M4-20 to M4-48), whose scenarios were
 /// measured on them, and of the comparisons with the stage's warm pool;
-/// without the lateral mixing of ticket M4-54, so that those stay bit for
-/// bit.
+/// without the lateral mixing of ticket M4-54 and the stable column of
+/// ticket M4-58, so that those stay bit for bit.
 pub(crate) fn overturning() -> SeaSurfaceParams {
     SeaSurfaceParams {
         thermocline: false,
         lateral_mixing_m2_s: 0.0,
+        stable_column: false,
         ..SeaSurfaceParams::earth()
     }
 }

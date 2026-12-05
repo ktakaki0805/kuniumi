@@ -61,7 +61,7 @@ use crate::stages::climate::insolation::{MONTHS, monthly_insolation, monthly_zen
 use crate::stages::climate::ocean::{OceanModel, OceanParams, WindStress};
 use crate::stages::climate::test_worlds::{
     coastal, earth_10k, earth_reference, earth_sea_10k, earth_sea_reference,
-    earth_single_sea_reference, sea_model_deep, sea_model_of, sea_model_with,
+    earth_single_sea_reference, sea_model_deep, sea_model_of, sea_model_waters, sea_model_with,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -175,7 +175,8 @@ fn the_parameters_of_the_mixed_layer() {
     // the single layer is the limit γ = ∞ of the same parameters with the
     // coastal upwelling of ticket M4-05, the stage's sea surface before
     // ticket M4-49, without the overturning and so without the thermocline,
-    // and without the lateral mixing of ticket M4-54.
+    // and without the lateral mixing of ticket M4-54 and the stable column of
+    // ticket M4-58.
     let earth = SeaSurfaceParams::earth();
     assert_eq!(earth.air_sea_coupling_w_m2_k.to_bits(), 23.4_f64.to_bits());
     assert!(earth.has_mixed_layer() && earth.ekman_overturning && earth.thermocline);
@@ -187,6 +188,7 @@ fn the_parameters_of_the_mixed_layer() {
             ekman_overturning: false,
             thermocline: false,
             lateral_mixing_m2_s: 0.0,
+            stable_column: false,
             ..earth
         },
         single
@@ -1078,6 +1080,233 @@ fn a_frozen_sub_step_of_two_layers_with_a_warm_deep_water_is_its_whole_sub_step(
         &around_the_cold,
     );
     assert!(seas > 10 && iced > 10);
+}
+
+#[test]
+fn a_frozen_sub_step_of_two_layers_with_the_stable_column_is_its_whole_sub_step() {
+    // Ticket M4-58: `a_frozen_sub_step_of_two_layers_with_a_warm_deep_water_
+    // is_its_whole_sub_step` with the stable column: the deep water at 285 K
+    // is warmer than the seas under full ice and than many open polar seas,
+    // whose water then rises at their own temperature in the frozen
+    // sub-step's Newton iteration as in the whole sub-step's (the frozen
+    // seas' own states, and the other cells' at their ends in the return).
+    // Month 3 from the warm start, every ocean cell below T_m and its ocean
+    // neighbours, within `FROZEN_STEP_BOUND_K`, with at least ten seas under
+    // full ice and some open upwelling seas colder than the deep water.
+    let params = PlanetParams::earth();
+    let world = world_of(&params, 2_000);
+    let sea = SeaSurfaceParams {
+        ekman_overturning: true,
+        stable_column: true,
+        ..mixed()
+    };
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let temperature = monthly_temperature(&params, &world.grid, heights, world.sea_level_m);
+    let t_d = 285.0;
+    let model = sea_model_deep(
+        &params,
+        &world.grid,
+        (heights, world.sea_level_m),
+        &temperature,
+        &sea,
+        t_d,
+    );
+    let insolation = monthly_insolation(&params, &world.grid);
+    let p = *model.balance().params();
+    let t_fz = sea.freezing_temperature_k;
+    let n = model.len();
+    let ocean = model.balance().ocean().to_vec();
+    let month = 3;
+    let mut state = model.warm_start(&insolation);
+    for (k, q) in insolation.iter().enumerate().take(month) {
+        model.month(k, &mut state, q);
+    }
+    let mut whole = state.clone();
+    let budget = model.substep(month, &mut whole, &insolation[month]);
+    assert!(budget.settled && budget.solve.converged());
+    let cold: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && state[i] < p.melting_temperature_k)
+        .collect();
+    let around_the_cold: Vec<bool> = (0..n)
+        .map(|i| {
+            ocean[i]
+                && (cold[i]
+                    || world
+                        .grid
+                        .neighbors(i as u32)
+                        .iter()
+                        .any(|&j| cold[j as usize]))
+        })
+        .collect();
+    let divergence = &model
+        .overturning
+        .as_ref()
+        .expect("the overturning")
+        .divergence[month];
+    let capped_open = (0..n)
+        .filter(|&i| {
+            around_the_cold[i] && divergence[i] > 0.0 && whole[i] >= t_fz && whole[i] < t_d
+        })
+        .count();
+    let [seas, iced, ..] = check_frozen_substep(
+        &model,
+        &insolation,
+        month,
+        (&state, &whole),
+        &around_the_cold,
+    );
+    println!("{capped_open} open upwelling seas colder than the deep water");
+    assert!(seas > 10 && iced > 10 && capped_open > 0);
+}
+
+#[test]
+fn a_frozen_sub_step_of_two_layers_with_capped_thermocline_water_is_its_whole_sub_step() {
+    // Ticket M4-58 (review): the stage's sea surface (the thermocline and the
+    // stable column) with the thermocline's water at 330 K, warmer than every
+    // equatorial sea, so that the equatorial upwelling cells rise at their
+    // own temperature and their reference heat `r_i > 0` leaves their rows
+    // and the deep ocean's constant: Earth's world on 2,000 cells, month 3
+    // from the warm start, the frozen sub-step within `FROZEN_STEP_BOUND_K`
+    // of the whole sub-step, first with every ocean cell below T_m and its
+    // ocean neighbours as the frozen seas (the capped cells among the other
+    // cells, whose dropped heat the return takes at their ends), then with
+    // the capped cells among the frozen seas too (their own masks in the
+    // iteration): 28 capped cells outside the frozen seas, measured within
+    // 3.7 × 10⁻⁷ K. A mutant that keeps the other cells' dropped heat in the
+    // deep ocean's constant is 0.25 K off in the first, one that keeps the
+    // frozen seas' own in their rows 2.35 K off in the second.
+    let params = PlanetParams::earth();
+    let world = world_of(&params, 2_000);
+    let sea = SeaSurfaceParams::earth();
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let temperature = monthly_temperature(&params, &world.grid, heights, world.sea_level_m);
+    let t_fz = sea.freezing_temperature_k;
+    let model = sea_model_waters(
+        &params,
+        &world.grid,
+        (heights, world.sea_level_m),
+        &temperature,
+        &sea,
+        (t_fz, 330.0),
+    );
+    let insolation = monthly_insolation(&params, &world.grid);
+    let p = *model.balance().params();
+    let n = model.len();
+    let ocean = model.balance().ocean().to_vec();
+    let month = 3;
+    let mut state = model.warm_start(&insolation);
+    for (k, q) in insolation.iter().enumerate().take(month) {
+        model.month(k, &mut state, q);
+    }
+    let mut whole = state.clone();
+    let budget = model.substep(month, &mut whole, &insolation[month]);
+    assert!(budget.settled && budget.solve.converged());
+    let cold: Vec<bool> = (0..n)
+        .map(|i| ocean[i] && state[i] < p.melting_temperature_k)
+        .collect();
+    let around_the_cold: Vec<bool> = (0..n)
+        .map(|i| {
+            ocean[i]
+                && (cold[i]
+                    || world
+                        .grid
+                        .neighbors(i as u32)
+                        .iter()
+                        .any(|&j| cold[j as usize]))
+        })
+        .collect();
+    let overturning = model.overturning.as_ref().expect("the overturning");
+    let reference = overturning.reference.as_ref().expect("the thermocline");
+    let capped: Vec<bool> = (0..n)
+        .map(|i| {
+            ocean[i]
+                && overturning.divergence[month][i] > 0.0
+                && whole[i] >= t_fz
+                && whole[i] < model.deep_water_k() + reference.excess_k[i]
+                && reference.months[month][i] > 0.0
+        })
+        .collect();
+    let outside = (0..n).filter(|&i| capped[i] && !around_the_cold[i]).count();
+    println!("{outside} capped cells with a reference heat among the other cells");
+    let [seas, iced, ..] = check_frozen_substep(
+        &model,
+        &insolation,
+        month,
+        (&state, &whole),
+        &around_the_cold,
+    );
+    assert!(seas > 10 && iced > 10 && outside > 10);
+    let with_capped: Vec<bool> = (0..n).map(|i| around_the_cold[i] || capped[i]).collect();
+    let [more, ..] =
+        check_frozen_substep(&model, &insolation, month, (&state, &whole), &with_capped);
+    assert_eq!(more, seas + outside);
+    // Review round 2 of the ticket, as the single layer's test: a guess
+    // that lifts the capped frozen seas' surfaces 1 K above `T_ref,i`, and a
+    // start at which the capped other cells away from the frozen seas lie
+    // 1 K above `T_ref,i` (their surfaces), each within
+    // `FROZEN_STEP_BOUND_K` of the whole sub-step, the first in at least two
+    // iterations.
+    let next_to = |i: usize, set: &[bool]| {
+        world
+            .grid
+            .neighbors(i as u32)
+            .iter()
+            .any(|&j| set[j as usize])
+    };
+    let lifted = |i: usize| model.deep_water_k() + reference.excess_k[i] + 1.0;
+    let far: Vec<bool> = (0..n)
+        .map(|i| capped[i] && !around_the_cold[i] && !next_to(i, &around_the_cold))
+        .collect();
+    let mut lifted_start = state.clone();
+    for i in (0..n).filter(|&i| far[i]) {
+        lifted_start[i] = lifted(i);
+    }
+    let far = far.iter().filter(|&&f| f).count();
+    for (mask, around_start, lift_guess) in [
+        (&with_capped, &state, true),
+        (&around_the_cold, &lifted_start, false),
+    ] {
+        let nodes = <SeaSurfaceModel as FrozenSeasons>::frozen_nodes(&model, mask);
+        let frozen = FrozenSeas::new(&nodes);
+        let hierarchy = SeaSurfaceModel::frozen_hierarchy(&model, &frozen);
+        let expected = gather(&frozen, &whole);
+        let guess: Vec<f64> = frozen
+            .cells()
+            .iter()
+            .map(|&k| {
+                if k < n && capped[k] {
+                    lifted(k)
+                } else {
+                    whole[k]
+                }
+            })
+            .collect();
+        let mut values = gather(&frozen, &state);
+        let (iterations, settled) = model.frozen_substep(
+            &frozen,
+            (&hierarchy, &mut None),
+            FrozenStep {
+                month,
+                insolation_w_m2: &insolation[month],
+                around_k: (around_start, &whole),
+                guess: lift_guess.then_some(guess.as_slice()),
+            },
+            &mut values,
+        );
+        let difference = largest_difference_k(&values, &expected);
+        println!(
+            "{}: {iterations} Newton iterations, settled {settled}, {difference:.2e} K from the \
+             whole sub-step",
+            if lift_guess {
+                "the capped frozen seas guessed above T_ref".to_string()
+            } else {
+                format!("{far} capped other cells above T_ref at the start")
+            }
+        );
+        assert!(settled && (!lift_guess || iterations >= 2));
+        assert!(difference <= FROZEN_STEP_BOUND_K, "{difference:e}");
+    }
+    assert!(far > 10, "{far}");
 }
 
 #[test]

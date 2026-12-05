@@ -639,6 +639,15 @@
 //! 100 years (the bounds planets in 1,384, 1,328 and 1,332 years summed),
 //! nor are 3 of corners 112–127 at seeds 1 to 10 and 11 of the 864 off the
 //! box (corner 48 at obliquity 0°; none before), accepted by the owner.
+//! The stable column of the sea surface (ticket M4-58; [`super::sea_surface`],
+//! "The stable column"), whose upwelled water no longer warms the colder
+//! seas of the hot water worlds, settles corner 114 at seeds 2 and 3 on
+//! 1,000 cells but not corner 112 at seed 1 (the bounds planets in 1,427,
+//! 1,312 and 1,292 years summed), 3 of corners 112–127 at seeds 1 to 10 are
+//! not periodic after 100 years (corner 112 at seeds 1 and 8, corner 114 at
+//! seed 8) and the same 11 of the 864; on 10,000 cells 4 of the 18 loops of
+//! corners 112–114 at seeds 1 to 6 are not (corner 114 at seeds 1, 4 and 6,
+//! corner 113 at seed 5), accepted by the owner (follow-up M4-59).
 //! Earth's loop settles in 26 years on 40,000 cells, accelerated from year
 //! 22, and in 24 on 10,000, never relaxed.
 //! Off the bounds tests' box (ticket M4-38's scan of 864 planets, 1,000

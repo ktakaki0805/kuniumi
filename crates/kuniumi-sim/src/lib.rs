@@ -776,6 +776,16 @@ mod tests {
     /// 2 and 3; 4 before), and off the box 11 of the 864 planets of ticket
     /// M4-38's scan (corner 48 at obliquity 0°; none before; none of them
     /// after 300 years either), accepted by the owner.
+    ///
+    /// The stable column of the sea surface (ticket M4-58, the owner's
+    /// choice) keeps this list empty and empties the sea surface's: in the
+    /// same scan (the ticket's prototype and the stage the same line for
+    /// line) every energy balance settles, the coupled loops in 1,427,
+    /// 1,312 and 1,292 years summed, all but corner 112 at seed 1 (1.74 K in
+    /// its 100th year), corner 114 at seed 3 in 69, Earth's in 16, 15 and 19;
+    /// of corners 112–127 at seeds 1 to 10 three loops are not periodic after
+    /// 100 years (corner 112 at seeds 1 and 8, corner 114 at seed 8), and off
+    /// the box the same 11 of the 864 planets as before.
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's
@@ -816,15 +826,20 @@ mod tests {
     /// M4-15).
     ///
     /// Corner 114 (1,500 km, the largest gravity, 8-hour days, a 90-day
-    /// year, 2,500 W/m², the most water, 10 bar) since the lateral mixing of
-    /// ticket M4-54 (the owner's decision): its loop, one of the water
-    /// worlds of 10 bar, 8-hour days and a 90-day year that stay chaotic on
-    /// these 1,000 cells (their subtropical fronts one cell wide, which the
-    /// mixing widens on 10,000 cells but not here), changes by 0.060 K in its
-    /// 100th year at seed 3 (it settled in exactly 100 before the mixing),
-    /// while every other model of the planet settles; on 10,000 cells it
-    /// settles in 64 years (not before the mixing; the ticket's scan).
-    const UNSETTLED_SEA_SURFACE: [u32; 1] = [114];
+    /// year, 2,500 W/m², the most water, 10 bar) from the lateral mixing of
+    /// ticket M4-54 (the owner's decision) until the stable column of ticket
+    /// M4-58: its loop, one of the water worlds of 10 bar, 8-hour days and a
+    /// 90-day year that stay chaotic on these 1,000 cells (their subtropical
+    /// fronts one cell wide, which the mixing widens on 10,000 cells but not
+    /// here), changed by 0.060 K in its 100th year at seed 3 (it settled in
+    /// exactly 100 before the mixing), while every other model of the planet
+    /// settled; on 10,000 cells it settled in 64 years. With the stable
+    /// column, whose upwelled water no longer warms its colder equatorial
+    /// sea, it settles in 69 years at seed 3 and the list is empty again
+    /// (the ticket's scan of the 135 planets at seeds 1 to 3: corner 112 at
+    /// seed 1 the one loop not periodic after 100 years, 1.74 K in its last
+    /// year; `main` had two, corner 114 at seeds 2 and 3).
+    const UNSETTLED_SEA_SURFACE: [u32; 0] = [];
 
     /// The corners whose moisture is not periodic after its years (20 since
     /// ticket M4-23, 10 before): none since its periodic state starts from no

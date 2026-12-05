@@ -253,6 +253,10 @@ pub(super) struct Reference {
     pub(super) mean: Vec<f64>,
     /// The annual means summed over the cells in index order.
     pub(super) mean_sum: f64,
+    /// `T_ref,i − T_d` of each cell (K), whose sum with `T_d` the stable
+    /// column compares with the mixed layer (the parent module's
+    /// documentation, "The stable column"; ticket M4-58).
+    pub(super) excess_k: Vec<f64>,
 }
 
 impl Overturning {
@@ -356,6 +360,7 @@ impl Overturning {
             sums,
             mean,
             mean_sum,
+            excess_k: excess_k.to_vec(),
         });
     }
 }

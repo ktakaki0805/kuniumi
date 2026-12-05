@@ -9,7 +9,9 @@
 //! follows the zonal stress along the equator (below, "The thermocline";
 //! ticket M4-41), the Climate stage's since ticket M4-52, and whose mixed
 //! layer mixes laterally with its neighbours (below, "The lateral mixing";
-//! ticket M4-54), the Climate stage's since that ticket.
+//! ticket M4-54), the Climate stage's since that ticket, and whose upwelled
+//! water is never warmer than the mixed layer it rises into (below, "The
+//! stable column"; ticket M4-58), the Climate stage's since that ticket.
 //!
 //! The design asks that the currents move heat ("海流で熱を移流") and that
 //! coastal upwelling on the eastern shores of the oceans cool the sea
@@ -160,7 +162,9 @@
 //!
 //! Under sea ice (ticket M4-11) the step is Newton's method on the pieces
 //! of the enthalpy, as the energy balance's ([`super::energy_balance`],
-//! "Time stepping"), and on whether each cell's water is at `T_fz`: each
+//! "Time stepping"), and on whether each cell's water is at `T_fz` (with the
+//! stable column also on whether each upwelling cell's water rises at its
+//! own temperature, below, "The stable column"; ticket M4-58): each
 //! iteration takes the slope `c_i` of the piece of the iterate for `C_i`
 //! (the storage term on the right as the energy balance forms it) and the
 //! cells colder than `T_fz` with their water at `T_fz`, which takes their
@@ -729,7 +733,10 @@
 //! M4-05 keeps `T_fz` whatever it is given. Where some ocean cell's year is
 //! on average below `T_fz`, as on Earth (the coldest annual mean of the
 //! coupled loop on 40,000 cells 244–257 K), `T_d` is `T_fz` and the model
-//! is the one before, bit for bit.
+//! is the one before, bit for bit. With the stable column (below, "The
+//! stable column"; ticket M4-58) the upwelled water is never warmer than
+//! the mixed layer: a frozen cell no longer takes that heat, nor a winter
+//! sea colder than `T_d` (the long winters of slow orbits) the deep water's.
 //!
 //! The annual mean, not the coldest month from which deep water forms in
 //! winter: with the coldest monthly mean (M4-40's variant) `T_d` follows the
@@ -807,7 +814,8 @@
 //!   reaches).
 //! - **The water**: each cell's upwelled water is
 //!   `θ_i − κ_i (θ_i − T_ref,i)` with `κ_i = κ + g_i (κ(h_i) − κ)` and
-//!   `T_ref,i = T_d + g_i (T_th − T_d)`: in the equatorial band the
+//!   `T_ref,i = T_d + g_i (T_th − T_d)` (with the stable column at most
+//!   `θ_i`, below, "The stable column"; ticket M4-58): in the equatorial band the
 //!   thermocline's water `T_th` bounds the cooling of strong upwelling,
 //!   elsewhere the deep water's law above. `T_th = T_d + λ (T_w − T_d)`
 //!   ([`thermocline_water_temperature_k`]), `T_w` the warmest annual-mean
@@ -868,6 +876,89 @@
 //! 1.45, 1.49 and 1.42 PW southwards at 10°, 15° and 20° S (M4-36's bound of 1.3 PW
 //! lowered to 1.2 PW, the owner's decision in ticket M4-52; observed about
 //! 1.5–2 PW); on 10,000 cells 20 years, +0.67 K (24.15 and 23.48 °C).
+//!
+//! # The stable column
+//!
+//! (Ticket M4-58, the owner's choice among the laws measured in its
+//! refinement; [`SeaSurfaceParams::stable_column`], in the Climate stage's
+//! [`SeaSurfaceParams::earth`] since that ticket.) The upwelled water of
+//! "The deep water" and "The thermocline" above, `θ_i − κ_i (θ_i −
+//! T_ref,i)`, is warmer than the mixed layer it rises into wherever `θ_i <
+//! T_ref,i`: the thermocline's water `T_th`, made of the warmest water of
+//! the energy balance's state that starts the coupled loop, can lie above an
+//! equator that the overturning has cooled, the deep water `T_d`, the
+//! coldest annual mean, above the winter seas of slow orbits, and either
+//! above the water at `T_fz` under the ice. A stably stratified column holds
+//! no water under its mixed layer warmer than it, so with the option each
+//! upwelling cell's water rises from
+//!
+//! ```text
+//! T*_i = min(T_ref,i, θ_i),   T_sub,i = θ_i − κ_i (θ_i − T*_i)
+//! ```
+//!
+//! never warmer than the mixed layer: where `θ_i < T_ref,i` it rises at the
+//! mixed layer's own temperature and takes nothing from the cell, under full
+//! ice at `T_fz` (a frozen cell no longer takes the heat `c_i (T_d − T_fz)`
+//! of a warm deep water). The cell's term `u_i (θ_i − T*_i) = u_i max(θ_i −
+//! T_ref,i, 0)` is piecewise linear and convex in `θ_i`, as the water at
+//! `T_fz` under ice, and joins the masks of Newton's method in every
+//! sub-step (above, "Time stepping"): each iteration takes from its iterate
+//! whether each upwelling cell's water lies strictly below `T_ref,i`, and
+//! there the cell's coupling is `−δ_i` (`u_i` leaves its diagonal) and its
+//! reference heat `u_i (T_ref,i − T_d)` leaves its row's constant and the
+//! deep ocean's; the iteration stops when no cell changes its piece, the
+//! state of its water or its upwelled water. The months' sub-steps of both
+//! layers take it, and so do the frozen sub-steps of the partial years (the
+//! frozen seas' own states in their iteration, the other cells' at their
+//! ends in the return of their upwelled heat), whose solution stays the
+//! whole sub-step's on the frozen seas; the budgets and the ocean's heat
+//! convergence take it (the latter at the monthly means, with a kink at
+//! `T_ref,i` as at `T_fz`). The warm start, the balance step and the partial
+//! years' answer do not: their annual operator `B a + D L + q + ū`
+//! approximates the year's map and does not move the fixed point, and the
+//! warm start's annual state has no water under ice (with the law there
+//! too, a dry planet off the box, corner 16 at seed 8, obliquity 0°, e =
+//! 0.0167, wandered by up to 160 K a year instead of settling in 72 years;
+//! the ticket's prototype). A model whose upwelled water is nowhere warmer
+//! than its mixed layer is the model without the option, bit for bit.
+//!
+//! **Measured** (ticket M4-58, the stage's coupled loop; the scans of the
+//! ticket's prototype and of the stage the same line for line; 1,000 cells
+//! but where said). The warming the law removes, before it, in the last year's
+//! sub-steps: on 167 of the bounds tests' 405 planets at seeds 1 to 3, by
+//! the thermocline's water on 100 (at most 2.52 × 10¹⁵ W against 2.97 ×
+//! 10¹⁵ W of cooling, corner 114 at seed 3; on corner 90 at seed 3 more than
+//! the whole upwelling cooled) and by the deep water on 161 (orbit 1,
+//! obliquity 90°, e = 0.99, 10 bar: 1.45 × 10¹⁵ W, 42 % of the upwelled
+//! volume below `T_d`; corners 124 and 126, a 10-year orbit: 43–44 %); off
+//! the box on 487 of ticket M4-38's 864, more than the whole upwelling
+//! cooled on 139; Earth on 40,000 cells 1.1 TW against 2.75 PW of cooling,
+//! none on 10,000 and 1,000 cells. With the law: none in any sub-step of any
+//! last year; Newton's iterations a sub-step of the loops' last years on
+//! average 1.002, 1.008 and 1.000 over the bounds planets, corners 112–127
+//! and the 864 (1.001, 1.000 and 1.000 before), 1.02 and 1.03 over the hot
+//! water worlds on 10,000 cells at seeds 1 to 3 and 4 to 6 (1.01 and 1.00),
+//! at most 1.40 in a run (1.04), Earth's 1.08 on 40,000 cells as before. The
+//! climates move where the warming was: orbit 0 at seed 4, 90°, e = 0.6,
+//! 9.1 K RMS over its ocean, its equatorial basins, the planet's coolest
+//! water, up to 37 K colder and the rest up to 8 K warmer (the deep ocean
+//! returns the heat by area); corner 122 at seed 3 0.56 K RMS, its western
+//! equator up to 2.9 K colder; orbit 1 at seed 3 0.29 K RMS, its winter seas
+//! up to 1.65 K colder; the small seas of the dry corner 19 (90°, e = 0.6)
+//! up to 18.5 K colder; the global means within 0.2 K. Earth's calibration
+//! world moves by 0.001 K (288.136 K), its `P₂` by 0.003 K (−27.531 K) and
+//! its warm pool by under 0.01 K (29.72 and 24.00 °C); its 10,000 cells by
+//! at most 4 × 10⁻¹² K (Newton's path), its 1,000 cells at seeds 1 to 3 not
+//! at all. The loops: on the bounds planets one not periodic after 100
+//! years (corner 112 at seed 1; before, corner 114 at seeds 2 and 3), 4,031
+//! years summed (4,044); corners 112–127 at seeds 1 to 10 three (three),
+//! 3,341 years (3,266); the 864 the same 11, 13,960 years (13,956). On
+//! 10,000 cells the hot water worlds of 10 bar and 8-hour days, whose
+//! thermocline's water warmed their equator more than their upwelling
+//! cooled it, mostly settle in fewer years, but 4 of the 18 loops of
+//! corners 112–114 at seeds 1 to 6 are not periodic after 100 years (none
+//! before; corner 114 at seed 1 settles in 204 when run on; below,
+//! "Limitations").
 //!
 //! # The friction of the grid
 //!
@@ -1492,31 +1583,22 @@
 //!   the 381 planets with an equatorial ocean above the surface somewhere,
 //!   and from 0 to 1,000 m with them (the linear depth −1,523 to +2,479 m;
 //!   Earth's world of seed 3 on those cells at the surface on 2 cells, its
-//!   linear depth −7.9 m). Where the mixed layer is colder than `T_ref,i`
-//!   the upwelled water warms it, which a stably stratified column would
-//!   not hold (follow-up M4-58): in that scan with the bounds, on 169 of the
-//!   405 planets, by the thermocline's water (`T_ref,i` above both the
-//!   mixed layer and `T_d`) on 104, at most 2.5 × 10¹⁵ W against
-//!   3.2 × 10¹⁵ W of cooling (corner 112 at seed 2) and nearly as much as
-//!   the cooling on corners 88 and 90 at seed 3 (1.6 and 1.9 × 10¹⁴ W); by
-//!   the deep water elsewhere, whose `T_d` is the coldest annual mean (above,
-//!   "The deep water"), in the long winters of a 10-year orbit (corners 124
-//!   and 126, 10 bar: 42–43 % of the upwelled volume below `T_d`, up to
-//!   8.6 × 10¹⁴ W of warming; on corner 122 13 %, its warming mostly the
-//!   thermocline's, `T_th` 409 K over `T_d` 392 K). Off the box (ticket M4-38's 864
-//!   planets) the thermocline's water warms more than the whole upwelling
-//!   cools on 135 planets, the small seas of dry worlds (corner 19 at seed 3,
-//!   obliquity 90°, e = 0.6: 5.3 × 10¹⁴ against 3.7 × 10¹³ W) and orbit 0 at
-//!   obliquity 90°, e = 0.6 (seed 4: 3.3 × 10¹⁵ against 2.3 × 10¹⁵ W), whose
-//!   `T_w` of the energy balance's state lies far above their coupled
-//!   equator. On the calibration world 1.16 % of the upwelled volume,
-//!   2.3 TW against 2.65 PW of cooling (1.3 %, about 3 TW, in the review of
-//!   ticket M4-41); none on Earth's 10,000 and 1,000 cells. Every value
-//!   stays finite. Bounded by the year before's monthly mean of the mixed
-//!   layer (the scratch prototype of ticket M4-53), the thermocline's
-//!   warming fell to 10¹¹ W and Earth's calibration moved by 0.005 K, but
-//!   the coupled loops took 3 to 15 % more years and several did not
-//!   settle. The thermocline is one
+//!   linear depth −7.9 m). Where the mixed layer was colder than `T_ref,i`
+//!   the upwelled water warmed it, which a stably stratified column would
+//!   not hold: in that scan on 169 of the 405 planets, the thermocline's
+//!   water on 104 (up to 2.5 × 10¹⁵ W against 3.2 × 10¹⁵ W of cooling) and
+//!   the deep water in the long winters of a 10-year orbit (42–43 % of the
+//!   upwelled volume on corners 124 and 126), off the box more than the
+//!   whole upwelling cooled on 135 of the 864, on the calibration world
+//!   2.3 TW against 2.65 PW. The stable column of ticket M4-58 (above, "The
+//!   stable column") removes it; with it, on 10,000 cells, 4 of the 18 loops
+//!   of the hot water worlds of 10 bar and 8-hour days (corners 112–114 at
+//!   seeds 1 to 6), which the lateral mixing had settled, are not periodic
+//!   after 100 years (corner 113 at seed 5, corner 114 at seeds 1, 4 and 6;
+//!   0.02 to 2.5 K in their last year), accepted by the owner (follow-up
+//!   M4-59): the law takes a large term out of their balance (their
+//!   thermocline's water had warmed their equator more than their whole
+//!   upwelling cooled it). The thermocline is one
 //!   reduced-gravity layer in a band of the Rossby radius: no off-equatorial
 //!   Sverdrup depth, no seasonal adjustment (the annual stress), no Kelvin or
 //!   Rossby waves, and `T_th` one temperature for the planet.
@@ -1646,6 +1728,16 @@ pub struct SeaSurfaceParams {
     /// [`earth`](Self::earth), the Climate stage's; 0, none, in
     /// [`single_layer`](Self::single_layer).
     pub lateral_mixing_m2_s: f64,
+    /// Whether the water that the Ekman overturning brings up is never
+    /// warmer than the mixed layer it rises into, as a stably stratified
+    /// column would hold (module documentation, "The stable column"; ticket
+    /// M4-58): each upwelling cell's water rises from `min(T_ref,i, θ_i)`
+    /// instead of `T_ref,i` (the deep water's `T_d`, or the thermocline's
+    /// `T_ref,i`). True in [`earth`](Self::earth), the Climate stage's since
+    /// ticket M4-58; false in [`single_layer`](Self::single_layer). Without
+    /// the overturning it changes nothing: the coastal upwelling's water,
+    /// `θ − κ (θ − T_fz)`, is never warmer than the mixed layer.
+    pub stable_column: bool,
 }
 
 impl SeaSurfaceParams {
@@ -1781,6 +1873,7 @@ impl SeaSurfaceParams {
             thermocline_sharpness_m: Self::THERMOCLINE_SHARPNESS_M,
             thermocline_water_fraction: Self::THERMOCLINE_WATER_FRACTION,
             lateral_mixing_m2_s: Self::LATERAL_MIXING_M2_S,
+            stable_column: true,
         }
     }
 
@@ -1799,6 +1892,7 @@ impl SeaSurfaceParams {
             ekman_overturning: false,
             thermocline: false,
             lateral_mixing_m2_s: 0.0,
+            stable_column: false,
             ..Self::earth()
         }
     }
@@ -2052,8 +2146,26 @@ pub struct SeaSurfaceBudget {
 struct IcedSystem {
     pieces: Vec<Piece>,
     frozen: Vec<bool>,
+    /// The water each cell's upwelling brings (module documentation, "The
+    /// stable column"; ticket M4-58), which sets its coupling.
+    upwelled: Vec<Upwelled>,
     decoupled: bool,
     multigrid: Multigrid,
+}
+
+/// The water that the Ekman overturning brings up into a cell in a
+/// sub-step (module documentation, "The stable column"; ticket M4-58): one
+/// of the masks of Newton's method, with the pieces of the enthalpy and the
+/// water under ice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Upwelled {
+    /// From `T_ref,i` (the deep water's `T_d`, or the thermocline's
+    /// `T_ref,i`): the law of "The deep water" and "The thermocline".
+    Reference,
+    /// At the mixed layer's own temperature `θ_i`, colder than `T_ref,i`,
+    /// with the stable column: the cell's coupling is `−δ_i` and its row
+    /// takes no reference heat.
+    Own,
 }
 
 /// The water that rises into the surface layer, as the model is built
@@ -2887,6 +2999,64 @@ impl SeaSurfaceModel {
         (excess > 0.0).then_some(excess)
     }
 
+    /// The water that the Ekman overturning brings up into cell `i` in
+    /// month `month` at its sea-level temperature `t_k` (K; module
+    /// documentation, "The stable column"; ticket M4-58): at the mixed
+    /// layer's own temperature where [`SeaSurfaceParams::stable_column`]
+    /// asks for it, the cell upwells (`δ_i > 0`) and its water `θ_i` is
+    /// colder than `T_ref,i = T_d + (T_ref,i − T_d)`, strictly, so that a
+    /// model whose upwelled water is nowhere warmer than its mixed layer is
+    /// the model without the stable column, bit for bit; from `T_ref,i`
+    /// otherwise. Under full ice `θ_i = T_fz`.
+    fn upwelled(&self, month: usize, i: usize, t_k: f64) -> Upwelled {
+        let Some(o) = self
+            .overturning
+            .as_ref()
+            .filter(|_| self.params.stable_column)
+        else {
+            return Upwelled::Reference;
+        };
+        // The divergences are finite (checked when the model is built).
+        if o.divergence[month][i] <= 0.0 {
+            return Upwelled::Reference;
+        }
+        let excess = o.reference.as_ref().map_or(0.0, |r| r.excess_k[i]);
+        if self.water_k(t_k) < self.deep_water_k + excess {
+            Upwelled::Own
+        } else {
+            Upwelled::Reference
+        }
+    }
+
+    /// The coupling of cell `i` in month `month` whose upwelled water is
+    /// `upwelled` (module documentation, "The stable column"): the month's
+    /// `c_i = u_i − δ_i`, or `−δ_i` where the water rises at the mixed
+    /// layer's own temperature (`u_i (θ_i − T*_i)` vanishes).
+    fn coupling_in(&self, month: usize, i: usize, upwelled: Upwelled) -> f64 {
+        match (upwelled, &self.overturning) {
+            (Upwelled::Own, Some(o)) => -o.divergence[month][i],
+            _ => self.upwelling_coupling[month][i],
+        }
+    }
+
+    /// The reference heat `r_i = u_i (T_ref,i − T_d)` of cell `i` in month
+    /// `month` that its upwelled water `upwelled` leaves out (module
+    /// documentation, "The stable column"): all of it where the water rises
+    /// at the mixed layer's own temperature, taken off the row's constant
+    /// ([`divergence_heat`](Self::divergence_heat), `δ_i T_d + r_i`) and the
+    /// deep ocean's ([`deep_heat`](Self::deep_heat)); 0 where it rises from
+    /// `T_ref,i`, so that both stay bit for bit.
+    fn dropped_heat(&self, month: usize, i: usize, upwelled: Upwelled) -> f64 {
+        match upwelled {
+            Upwelled::Reference => 0.0,
+            Upwelled::Own => self
+                .overturning
+                .as_ref()
+                .and_then(|o| o.reference.as_ref())
+                .map_or(0.0, |r| r.months[month][i]),
+        }
+    }
+
     /// `T_d`, the temperature of the deep water from which the upwelled
     /// water of the Ekman overturning rises (K; module documentation, "The
     /// deep water"; ticket M4-44): that of
@@ -3007,12 +3177,15 @@ impl SeaSurfaceModel {
     /// `s_i Σ_j [c_j (θ_j − T_d) − δ_j T_d]` (module documentation, "The
     /// Ekman overturning", with the deep water's `T_d`, "The deep water");
     /// and the lateral mixing's, `Σ_j e_ij (θ_j − θ_i)` ("The lateral
-    /// mixing"; ticket M4-54); times `R²`, averaged over the months. It is 0 on
-    /// land and sums to 0 over the planet up to rounding.
+    /// mixing"; ticket M4-54); times `R²`, averaged over the months; with the
+    /// stable column each cell's coupling and reference heat those of its
+    /// upwelled water at the month's mean ("The stable column"; ticket
+    /// M4-58). It is 0 on land and sums to 0 over the planet up to rounding.
     /// [`northward_heat_transport_w`] gives the northward transport it
     /// implies. For a month's transports it is linear in `θ`, so at the
     /// monthly means it is the mean over the month's sub-steps but for the
-    /// ends of the trapezoidal mean and the kink of `θ` at `T_fz`.
+    /// ends of the trapezoidal mean, the kink of `θ` at `T_fz` and, with the
+    /// stable column, that of the upwelled water at `T_ref,i`.
     ///
     /// # Panics
     ///
@@ -3028,21 +3201,34 @@ impl SeaSurfaceModel {
         for (month, temperature_k) in months_k.iter().enumerate() {
             let water: Vec<f64> = temperature_k.iter().map(|&t| self.water_k(t)).collect();
             let advection = self.month_advection(month);
-            let c = &self.upwelling_coupling[month];
+            // With the stable column, the water each cell's upwelling brings
+            // at the month's mean (module documentation, "The stable
+            // column"), and the couplings it gives.
+            let upwelled: Vec<Upwelled> = (0..n)
+                .map(|i| self.upwelled(month, i, temperature_k[i]))
+                .collect();
+            let c: Vec<f64> = (0..n)
+                .map(|i| self.coupling_in(month, i, upwelled[i]))
+                .collect();
             let divergence = self.overturning.as_ref().map(|o| &o.divergence[month]);
             let delta = |i: usize| divergence.map_or(0.0, |d| d[i]);
             // With the thermocline, the upwelled water's heat beyond `T_d`
-            // (module documentation, "The thermocline").
-            let reference = self
+            // (module documentation, "The thermocline"), of the cells whose
+            // water rises from `T_ref,i`.
+            let months = self
                 .overturning
                 .as_ref()
                 .and_then(|o| o.reference.as_ref())
                 .map(|r| &r.months[month]);
+            let reference = |i: usize| match (months, upwelled[i]) {
+                (Some(r), Upwelled::Reference) => Some(r[i]),
+                _ => None,
+            };
             let mut deep = 0.0;
             for i in 0..n {
-                deep += match reference {
+                deep += match reference(i) {
                     None => c[i] * (water[i] - t_d) - delta(i) * t_d,
-                    Some(r) => c[i] * (water[i] - t_d) - delta(i) * t_d - r[i],
+                    Some(r) => c[i] * (water[i] - t_d) - delta(i) * t_d - r,
                 };
             }
             for (i, total) in convergence_w.iter_mut().enumerate() {
@@ -3059,11 +3245,9 @@ impl SeaSurfaceModel {
                         x -= self.exchange[k] * (water[i] - water[self.neighbors[k] as usize]);
                     }
                 }
-                x += match reference {
+                x += match reference(i) {
                     None => delta(i) * t_d - c[i] * (water[i] - t_d) + self.share[i] * deep,
-                    Some(r) => {
-                        delta(i) * t_d - c[i] * (water[i] - t_d) + r[i] + self.share[i] * deep
-                    }
+                    Some(r) => delta(i) * t_d - c[i] * (water[i] - t_d) + r + self.share[i] * deep,
                 };
                 *total += x * r2;
             }
@@ -3414,13 +3598,24 @@ impl SeaSurfaceModel {
         let mut pieces = start.clone();
         let mut frozen = Vec::with_capacity(n);
         frozen_into(&before, &mut frozen);
+        // The water each cell's upwelling brings (module documentation, "The
+        // stable column").
+        let upwelled_into = |t: &[f64], out: &mut Vec<Upwelled>| {
+            out.clear();
+            out.extend((0..n).map(|i| self.upwelled(month, i, t[i])));
+        };
+        let mut upwelled = Vec::with_capacity(n);
+        upwelled_into(&before, &mut upwelled);
         let (mut next_pieces, mut next_frozen) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        let mut next_upwelled = Vec::with_capacity(n);
         if let Some(guess) = guess {
             balance.pieces_into(guess, &mut next_pieces);
             frozen_into(guess, &mut next_frozen);
-            if next_pieces != pieces || next_frozen != frozen {
+            upwelled_into(guess, &mut next_upwelled);
+            if next_pieces != pieces || next_frozen != frozen || next_upwelled != upwelled {
                 core::mem::swap(&mut pieces, &mut next_pieces);
                 core::mem::swap(&mut frozen, &mut next_frozen);
+                core::mem::swap(&mut upwelled, &mut next_upwelled);
                 temperature_k.copy_from_slice(guess);
             }
         }
@@ -3434,10 +3629,19 @@ impl SeaSurfaceModel {
         let (solve, settled) = loop {
             iterations += 1;
             let any_frozen = frozen.iter().any(|&f| f);
-            let plain =
-                factors.is_none() && !any_frozen && pieces.iter().all(|&q| q == Piece::Open);
+            let plain = factors.is_none()
+                && !any_frozen
+                && pieces.iter().all(|&q| q == Piece::Open)
+                && upwelled.iter().all(|&w| w == Upwelled::Reference);
+            // The reference heat the water rising at its own temperature
+            // leaves out of the deep ocean's constant.
+            let mut dropped = 0.0;
             for i in 0..n {
-                couplings[i] = if frozen[i] { 0.0 } else { u[i] };
+                couplings[i] = if frozen[i] {
+                    0.0
+                } else {
+                    self.coupling_in(month, i, upwelled[i])
+                };
                 let c = balance.capacity_in(i, pieces[i]);
                 let stored = balance.storage_term(
                     i,
@@ -3451,16 +3655,19 @@ impl SeaSurfaceModel {
                     rhs[i] += self.frozen_inflow(month, i, &frozen);
                 }
                 if let Some(heat) = self.divergence_heat(Some(month), i) {
-                    rhs[i] += heat;
+                    let r = self.dropped_heat(month, i, upwelled[i]);
+                    rhs[i] += heat - r;
+                    dropped += r;
                 }
             }
-            deep = self.deep_heat(Some(month));
+            deep = self.deep_heat(Some(month)).map(|d| d - dropped);
             if let (Some(excess), true) = (warm, any_frozen) {
                 let mut brought = 0.0;
                 for i in 0..n {
                     if frozen[i] {
-                        rhs[i] += u[i] * excess;
-                        brought += u[i] * excess;
+                        let c = self.coupling_in(month, i, upwelled[i]);
+                        rhs[i] += c * excess;
+                        brought += c * excess;
                     }
                 }
                 deep = deep.map(|d| d + brought);
@@ -3478,7 +3685,11 @@ impl SeaSurfaceModel {
             } else {
                 let decoupled = factors.is_some();
                 let same = |s: &IcedSystem| {
-                    !decoupled && !s.decoupled && s.pieces == pieces && s.frozen == frozen
+                    !decoupled
+                        && !s.decoupled
+                        && s.pieces == pieces
+                        && s.frozen == frozen
+                        && s.upwelled == upwelled
                 };
                 let mut own = None;
                 if !system.as_ref().is_some_and(same) {
@@ -3504,6 +3715,7 @@ impl SeaSurfaceModel {
                         *system = Some(IcedSystem {
                             pieces: pieces.clone(),
                             frozen: frozen.clone(),
+                            upwelled: upwelled.clone(),
                             decoupled,
                             multigrid: Multigrid::with_fallbacks(
                                 matrix,
@@ -3525,7 +3737,8 @@ impl SeaSurfaceModel {
             }
             balance.pieces_into(temperature_k, &mut next_pieces);
             frozen_into(temperature_k, &mut next_frozen);
-            if next_pieces == pieces && next_frozen == frozen {
+            upwelled_into(temperature_k, &mut next_upwelled);
+            if next_pieces == pieces && next_frozen == frozen && next_upwelled == upwelled {
                 break (solve, true);
             }
             if iterations >= ENTHALPY_ITERATIONS {
@@ -3533,6 +3746,7 @@ impl SeaSurfaceModel {
             }
             core::mem::swap(&mut pieces, &mut next_pieces);
             core::mem::swap(&mut frozen, &mut next_frozen);
+            core::mem::swap(&mut upwelled, &mut next_upwelled);
         };
         let (mut area, mut gained, mut emitted, mut stored, mut upwelled) =
             (0.0, 0.0, 0.0, 0.0, 0.0);
@@ -3709,17 +3923,28 @@ impl SeaSurfaceModel {
         let returns = self.returns_heat(u);
         let t_d = self.deep_water_k;
         let warm = self.warm_deep_water_k();
+        // The water each cell's upwelling brings (module documentation, "The
+        // stable column"): the other cells' at their ends, the frozen seas'
+        // of each iteration below.
+        let upwelled: Vec<Upwelled> = (0..n)
+            .map(|k| self.upwelled(month, k, around_end[k]))
+            .collect();
         let mut returned = 0.0;
+        // The other cells' reference heat their water leaves out of the deep
+        // ocean's constant.
+        let mut others_dropped = 0.0;
         if returns {
             for k in 0..n {
                 if frozen.local(k).is_none() {
-                    returned += u[k] * (self.water_k(around_end[k]) - t_d);
+                    returned += self.coupling_in(month, k, upwelled[k])
+                        * (self.water_k(around_end[k]) - t_d);
+                    others_dropped += self.dropped_heat(month, k, upwelled[k]);
                 }
             }
         }
         let share: Vec<f64> = cells.iter().map(|&i| self.share[i]).collect();
         // With the Ekman overturning, the deep ocean's constant `Σ δ T_d`.
-        let deep = self.deep_heat(Some(month));
+        let deep = self.deep_heat(Some(month)).map(|d| d - others_dropped);
         let piece_of = |l: usize, t: f64| {
             if ocean[cells[l]] {
                 p.ocean_piece(t)
@@ -3728,17 +3953,21 @@ impl SeaSurfaceModel {
             }
         };
         let iced_of = |l: usize, t: f64| ocean[cells[l]] && t < t_fz;
+        let upwelled_of = |l: usize, t: f64| self.upwelled(month, cells[l], t);
         let before = values.to_vec();
         let start: Vec<Piece> = (0..m).map(|l| piece_of(l, before[l])).collect();
         let mut pieces = start.clone();
         let mut iced: Vec<bool> = (0..m).map(|l| iced_of(l, before[l])).collect();
+        let mut own: Vec<Upwelled> = (0..m).map(|l| upwelled_of(l, before[l])).collect();
         if let Some(guess) = guess {
             assert_eq!(guess.len(), m, "one guess per frozen sea");
             let predicted: Vec<Piece> = (0..m).map(|l| piece_of(l, guess[l])).collect();
             let predicted_iced: Vec<bool> = (0..m).map(|l| iced_of(l, guess[l])).collect();
-            if predicted != pieces || predicted_iced != iced {
+            let predicted_own: Vec<Upwelled> = (0..m).map(|l| upwelled_of(l, guess[l])).collect();
+            if predicted != pieces || predicted_iced != iced || predicted_own != own {
                 pieces = predicted;
                 iced = predicted_iced;
+                own = predicted_own;
                 values.copy_from_slice(guess);
             }
         }
@@ -3751,13 +3980,18 @@ impl SeaSurfaceModel {
             // The heat a warm deep water brings to the seas under ice
             // (module documentation, "The deep water").
             let mut brought = 0.0;
+            // The frozen seas' reference heat their water leaves out.
+            let mut dropped = 0.0;
             for l in 0..m {
-                couplings[l] = if iced[l] { 0.0 } else { u[cells[l]] };
+                let c = self.coupling_in(month, cells[l], own[l]);
+                couplings[l] = if iced[l] { 0.0 } else { c };
                 coupled += couplings[l];
                 if let (Some(excess), true) = (warm, iced[l]) {
-                    brought += u[cells[l]] * excess;
+                    brought += c * excess;
                 }
+                dropped += self.dropped_heat(month, cells[l], own[l]);
             }
+            let deep = deep.map(|d| d - dropped);
             let mut diagonal = Vec::with_capacity(m);
             let mut rows = Vec::with_capacity(m);
             for (l, &i) in cells.iter().enumerate() {
@@ -3768,10 +4002,10 @@ impl SeaSurfaceModel {
                     + boundary[l]
                     + couplings[l] * t_d;
                 if let Some(heat) = self.divergence_heat(Some(month), i) {
-                    r += heat;
+                    r += heat - self.dropped_heat(month, i, own[l]);
                 }
                 if let (Some(excess), true) = (warm, iced[l]) {
-                    r += u[i] * excess;
+                    r += self.coupling_in(month, i, own[l]) * excess;
                 }
                 let mut diag = areas[i] * (c / dt + b) + couplings[l];
                 let mut row = Vec::with_capacity(first_edge[l + 1] - first_edge[l]);
@@ -3845,7 +4079,8 @@ impl SeaSurfaceModel {
             }
             let next: Vec<Piece> = (0..m).map(|l| piece_of(l, values[l])).collect();
             let next_iced: Vec<bool> = (0..m).map(|l| iced_of(l, values[l])).collect();
-            if next == pieces && next_iced == iced {
+            let next_own: Vec<Upwelled> = (0..m).map(|l| upwelled_of(l, values[l])).collect();
+            if next == pieces && next_iced == iced && next_own == own {
                 break true;
             }
             if iterations >= ENTHALPY_ITERATIONS {
@@ -3853,6 +4088,7 @@ impl SeaSurfaceModel {
             }
             pieces = next;
             iced = next_iced;
+            own = next_own;
         };
         debug_assert!(
             values.iter().all(|t| t.is_finite()),

@@ -224,7 +224,8 @@ fn earth_reaches_its_coupled_periodic_state() {
     // and the thermocline of ticket M4-52: 25 and 20 years, relaxed from
     // years 20 and 14. Since the lateral mixing of ticket M4-54: 26 and 24
     // years, the 40,000-cell loop relaxed from year 22, the 10,000-cell loop
-    // never. Since ticket M4-47 (the owner's decision) within 30
+    // never; the same since the stable column of ticket M4-58. Since ticket
+    // M4-47 (the owner's decision) within 30
     // years again, the goal of that ticket, on both runs in release builds
     // (the 10,000-cell run is the shared one that
     // `earth_s_loop_is_accelerated_from_its_stall` takes too; in debug
@@ -493,7 +494,10 @@ fn earth_is_calibrated_with_its_coupled_climate() {
     // ticket M4-54, with `A` and `D` unchanged (the owner's decision):
     // 288.135 K, −27.534 K, 4.70 K, 1.097 m/yr, 23.8 kg/m²; on 10,000 cells
     // 288.357 K and −25.010 K against 288.332 K and −26.182 K,
-    // 0.908 m/yr, 22.3 kg/m².
+    // 0.908 m/yr, 22.3 kg/m². Since the stable column of ticket M4-58, `A`
+    // and `D` unchanged: 288.136 K, −27.531 K, 4.70 K, 1.097 m/yr,
+    // 23.8 kg/m²; on 10,000 cells the same to every digit printed (its
+    // states within 4 × 10⁻¹² K).
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();
@@ -1646,7 +1650,12 @@ fn golden_fingerprint_of_the_coupled_mixed_layer() {
 /// Recorded again in ticket M4-54 (the lateral mixing of the sea surface's
 /// mixed layer; world-breaking; was 0xC7D3_7DE8_09FF_7515) after the other tests passed and
 /// the maps of out/M4-54 were viewed (24 years, never relaxed).
-const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x4FA8_9DEA_70ED_8F65;
+/// Recorded again in ticket M4-58 (the stable column of the sea surface,
+/// which on this world caps no open water and only changes Newton's path,
+/// by at most 3.8 × 10⁻¹² K;
+/// world-breaking; was 0x4FA8_9DEA_70ED_8F65) after the other tests passed
+/// and the maps of out/M4-58 were viewed (24 years, as before).
+const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x585E_C2FE_05C7_82EC;
 
 // ---------------------------------------------------------------------------
 // The sea surface's solver fallbacks (ticket M4-42).
@@ -2221,18 +2230,21 @@ fn stage_run_on(params: &PlanetParams, cells: u32, seed: u64) -> Coupled {
 }
 
 /// The Climate stage's sea surface without the lateral mixing of ticket
-/// M4-54: the stage's of tickets M4-52 to M4-57, the models of the tests of
-/// the loop's machinery measured on it (tickets M4-56 and M4-57), whose
-/// planets settle otherwise with the mixing.
+/// M4-54 and the stable column of ticket M4-58: the stage's of tickets M4-52
+/// to M4-57, the models of the tests of the loop's machinery measured on it
+/// (tickets M4-56 and M4-57), whose planets settle otherwise with the
+/// mixing.
 fn unmixed() -> SeaSurfaceParams {
     SeaSurfaceParams {
         lateral_mixing_m2_s: 0.0,
+        stable_column: false,
         ..SeaSurfaceParams::earth()
     }
 }
 
 /// [`stage_run_on`] with the stage's sea surface without the lateral mixing
-/// ([`unmixed`]): the stage's loop of tickets M4-52 to M4-57, bit for bit.
+/// and the stable column ([`unmixed`]): the stage's loop of tickets M4-52 to
+/// M4-57, bit for bit.
 fn unmixed_run_on(params: &PlanetParams, cells: u32, seed: u64) -> Coupled {
     let settings = Settings {
         cells,
@@ -2294,6 +2306,13 @@ fn the_hot_water_worlds_settle_on_finer_grids() {
     // after 100 years before the mixing (0.47 K in its last year), settles
     // in 40, relaxed and accelerated from year 4 (the prototype's 40), its
     // monthly sea-level temperatures within 386.8–404.3 K.
+    //
+    // Ticket M4-58: with the stable column (`sea_surface`, "The stable
+    // column") corner 114 at seed 2 settles in 24 years, accelerated from
+    // year 4, within 387.4–403.7 K, corners 57 and 59 as before (15 and 13
+    // years, 177.6–465.1 and 177.5–465.2 K); 4 of the 18 loops of corners 112–114 at seeds 1 to 6 on these
+    // cells are not periodic after 100 years (the ticket's scan; follow-up
+    // M4-59).
     // Release builds only (about 4 minutes); a 10,000-cell loop is about ten
     // times slower in debug builds.
     if cfg!(debug_assertions) {
