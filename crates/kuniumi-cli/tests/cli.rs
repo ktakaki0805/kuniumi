@@ -633,6 +633,11 @@ fn generate_writes_a_world_that_reads_back() {
 /// this world only changes Newton's path, world-breaking; `temperature_annual`
 /// was 0x2C14_8D54_4BD5_4304) after the tests of `stages::climate` passed and the maps of
 /// `out/M4-58` were looked at; the 16 others are unchanged by it.
+/// And again by ticket M4-13 (the energy limit of the moisture's
+/// evaporation, world-breaking; the thirteen precipitation fields changed,
+/// `precipitation_annual` was 0xF806_378C_F814_7553, the temperatures, winds and currents
+/// unchanged) after the tests of `stages::climate` passed and the maps of
+/// `out/M4-13` were looked at; the 16 others are unchanged by it.
 const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("cell_area", 0x3293_5063_C4BF_C82D),
     ("neighbor_count", 0xBCFA_B43E_DA1C_53F6),
@@ -660,19 +665,19 @@ const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("temperature_m10", 0x751C_2D12_3744_E173),
     ("temperature_m11", 0x2935_09D1_BFAC_ED19),
     ("temperature_m12", 0xDD26_09A0_E35D_B5AF),
-    ("precipitation_annual", 0xF806_378C_F814_7553),
-    ("precipitation_m01", 0xD1BC_448B_8730_6450),
-    ("precipitation_m02", 0x68D5_132F_73A1_0F81),
-    ("precipitation_m03", 0x47D8_6857_E18D_994A),
-    ("precipitation_m04", 0x2A54_3ED6_6B62_FD3E),
-    ("precipitation_m05", 0x6667_8A86_7EFE_E98D),
-    ("precipitation_m06", 0x189C_74E3_2B03_887F),
-    ("precipitation_m07", 0xB22A_3BEB_37C4_AE46),
-    ("precipitation_m08", 0x4419_B5C8_E419_39B7),
-    ("precipitation_m09", 0xDAA8_11CF_BB43_F6ED),
-    ("precipitation_m10", 0xFC19_45CA_5843_4A96),
-    ("precipitation_m11", 0x856D_043C_7810_0F55),
-    ("precipitation_m12", 0x0599_3647_0C4F_2E6D),
+    ("precipitation_annual", 0xBA9B_E5C7_8910_1464),
+    ("precipitation_m01", 0x15B6_2D57_E082_D4CE),
+    ("precipitation_m02", 0x2D59_EBAA_4AE3_C397),
+    ("precipitation_m03", 0xB67D_9CBE_4289_E57F),
+    ("precipitation_m04", 0x0467_AA06_CB75_548D),
+    ("precipitation_m05", 0xD183_A71C_2611_0BBA),
+    ("precipitation_m06", 0xE852_D02C_FD44_1730),
+    ("precipitation_m07", 0xB142_BF79_180F_DECB),
+    ("precipitation_m08", 0x88AF_A0BD_4F76_2972),
+    ("precipitation_m09", 0xF0E2_E3CF_6E15_3393),
+    ("precipitation_m10", 0xEFF3_535B_9B3B_034A),
+    ("precipitation_m11", 0x3A07_0F0F_89F2_F030),
+    ("precipitation_m12", 0x6204_7A41_3F3D_6A96),
     ("wind_east", 0x8E79_6E6E_FA3C_A993),
     ("wind_north", 0x1EB7_AEFB_36CD_4C95),
     ("current_east", 0x68E1_1500_9A6B_C8A1),

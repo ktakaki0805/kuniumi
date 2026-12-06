@@ -1820,6 +1820,31 @@ section: every change after which an existing seed produces a different world
   weakly damped mode with several periodic states; not the law's kink on
   corner 114 nor the acceleration's tuning; 7 of the 9 settle within 300 years. The owner
   accepted the remainder; no change to the model.
+- M4-13: the moisture's evaporation is limited by the energy that pays for
+  it (`moisture`, "The energy limit"; the design's 気候モデル / 構成要素,
+  row 水蒸気; option 1, chosen by the owner): each cell evaporates at most
+  the latent heat of the sunlight it absorbs, `E_max = G / L(T_s)` with `G`
+  the energy balance's `Q (1 − α)`, its annual mean on the ocean (whose
+  mixed layer stores the season's heat) and its month's on land; the ocean
+  `min(C_E U (ρ_vs − W/H_w), E_max)`, land `min(β P, E_max)`. So no
+  planet's latent heat flux exceeds its absorbed sunlight; the energy
+  balance, which holds the latent heat implicitly in `A`, `B`, `D` and `γ`,
+  and with it the temperatures, winds and currents are unchanged. New
+  `moisture::evaporation_energy_w_m2`, `MoistureModel::month_limited`,
+  `MoistureMonth::evaporation_limit_kg_m2_s` and `MoistureStep::limited`;
+  `monthly_moisture`, and so the Climate stage, use the limit, while
+  `MoistureModel::month` stays the unlimited model of M4-06 bit for bit.
+  The sub-steps' rows have four pieces (raining or not, limited or not), the
+  nonlinear sweeps take them in order and the active set method has two
+  sets; the balance step's year operator and the Newton–Krylov step's
+  linearised year take the limited sub-steps. Earth's calibration world
+  rains 0.971 m/yr instead of 1.097 with 23.6 kg/m² of precipitable water
+  (its land evaporating 1.89 mm/day instead of 3.12, its ocean unchanged,
+  its wettest cell 49 mm/day instead of 84), within the targets with `U_g`
+  unchanged; the 2,500 W/m² planet rains 12.5 mm/day instead of 110 (its
+  latent heat flux 363 W/m² against 447 W/m² absorbed). The moisture's
+  periodic state takes about 20 % longer (Earth 4.36 → 5.23 s on 40,000
+  cells, 0.87 → 1.04 s on 10,000).
 
 ### Removed
 
@@ -1970,6 +1995,16 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-13: the precipitation changes on every planet where the energy limit
+  of the evaporation binds (Changed): Earth's (the global mean 0.908 →
+  0.833 m/yr on 10,000 cells, 1.097 → 0.971 on 40,000; the wet windward
+  slopes and coasts most, the ocean hardly), the hot planets (the 2,500
+  W/m² planet 110 → 12.5 mm/day, the 10 bar water worlds of the bounds
+  tests from up to 66 times their sunlight to at most once), and 95 of the
+  129 bounds planets at seed 3 (all but the cold water worlds). The
+  temperatures, winds and currents are unchanged bit for bit. The golden
+  values of the moisture, of the Climate stage's thirteen precipitation
+  fields and of the CLI's recorded again.
 - M4-58: the Climate stage changes wherever the overturning's upwelled
   water was warmer than its mixed layer (the stable column; Added): the hot
   worlds whose thermocline's water lay above their coupled equator (orbit 0

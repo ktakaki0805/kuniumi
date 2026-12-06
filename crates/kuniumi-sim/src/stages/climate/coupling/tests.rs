@@ -497,7 +497,9 @@ fn earth_is_calibrated_with_its_coupled_climate() {
     // 0.908 m/yr, 22.3 kg/m². Since the stable column of ticket M4-58, `A`
     // and `D` unchanged: 288.136 K, −27.531 K, 4.70 K, 1.097 m/yr,
     // 23.8 kg/m²; on 10,000 cells the same to every digit printed (its
-    // states within 4 × 10⁻¹² K).
+    // states within 4 × 10⁻¹² K). Since the energy limit of the
+    // evaporation of ticket M4-13, the temperatures unchanged: 0.971 m/yr
+    // (0.9705), 23.65 kg/m²; on 10,000 cells 0.833 m/yr, 22.18 kg/m².
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();

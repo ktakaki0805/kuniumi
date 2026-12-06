@@ -155,6 +155,65 @@
 //!   Precipitation and evaporation are reported as liquid water,
 //!   `P / ρ_w` with `ρ_w` = 1000 kg/m³ (m/s).
 //!
+//! # The energy limit
+//!
+//! Evaporation takes its latent heat from the surface, and the surface's
+//! absorbed sunlight pays for its net longwave loss, its sensible and its
+//! latent heat flux, each non-negative in the mean, so a planet cannot
+//! evaporate more than the sunlight its surface absorbs
+//! (R. T. Pierrehumbert 2002, "The hydrologic cycle in deep-time climate
+//! problems", Nature 419, 191–198; P. A. O'Gorman, R. P. Allan,
+//! M. P. Byrne & M. Previdi 2012, "Energetic constraints on precipitation
+//! under climate change", Surv. Geophys. 33, 585–608). The bulk formula and
+//! the fixed recycling know nothing of it: without a limit the 2,500 W/m²
+//! planet of the tests evaporated the latent heat of 3,189 W/m² against
+//! the 447 W/m² it absorbs, and the 10 bar water worlds of the bounds tests
+//! up to 66 times their sunlight (ticket M4-13). The energy balance already
+//! holds the latent heat implicitly, in the outgoing longwave `A + B T`
+//! fitted to Earth, the diffusion `D` that carries the moist heat transport
+//! and the mixed layer's air–sea coupling `γ`, which includes the latent
+//! flux ([`super::energy_balance`], [`super::sea_surface`]), so the latent
+//! heat is not taken from its equations again; instead each cell's
+//! evaporation is limited to what its absorbed sunlight pays for (chosen
+//! with the owner in ticket M4-13), which leaves the temperatures, winds
+//! and currents unchanged:
+//!
+//! - The energy `G` (W/m²; [`evaporation_energy_w_m2`]) is the sunlight
+//!   the cell absorbs, `S = Q (1 − α)`, with the month's mean insolation
+//!   and the energy balance's albedo at the month's zenith angle and mean
+//!   surface temperature (its snow and ice at that temperature, not at
+//!   each sub-step's): on the ocean the annual mean, since the mixed layer
+//!   stores the season's heat; on land the month's, since its heat
+//!   capacity is the air column's, which forgets its start within weeks
+//!   ([`super::energy_balance`], ticket M4-51).
+//! - The limit `E_max = G / L(T_s)` (kg m⁻² s⁻¹), with the latent heat of
+//!   the saturation at the cell's surface temperature (`L_v` at and above
+//!   the triple point, `L_s` below), held over the month's sub-steps as
+//!   the winds and temperatures are ([`MoistureModel::month_limited`]).
+//! - The ocean evaporates `min(C_E U (ρ_vs − W/H_w), E_max)` and land
+//!   `min(β P, E_max)`; dew is unchanged. So every cell's latent heat flux
+//!   is at most its energy in every sub-step, and a planet's annual latent
+//!   heat flux at most its annual absorbed sunlight, whatever its
+//!   temperatures and winds.
+//!
+//! The sunlight is that absorbed at the top of the atmosphere, the energy
+//! balance's (Earth: 239 W/m², of which the surface absorbs 161;
+//! K. E. Trenberth, J. T. Fasullo & J. Kiehl 2009, "Earth's global energy
+//! budget", Bull. Amer. Meteor. Soc. 90, 311–323), so the limit is
+//! generous: it leaves out the net longwave and sensible fluxes, and gives
+//! nothing for the heat that the ocean's currents converge (on Earth of the
+//! order of 100 W/m² over the western boundary currents), where it binds
+//! only if the bulk formula already exceeds the cell's own sunlight. A
+//! limited ocean row loses its exchange `a C_E U / H_w` from the diagonal
+//! and gains `a E_max` on the right-hand side; a limited land row keeps all
+//! its precipitation (`keep` = 1) and gains `a E_max`. Both stay isotone in
+//! the cell's own vapour (the ocean's `−E` is
+//! `max(C_E U (W/H_w − ρ_vs), −E_max)`, the land's `P − E` is
+//! `max((1 − β) P, P − E_max)`), so the system remains a continuous,
+//! surjective M-function and the solvers below apply. The month of
+//! [`MoistureModel::month`] has no limit (`E_max` infinite), the model of
+//! ticket M4-06.
+//!
 //! # Time stepping
 //!
 //! Each month has the energy balance's
@@ -177,16 +236,22 @@
 //! outflows that its diagonal holds besides `a_i/Δt` and the sinks). The
 //! Courant numbers `Σ max(c_e, 0) Δt / a_i` reach thousands (8,450 on
 //! 650,000 cells; ticket M4-09), so the vapour of a sub-step travels many
-//! cells along the wind. The saturation excess is piecewise linear in
-//! `W'`; each sub-step solves the system in two parts (ticket M4-14):
+//! cells along the wind. The saturation excess and the energy limit
+//! (above) are piecewise linear in `W'`: each row has four pieces, below
+//! or above the threshold and its evaporation free or at its limit, which
+//! agree where they meet. Each sub-step solves the system in two parts
+//! (ticket M4-14):
 //!
 //! - **Nonlinear sweeps.** [`NONLINEAR_SWEEPS`] Gauss–Seidel sweeps of the
 //!   sub-step's equations in the month's downwind order
 //!   ([`MoistureMonth::downwind_order`], [`crate::sparse::downwind_order`]
-//!   of the matrix without the excess), from the previous state: each cell
+//!   of the matrix without the excess and the limit), from the previous
+//!   state: each cell
 //!   solves its own piecewise-linear equation with its neighbours' latest
-//!   values, below the threshold or, where that solution exceeds it, above
-//!   it (the two agree at the threshold). In the downwind order a sweep
+//!   values: below the threshold or, where that solution exceeds it, above
+//!   it (the two agree at the threshold), and since ticket M4-13 the same
+//!   across the vapour where the evaporation reaches its limit, the pieces
+//!   taken in increasing order of the vapour. In the downwind order a sweep
 //!   carries the vapour along the wind in one pass, and only the closed
 //!   streamlines that the order cuts need more. The system is a
 //!   continuous, surjective M-function (an M-matrix plus an isotone
@@ -200,11 +265,12 @@
 //! - **The active set method**, the primal–dual active set method, a
 //!   semi-smooth Newton method (M. Hintermüller, K. Ito & K. Kunisch 2002,
 //!   "The primal-dual active set strategy as a semismooth Newton method",
-//!   SIAM J. Optim. 13, 865–888), from the sweeps' set and vapour: with
-//!   the set of the cells above the threshold, the linear system with
-//!   `(W − r_c W_s)/τ_c` on those cells is solved, the set updated from the
-//!   solution, until it repeats; at most [`MAX_ACTIVE_SET_ITERATIONS`]
-//!   times. Each linear system is solved in the downwind order by
+//!   SIAM J. Optim. 13, 865–888), from the sweeps' sets and vapour: with
+//!   the set of the cells above the threshold and that of the cells whose
+//!   evaporation is at its limit, the linear system with
+//!   `(W − r_c W_s)/τ_c` on the first and `E_max` on the second is solved,
+//!   the sets updated from the solution, until both repeat; at most
+//!   [`MAX_ACTIVE_SET_ITERATIONS`] times. Each linear system is solved in the downwind order by
 //!   [`crate::sparse::bicgstab_gauss_seidel`] (BiCGSTAB preconditioned by
 //!   one Gauss–Seidel sweep) to [`SOLVER_TOLERANCE`].
 //!
@@ -248,8 +314,10 @@
 //! `y` (kg/m²), with the matrices `A_s` of its sub-steps `s` without their
 //! storage `a/Δt` (the upwind advection, and on the diagonal `a keep` times
 //! the lift, the ocean's `a C_E U / H_w` and `a keep / τ_c` where the cell
-//! rained its excess in the sub-step's last solve), the year's operator `Y`
-//! gives the shift `δ = K (y − x)`:
+//! rained its excess in the sub-step's last solve; since ticket M4-13
+//! without the ocean's exchange where its evaporation was at its limit, and
+//! with `keep` = 1 on land there), the year's operator `Y` gives the shift
+//! `δ = K (y − x)`:
 //!
 //! ```text
 //! Y = Δt Σ_s A_s + μ a                                         (sr)
@@ -287,10 +355,10 @@
 //! step, each relaxing solve from the last `v`. Ticket M4-22 started the
 //! next year from `(y + δ)⁺`.
 //!
-//! **The year map.** Where the sets of raining cells of the year's 48
-//! sub-steps are fixed, the year is affine, `F(x) = M x + c`, with
-//! `M = Π_s S_s⁻¹ (a/Δt)` (`S_s` the matrix of sub-step `s` with the set of
-//! its last solve, `a/Δt` its storage) and `c` from the sources, and its
+//! **The year map.** Where the sets of raining cells (and of limited cells,
+//! ticket M4-13) of the year's 48 sub-steps are fixed, the year is affine,
+//! `F(x) = M x + c`, with `M = Π_s S_s⁻¹ (a/Δt)` (`S_s` the matrix of
+//! sub-step `s` with the sets of its last solve, `a/Δt` its storage) and `c` from the sources, and its
 //! periodic state `x* = F(x*)` follows from any year `x → y = F(x)` by the
 //! Newton step
 //!
@@ -326,7 +394,7 @@
 //!
 //! right-preconditioned, with modified Gram–Schmidt and Givens rotations,
 //! the vectors `P v_j` of its basis `v_j` kept. Each product `M u` is a
-//! linearised year: in turn each sub-step's system with its set and without
+//! linearised year: in turn each sub-step's system with its sets and without
 //! sources, `S_s u' = (a/Δt) u`, solved by
 //! [`crate::sparse::bicgstab_gauss_seidel`] in the month's downwind order to
 //! a relative residual of 10⁻⁶ from `u`. GMRES stops when its residual
@@ -380,7 +448,11 @@
 //! 1.02 × 10⁻⁶ kg/m²), so [`MAX_YEARS`] was raised to 20 for the margin
 //! (chosen with the owner in ticket M4-23); a planet that does not settle
 //! keeps its last year, which the Climate stage reports as a warning
-//! (ticket M4-16).
+//! (ticket M4-16). With the energy limit of ticket M4-13 the 129 planets of
+//! the box (1,000 cells, seeds 1 to 3, the Climate stage's winds and
+//! temperatures; the ticket's scratch probe) are periodic within 8 years:
+//! corner 85 at seeds 2 and 3 and corner 87 at seed 3 take 8, every other
+//! at most 7; no sub-step leaves its sets unsettled and no solve fails.
 //!
 //! # Cost
 //!
@@ -408,7 +480,12 @@
 //! 160,000, and 205 s (5) on 650,000; corner 85 7.0 s (14) and 5.2 s (7) on
 //! 40,000 and 181 s (17) and 133 s (7) on 650,000; corner 83 on 40,000 cells
 //! 9.4 s (13) and 12.6 s (7), corner 93 on 160,000 38.6 s (15) and 42.6 s
-//! (10).
+//! (10). The energy limit of ticket M4-13 (the rows' four pieces and the
+//! second set) makes the periodic state about 20 % longer with the Climate
+//! stage's winds and temperatures: Earth 4.36 → 5.23 s on 40,000 cells and
+//! 0.87 → 1.04 s on 10,000 (the unlimited months on the same code 4.75 and
+//! 0.89 s), the 2,500 W/m² planet on 10,000 cells 0.93 → 1.53 s, 3 → 4
+//! years (release, this machine, three runs each).
 //!
 //! # Calibration
 //!
@@ -442,7 +519,11 @@
 //! 1.5 m/s and 1.112 m/yr at 1 m/s, above the target; at 0.5 m/s (the
 //! owner's decision: the least change, in the same steps, into the target)
 //! it rains 1.097 m/yr with 23.8 kg/m² of precipitable water (1.090 m/yr
-//! at 0). These are values of the generated world, not of Earth; ticket
+//! at 0). The energy limit (ticket M4-13) takes from it the evaporation
+//! that the cells' sunlight does not pay for, mostly the recycling of the
+//! wet windward slopes and coasts: the coupled state rains 0.971 m/yr with
+//! 23.6 kg/m², still within the targets, so `U_g` was kept. These are
+//! values of the generated world, not of Earth; ticket
 //! M4-08 calibrates on Earth's topography. Every planet takes the
 //! same parameters: the planet enters through its temperatures, winds,
 //! radius, surface pressure (the boiling point) and the energy balance's
@@ -459,9 +540,9 @@
 //!   about 6 mm/day) and the subtropics receive almost nothing (about
 //!   0.1 mm/day at 20–30° against Earth's 1–2): no monsoon rains far from
 //!   the equator, no subtropical fronts or tropical cyclones.
-//! - Recycling is a fixed fraction, not limited by energy or soil water,
-//!   so very wet coasts re-evaporate more than their energy allows (ticket
-//!   M5-01 computes evapotranspiration). No eddy diffusion of vapour: the
+//! - Recycling is a fixed fraction, limited by the month's sunlight (ticket
+//!   M4-13) but not by soil water (ticket M5-01 computes
+//!   evapotranspiration). No eddy diffusion of vapour: the
 //!   upwind scheme's own diffusion, about `U Δx / 2`, falls with the
 //!   spacing.
 //! - Windward slopes rain the whole fall of their column's capacity in the
@@ -473,15 +554,15 @@
 //!   (96 without the orographic term, which rains part of the vapour
 //!   further upwind; Earth's wettest places about 32). `ε_o` and `U_g` are
 //!   provisional.
-//! - Evaporation costs no energy: the energy balance does not lose its
-//!   latent heat (its diffusion carries the moist heat transport
-//!   implicitly), so the hydrological cycle is not bounded by the energy a
-//!   planet receives. Earth's world evaporates the equivalent of about
-//!   83 W/m² (2.9 mm/day; Earth about 80–88 W/m²), but the 2,500 W/m²
-//!   planet of the tests rains 112 mm/day, about 3,200 W/m², the hottest
-//!   corner (2,500 W/m², e = 0.99, obliquity 90°, 8 h, 0.1 bar) 930 mm/day,
-//!   and the 8 h, 0.1 bar planet 9 mm/day with its strong winds (ticket
-//!   M4-13).
+//! - The latent heat is bounded, not exchanged: the energy limit takes no
+//!   heat from the energy balance, whose temperatures carry the latent heat
+//!   only through `A`, `B`, `D` and `γ`, fitted to Earth. A hot planet
+//!   whose evaporation the limit holds keeps the surface temperatures of
+//!   its energy balance (the 2,500 W/m² planet up to 419 K, above the
+//!   boiling point at 1 atm, while it evaporates at most its sunlight), and
+//!   a cell evaporates its whole sunlight where the bulk formula exceeds it,
+//!   with nothing left for its net longwave and sensible fluxes. The limit
+//!   gives the ocean nothing for the heat its currents converge.
 //! - No snow, ice sheets or sea ice; the vapour pressure of pure water with
 //!   constant latent heats; above the boiling point the saturation is held
 //!   at it.
@@ -499,7 +580,7 @@ use kuniumi_world::PlanetParams;
 
 use super::circulation::Circulation;
 use super::energy_balance::{EnergyBalanceParams, SUBSTEPS_PER_MONTH, Temperature};
-use super::insolation::MONTHS;
+use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use crate::multigrid::{self, Multigrid};
 use crate::operators::{self as ops, Gradient, Laplacian, Solve};
 use crate::sparse::{SparseMatrix, bicgstab_gauss_seidel, downwind_order};
@@ -778,7 +859,9 @@ impl MoistureParams {
 }
 
 /// The coefficients of one month (module documentation), built by
-/// [`MoistureModel::month`] from its winds and surface temperatures.
+/// [`MoistureModel::month`] from its winds and surface temperatures, or by
+/// [`MoistureModel::month_limited`] with the energy that limits its
+/// evaporation too.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MoistureMonth {
     /// `c_e` per CSR entry, out of the cell (s⁻¹ in the units of the rows).
@@ -799,6 +882,9 @@ pub struct MoistureMonth {
     exchange_m_s: Vec<f64>,
     /// `ε_c (−δ D)⁺ + ε_o (v·∇z)⁺ / H_w` (s⁻¹).
     lift_per_s: Vec<f64>,
+    /// `E_max = G / L(T_s)`, the most a cell evaporates (kg m⁻² s⁻¹),
+    /// infinite where the month is not limited ([`MoistureModel::month`]).
+    evaporation_limit_kg_m2_s: Vec<f64>,
     /// The downwind order of the month's sub-step matrix: `order[q]` is the
     /// cell in place `q`.
     order: Vec<u32>,
@@ -849,6 +935,14 @@ impl MoistureMonth {
         &self.saturated_kg_m2
     }
 
+    /// The most each cell evaporates in a sub-step of the month,
+    /// `E_max = G / L(T_s)` (kg m⁻² s⁻¹; module documentation, "The energy
+    /// limit"): infinite in a month of [`MoistureModel::month`], which is
+    /// not limited.
+    pub fn evaporation_limit_kg_m2_s(&self) -> &[f64] {
+        &self.evaporation_limit_kg_m2_s
+    }
+
     /// What the solve of the potential of the divergent wind did (nothing
     /// to solve where `δ` = 1).
     pub fn potential_solve(&self) -> Solve {
@@ -884,6 +978,10 @@ pub struct MoistureStep {
     /// The set of the last solve: the cells whose excess over the
     /// threshold rains (the cells above the threshold where `settled`).
     pub active: Vec<bool>,
+    /// The other set of the last solve: the cells whose evaporation is
+    /// their limit `E_max` (module documentation, "The energy limit"; those
+    /// whose bulk evaporation or recycling exceeds it where `settled`).
+    pub limited: Vec<bool>,
     /// The linear solves of the active set method, after the sweeps.
     pub active_set_iterations: u32,
     /// Whether the active set repeated within
@@ -1118,7 +1216,11 @@ impl MoistureModel {
     /// The coefficients of a month with the surface wind `wind_east_m_s`
     /// and `wind_north_m_s` (m/s, ticket M4-03) and the surface
     /// temperatures `surface_k` (K, ticket M4-02 or M4-05) of every cell
-    /// (module documentation, "The model").
+    /// (module documentation, "The model"), whose evaporation is not
+    /// limited by energy (the model of ticket M4-06; [`month_limited`]
+    /// limits it).
+    ///
+    /// [`month_limited`]: Self::month_limited
     ///
     /// # Panics
     ///
@@ -1129,6 +1231,51 @@ impl MoistureModel {
         wind_east_m_s: &[f64],
         wind_north_m_s: &[f64],
         surface_k: &[f64],
+    ) -> MoistureMonth {
+        self.build_month(wind_east_m_s, wind_north_m_s, surface_k, None)
+    }
+
+    /// As [`month`](Self::month), with each cell's evaporation limited to
+    /// what the energy `energy_w_m2` (W/m², one per cell: `G`,
+    /// [`evaporation_energy_w_m2`]) pays for, `E_max = G / L(T_s)` with the
+    /// latent heat of the saturation at the cell's surface temperature
+    /// (module documentation, "The energy limit"; ticket M4-13).
+    ///
+    /// # Panics
+    ///
+    /// As [`month`](Self::month), and if `energy_w_m2` does not hold one
+    /// finite non-negative value per cell.
+    pub fn month_limited(
+        &self,
+        wind_east_m_s: &[f64],
+        wind_north_m_s: &[f64],
+        surface_k: &[f64],
+        energy_w_m2: &[f64],
+    ) -> MoistureMonth {
+        let n = self.len();
+        assert_eq!(
+            energy_w_m2.len(),
+            n,
+            "a limited month needs one energy per cell: {} for {n} cells",
+            energy_w_m2.len()
+        );
+        // Written so that NaN fails.
+        assert!(
+            energy_w_m2.iter().all(|&g| g >= 0.0 && g.is_finite()),
+            "a limited month needs finite non-negative energies"
+        );
+        self.build_month(wind_east_m_s, wind_north_m_s, surface_k, Some(energy_w_m2))
+    }
+
+    /// The month of [`month`](Self::month) and
+    /// [`month_limited`](Self::month_limited), limited by `energy_w_m2`
+    /// where given (checked by the caller).
+    fn build_month(
+        &self,
+        wind_east_m_s: &[f64],
+        wind_north_m_s: &[f64],
+        surface_k: &[f64],
+        energy_w_m2: Option<&[f64]>,
     ) -> MoistureMonth {
         let n = self.len();
         assert!(
@@ -1259,6 +1406,12 @@ impl MoistureModel {
             .collect();
         let advection = SparseMatrix::from_rows(sub_step, &rows);
         let order = downwind_order(&advection);
+        let evaporation_limit_kg_m2_s = match energy_w_m2 {
+            Some(energy) => (0..n)
+                .map(|i| energy[i] / latent_heat_j_kg(surface_k[i]))
+                .collect(),
+            None => vec![f64::INFINITY; n],
+        };
         let advection = advection
             .permuted(&order)
             .with_diagonal(order.iter().map(|&i| outflows[i as usize]).collect());
@@ -1272,6 +1425,7 @@ impl MoistureModel {
             saturated_kg_m2,
             exchange_m_s,
             lift_per_s,
+            evaporation_limit_kg_m2_s,
             order,
             advection,
             potential,
@@ -1351,40 +1505,86 @@ impl MoistureModel {
 
     /// The rows of a sub-step of the month `month` from the vapour
     /// `vapour_kg_m2` in the month's downwind order (module documentation,
-    /// "Time stepping"); the inputs are checked by the caller.
+    /// "Time stepping" and "The energy limit"); the inputs are checked by
+    /// the caller.
     fn rows(&self, month: &MoistureMonth, vapour_kg_m2: &[f64]) -> SubstepRows {
         let n = self.len();
         let p = &self.params;
         let dt = self.substep_s;
         let tau = p.condensation_time_s;
         let mut rows = SubstepRows {
-            dry_diagonal: Vec::with_capacity(n),
-            wet_diagonal: Vec::with_capacity(n),
-            dry_rhs: Vec::with_capacity(n),
-            wet_rhs: Vec::with_capacity(n),
+            diagonal: Vec::with_capacity(n),
+            rhs: Vec::with_capacity(n),
             limit: Vec::with_capacity(n),
+            limited_at: Vec::with_capacity(n),
+            limited_below: Vec::with_capacity(n),
         };
         for (q, &i) in month.order.iter().enumerate() {
             let i = i as usize;
             let a = self.areas_sr[i];
             let keep = self.keep(i);
-            let d = self.own_coefficient(
-                i,
-                month.lift_per_s[i],
-                month.exchange_m_s[i],
-                month.scale_height_m[i],
-            );
-            let mut b = a * vapour_kg_m2[i] / dt;
+            let lift = month.lift_per_s[i];
+            let exchange = month.exchange_m_s[i];
+            let d = self.own_coefficient(i, lift, exchange, month.scale_height_m[i]);
+            let stored = a * vapour_kg_m2[i] / dt;
+            let mut b = stored;
             if self.ocean[i] {
-                b += a * month.exchange_m_s[i] * month.saturation_density_kg_m3[i];
+                b += a * exchange * month.saturation_density_kg_m3[i];
             }
             let threshold = p.precipitation_threshold * month.saturated_kg_m2[i];
             let out = month.advection.diagonal()[q];
-            rows.dry_diagonal.push(out + d);
-            rows.wet_diagonal.push(out + (d + a * keep / tau));
-            rows.dry_rhs.push(b);
-            rows.wet_rhs.push(b + a * keep * threshold / tau);
+            let dry_diagonal = out + d;
+            let wet_diagonal = out + (d + a * keep / tau);
+            let dry_rhs = b;
+            let wet_rhs = b + a * keep * threshold / tau;
+            let e_max = month.evaporation_limit_kg_m2_s[i];
+            // The limited pieces: the evaporation E_max, no exchange, and
+            // on land all the precipitation lost (keep 1).
+            let (limited_diagonal, limited_rhs, at) = if e_max.is_finite() {
+                let own = a / dt + a * lift;
+                let limited = stored + a * e_max;
+                let at = if self.ocean[i] {
+                    if exchange > 0.0 {
+                        month.scale_height_m[i]
+                            * (month.saturation_density_kg_m3[i] - e_max / exchange)
+                    } else {
+                        f64::NEG_INFINITY
+                    }
+                } else if p.recycling_fraction > 0.0 {
+                    // Where β P(W) reaches E_max, P = lift W + (W − r_c W_s)⁺/τ_c.
+                    let reached = e_max / p.recycling_fraction;
+                    if lift * threshold > reached {
+                        reached / lift
+                    } else {
+                        (reached + threshold / tau) / (lift + 1.0 / tau)
+                    }
+                } else {
+                    f64::INFINITY
+                };
+                (
+                    [out + own, out + (own + a / tau)],
+                    [limited, limited + a * threshold / tau],
+                    at,
+                )
+            } else {
+                let at = if self.ocean[i] {
+                    f64::NEG_INFINITY
+                } else {
+                    f64::INFINITY
+                };
+                ([dry_diagonal, wet_diagonal], [dry_rhs, wet_rhs], at)
+            };
+            rows.diagonal.push([
+                dry_diagonal,
+                limited_diagonal[0],
+                wet_diagonal,
+                limited_diagonal[1],
+            ]);
+            rows.rhs
+                .push([dry_rhs, limited_rhs[0], wet_rhs, limited_rhs[1]]);
             rows.limit.push(threshold);
+            rows.limited_at.push(at);
+            rows.limited_below.push(self.ocean[i]);
         }
         rows
     }
@@ -1393,8 +1593,8 @@ impl MoistureModel {
     /// `vapour_kg_m2` (kg/m², replaced by the new one): the nonlinear
     /// Gauss–Seidel sweeps in the month's downwind order, then the active
     /// set method from their result (module documentation, "Time
-    /// stepping"); the set of its last solve is the step's
-    /// [`MoistureStep::active`].
+    /// stepping"); the sets of its last solve are the step's
+    /// [`MoistureStep::active`] and [`MoistureStep::limited`].
     ///
     /// # Panics
     ///
@@ -1437,29 +1637,30 @@ impl MoistureModel {
         for _ in 0..NONLINEAR_SWEEPS {
             nonlinear_sweep(matrix, &rows, &mut x);
         }
-        // The active set method from the sweeps' set.
+        // The active set method from the sweeps' sets: the raining cells
+        // and the limited ones (module documentation, "The energy limit").
         let mut active: Vec<bool> = (0..n).map(|q| x[q] > limit[q]).collect();
+        let mut limited: Vec<bool> = (0..n).map(|q| rows.is_limited(q, x[q])).collect();
         let mut iterations = 0;
         let mut settled = false;
         let mut solves_converged = true;
         loop {
             iterations += 1;
-            let pick = |dry: &[f64], wet: &[f64]| -> Vec<f64> {
-                (0..n)
-                    .map(|q| if active[q] { wet[q] } else { dry[q] })
-                    .collect()
-            };
-            let system = matrix.with_diagonal(pick(&rows.dry_diagonal, &rows.wet_diagonal));
+            let pieces: Vec<usize> = (0..n).map(|q| piece(active[q], limited[q])).collect();
+            let system =
+                matrix.with_diagonal((0..n).map(|q| rows.diagonal[q][pieces[q]]).collect());
+            let rhs: Vec<f64> = (0..n).map(|q| rows.rhs[q][pieces[q]]).collect();
             let solve = bicgstab_gauss_seidel(
                 &system,
-                &pick(&rows.dry_rhs, &rows.wet_rhs),
+                &rhs,
                 SOLVER_TOLERANCE,
                 SOLVER_MAX_ITERATIONS,
                 &mut x,
             );
             solves_converged &= solve.converged();
             let next: Vec<bool> = (0..n).map(|q| x[q] > limit[q]).collect();
-            if next == active {
+            let next_limited: Vec<bool> = (0..n).map(|q| rows.is_limited(q, x[q])).collect();
+            if next == active && next_limited == limited {
                 settled = true;
                 break;
             }
@@ -1467,13 +1668,16 @@ impl MoistureModel {
                 break;
             }
             active = next;
+            limited = next_limited;
         }
         // Back in the cells' order.
         let mut w = vec![0.0; n];
         let mut raining = vec![false; n];
+        let mut capped = vec![false; n];
         for (q, &i) in month.order.iter().enumerate() {
             w[i as usize] = x[q];
             raining[i as usize] = active[q];
+            capped[i as usize] = limited[q];
         }
         let mut precipitation = Vec::with_capacity(n);
         let mut evaporation = Vec::with_capacity(n);
@@ -1485,7 +1689,9 @@ impl MoistureModel {
                 0.0
             };
             let pr = month.lift_per_s[i] * w[i] + excess;
-            let ev = if self.ocean[i] {
+            let ev = if capped[i] {
+                month.evaporation_limit_kg_m2_s[i]
+            } else if self.ocean[i] {
                 month.exchange_m_s[i]
                     * (month.saturation_density_kg_m3[i] - w[i] / month.scale_height_m[i])
             } else {
@@ -1513,6 +1719,7 @@ impl MoistureModel {
             evaporation_mean_kg_m2_s: e_sum / self.total_area_sr,
             precipitation_mean_kg_m2_s: p_sum / self.total_area_sr,
             active: raining,
+            limited: capped,
             active_set_iterations: iterations,
             settled,
             solves_converged,
@@ -1562,12 +1769,7 @@ impl MoistureModel {
             years += 1;
             let begin = w.clone();
             let start = total(&w);
-            let mut raining = vec![0_u32; n];
-            let mut sets = Vec::with_capacity(if kind == Step::Newton {
-                MONTHS * SUBSTEPS_PER_MONTH
-            } else {
-                0
-            });
+            let mut sets = YearSets::new(n, kind == Step::Newton);
             let (mut e_sum, mut p_sum) = (0.0, 0.0);
             let mut precipitation: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![0.0; n]);
             let mut evaporation: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![0.0; n]);
@@ -1583,11 +1785,8 @@ impl MoistureModel {
                         precipitation[m][i] += step.precipitation_kg_m2_s[i];
                         evaporation[m][i] += step.evaporation_kg_m2_s[i];
                         vapour[m][i] += w[i];
-                        raining[i] += u32::from(step.active[i]);
                     }
-                    if kind == Step::Newton {
-                        sets.push(step.active);
-                    }
+                    sets.record(self, month, step.active, step.limited);
                 }
                 for i in 0..n {
                     precipitation[m][i] *= per_step / LIQUID_WATER_DENSITY_KG_M3;
@@ -1627,9 +1826,9 @@ impl MoistureModel {
             if let Some(operator) = &operator {
                 let change: Vec<f64> = (0..n).map(|i| w[i] - begin[i]).collect();
                 let (correction, converged) = if kind == Step::Newton {
-                    self.newton_step(operator, months, &sets, &raining, &change)
+                    self.newton_step(operator, months, &sets, &change)
                 } else {
-                    let delta = self.balance_step(operator, &raining, &change);
+                    let delta = self.balance_step(operator, &sets, &change);
                     let converged = delta.is_some();
                     (delta, converged)
                 };
@@ -1711,17 +1910,16 @@ impl MoistureModel {
     }
 
     /// The balance step `δ = K r` of a year whose vapour changed by
-    /// `change` (`r = y − x`, kg/m², by cell), whose sub-steps had each cell
-    /// `raining[i]` times in the set of their last solve (module
-    /// documentation, "The periodic state"): the shift (kg/m², by cell) of
-    /// the next year's start from the year's end that ticket M4-22 took, and
-    /// the preconditioner `K` of the Newton–Krylov step
-    /// ([`newton_step`](Self::newton_step)), linear in `change`; `None`
-    /// where a solve did not reach its tolerance.
+    /// `change` (`r = y − x`, kg/m², by cell), whose sub-steps' sets were
+    /// `sets` (module documentation, "The periodic state"): the shift
+    /// (kg/m², by cell) of the next year's start from the year's end that
+    /// ticket M4-22 took, and the preconditioner `K` of the Newton–Krylov
+    /// step ([`newton_step`](Self::newton_step)), linear in `change`;
+    /// `None` where a solve did not reach its tolerance.
     fn balance_step(
         &self,
         operator: &YearOperator,
-        raining: &[u32],
+        sets: &YearSets,
         change: &[f64],
     ) -> Option<Vec<f64>> {
         let n = self.len();
@@ -1730,8 +1928,10 @@ impl MoistureModel {
         let a = &operator.areas_sr;
         let diagonal: Vec<f64> = (0..n)
             .map(|q| {
+                let i = order[q] as usize;
                 operator.year.diagonal()[q]
-                    + f64::from(raining[order[q] as usize]) * operator.excess[q]
+                    + f64::from(sets.raining[i]) * operator.excess[q]
+                    + sets.limited_sr[i]
             })
             .collect();
         let half = operator
@@ -1774,11 +1974,9 @@ impl MoistureModel {
 
     /// The Newton–Krylov step after a year whose change of vapour is
     /// `change` (kg/m², by cell: `r = y − x`), whose sub-steps' sets were
-    /// `sets` (one per sub-step, by cell) and in which each cell was
-    /// `raining[i]` times in the set of a sub-step's last solve (module
-    /// documentation, "The periodic state"): the correction `d` (kg/m², by
-    /// cell) of the next year's start from the year's end, and whether every
-    /// solve reached its tolerance. GMRES on `(I − M) P z = r`, `P = I + K`
+    /// `sets` (module documentation, "The periodic state"): the correction
+    /// `d` (kg/m², by cell) of the next year's start from the year's end,
+    /// and whether every solve reached its tolerance. GMRES on `(I − M) P z = r`, `P = I + K`
     /// with `K` the balance step ([`balance_step`](Self::balance_step)),
     /// from `z₀ = r`, in the inner product of the cells' areas; `d = δ +
     /// Σ_j γ_j P v_j` with `δ = K r`, which is `d` where no iteration is
@@ -1788,19 +1986,18 @@ impl MoistureModel {
         &self,
         operator: &YearOperator,
         months: &[MoistureMonth; MONTHS],
-        sets: &[Vec<bool>],
-        raining: &[u32],
+        sets: &YearSets,
         change: &[f64],
     ) -> (Option<Vec<f64>>, bool) {
         let n = self.len();
-        let Some(delta) = self.balance_step(operator, raining, change) else {
+        let Some(delta) = self.balance_step(operator, sets, change) else {
             return (None, false);
         };
         let areas = &self.areas_sr;
         let dot = |u: &[f64], v: &[f64]| (0..n).map(|i| areas[i] * u[i] * v[i]).sum::<f64>();
         // `(I − M) u` of a preconditioned vector `u = P z`.
         let apply = |u: &[f64]| -> Option<Vec<f64>> {
-            let m = self.linearised_year(months, sets, u)?;
+            let m = self.linearised_year(months, &sets.substeps, u)?;
             Some((0..n).map(|i| u[i] - m[i]).collect())
         };
         let start: Vec<f64> = (0..n).map(|i| change[i] + delta[i]).collect();
@@ -1810,7 +2007,7 @@ impl MoistureModel {
         let residual: Vec<f64> = (0..n).map(|i| change[i] - applied[i]).collect();
         let target = NEWTON_TOLERANCE * dot(change, change).sqrt();
         let mut product = |v: &[f64]| -> Option<(Vec<f64>, Vec<f64>)> {
-            let shift = self.balance_step(operator, raining, v)?;
+            let shift = self.balance_step(operator, sets, v)?;
             let pv: Vec<f64> = (0..n).map(|i| v[i] + shift[i]).collect();
             Some((apply(&pv)?, pv))
         };
@@ -1831,16 +2028,16 @@ impl MoistureModel {
         }
     }
 
-    /// The linearised year `M v` of the sets `sets` (one per sub-step, by
-    /// cell) for the vapour `v` (kg/m², by cell; module documentation, "The
-    /// periodic state"): each sub-step's system with the diagonal of its
-    /// set and no sources, `S_s v' = (a/Δt) v`, solved in turn in the
-    /// month's downwind order to [`BALANCE_SOLVER_TOLERANCE`] from `v`;
-    /// `None` where a solve did not reach it.
+    /// The linearised year `M v` of the sets `sets` (one per sub-step) for
+    /// the vapour `v` (kg/m², by cell; module documentation, "The periodic
+    /// state"): each sub-step's system with the diagonal of its sets' pieces
+    /// and no sources, `S_s v' = (a/Δt) v`, solved in turn in the month's
+    /// downwind order to [`BALANCE_SOLVER_TOLERANCE`] from `v`; `None` where
+    /// a solve did not reach it.
     fn linearised_year(
         &self,
         months: &[MoistureMonth; MONTHS],
-        sets: &[Vec<bool>],
+        sets: &[SubstepSets],
         v: &[f64],
     ) -> Option<Vec<f64>> {
         let n = self.len();
@@ -1857,11 +2054,8 @@ impl MoistureModel {
                     .iter()
                     .enumerate()
                     .map(|(q, &i)| {
-                        if set[i as usize] {
-                            rows.wet_diagonal[q]
-                        } else {
-                            rows.dry_diagonal[q]
-                        }
+                        let i = i as usize;
+                        rows.diagonal[q][piece(set.raining[i], set.limited[i])]
                     })
                     .collect();
                 let system = month.advection.with_diagonal(diagonal);
@@ -2017,6 +2211,78 @@ enum Step {
     Newton,
 }
 
+/// The sets of one sub-step's last solve, by cell: the cells that rained
+/// their excess and those whose evaporation was at its limit.
+struct SubstepSets {
+    raining: Vec<bool>,
+    limited: Vec<bool>,
+}
+
+/// What a year's sub-steps leave for the steps after it (module
+/// documentation, "The periodic state"): how many times each cell rained
+/// its excess, the year's change of each cell's diagonal of `Y` in the
+/// sub-steps where its evaporation was at its limit (sr; module
+/// documentation, "The energy limit"), and, for the Newton–Krylov step,
+/// each sub-step's sets.
+struct YearSets {
+    raining: Vec<u32>,
+    limited_sr: Vec<f64>,
+    substeps: Vec<SubstepSets>,
+    keep_substeps: bool,
+}
+
+impl YearSets {
+    /// No sub-steps yet, for `n` cells; each sub-step's sets kept where
+    /// `keep_substeps`.
+    fn new(n: usize, keep_substeps: bool) -> Self {
+        Self {
+            raining: vec![0; n],
+            limited_sr: vec![0.0; n],
+            substeps: Vec::with_capacity(if keep_substeps {
+                MONTHS * SUBSTEPS_PER_MONTH
+            } else {
+                0
+            }),
+            keep_substeps,
+        }
+    }
+
+    /// Records a sub-step of `model` in the month `month` whose last solve
+    /// had the sets `raining` and `limited` (by cell): a limited ocean cell
+    /// loses its exchange `Δt a C_E U / H_w` from the diagonal of `Y`, a
+    /// limited land cell keeps the share `β` of its precipitation too,
+    /// `Δt a β (lift + 1/τ_c where it rains)`.
+    fn record(
+        &mut self,
+        model: &MoistureModel,
+        month: &MoistureMonth,
+        raining: Vec<bool>,
+        limited: Vec<bool>,
+    ) {
+        let dt = model.substep_s;
+        let p = &model.params;
+        for i in 0..raining.len() {
+            self.raining[i] += u32::from(raining[i]);
+            if limited[i] {
+                let a = model.areas_sr[i];
+                self.limited_sr[i] += if model.ocean[i] {
+                    -(dt * a * month.exchange_m_s[i] / month.scale_height_m[i])
+                } else {
+                    let excess = if raining[i] {
+                        1.0 / p.condensation_time_s
+                    } else {
+                        0.0
+                    };
+                    dt * a * p.recycling_fraction * (month.lift_per_s[i] + excess)
+                };
+            }
+        }
+        if self.keep_substeps {
+            self.substeps.push(SubstepSets { raining, limited });
+        }
+    }
+}
+
 /// The year's operator of the balance step
 /// ([`MoistureModel::year_operator`]), in a downwind order: row `q` is the
 /// cell `order[q]`.
@@ -2036,21 +2302,81 @@ struct YearOperator {
 
 /// The rows of a sub-step in the month's downwind order (row `q` is the
 /// cell `order[q]`; [`MoistureModel::substep`]): the diagonal and the
-/// right-hand side of a cell below the threshold (`dry`) and above it
-/// (`wet`, with the saturation excess), and its threshold `r_c W_s`.
+/// right-hand side of each of a cell's four pieces ([`piece`]: below or
+/// above the threshold, its evaporation free or at its limit), its
+/// threshold `r_c W_s`, and the vapour at which its evaporation reaches
+/// its limit `E_max` (module documentation, "The energy limit"): the ocean
+/// is limited below it, where the bulk formula exceeds `E_max`, land above
+/// it, where the recycling `β P` does; `−∞` and `∞` where it never is.
 struct SubstepRows {
-    dry_diagonal: Vec<f64>,
-    wet_diagonal: Vec<f64>,
-    dry_rhs: Vec<f64>,
-    wet_rhs: Vec<f64>,
+    diagonal: Vec<[f64; 4]>,
+    rhs: Vec<[f64; 4]>,
     limit: Vec<f64>,
+    limited_at: Vec<f64>,
+    limited_below: Vec<bool>,
+}
+
+impl SubstepRows {
+    /// Whether row `q` is limited at the vapour `x`.
+    fn is_limited(&self, q: usize, x: f64) -> bool {
+        if self.limited_below[q] {
+            x < self.limited_at[q]
+        } else {
+            x > self.limited_at[q]
+        }
+    }
+
+    /// The solution of row `q`'s own piecewise-linear equation with the
+    /// inflow `inflow` from its neighbours (module documentation, "Time
+    /// stepping"): from the piece of the smallest vapour, the solution of
+    /// each piece in turn while it lies beyond the next breakpoint, the
+    /// threshold or the limit's, in increasing order. The row is continuous
+    /// and increasing, so the first solution within its piece is the one.
+    fn solve(&self, q: usize, inflow: f64) -> f64 {
+        let threshold = self.limit[q];
+        let at = self.limited_at[q];
+        let mut raining = false;
+        let mut limited = self.limited_below[q] && at > f64::NEG_INFINITY;
+        let value = |raining: bool, limited: bool| {
+            let k = piece(raining, limited);
+            (self.rhs[q][k] - inflow) / self.diagonal[q][k]
+        };
+        let mut x = value(raining, limited);
+        let points = if at < threshold {
+            [(at, false), (threshold, true)]
+        } else {
+            [(threshold, true), (at, false)]
+        };
+        for (point, rains) in points {
+            if !point.is_finite() {
+                continue;
+            }
+            if x > point {
+                if rains {
+                    raining = true;
+                } else {
+                    limited = !limited;
+                }
+                x = value(raining, limited);
+            } else {
+                break;
+            }
+        }
+        x
+    }
+}
+
+/// The index of the piece of a row: whether the cell rains its excess
+/// (`raining`) and whether its evaporation is at its limit (`limited`).
+fn piece(raining: bool, limited: bool) -> usize {
+    usize::from(raining) * 2 + usize::from(limited)
 }
 
 /// One nonlinear Gauss–Seidel sweep of the sub-step's rows `rows` with the
 /// renumbered advection `matrix` over the vapour `x` (in the downwind
 /// order): each cell solves its own piecewise-linear equation with its
-/// neighbours' latest values, below the threshold or, where that solution
-/// exceeds it, above it (module documentation, "Time stepping").
+/// neighbours' latest values ([`SubstepRows::solve`]; module documentation,
+/// "Time stepping").
 fn nonlinear_sweep(matrix: &SparseMatrix, rows: &SubstepRows, x: &mut [f64]) {
     for q in 0..x.len() {
         let (columns, values) = matrix.row(q);
@@ -2058,12 +2384,7 @@ fn nonlinear_sweep(matrix: &SparseMatrix, rows: &SubstepRows, x: &mut [f64]) {
         for (&c, &v) in columns.iter().zip(values) {
             inflow += v * x[c as usize];
         }
-        let below = (rows.dry_rhs[q] - inflow) / rows.dry_diagonal[q];
-        x[q] = if below > rows.limit[q] {
-            (rows.wet_rhs[q] - inflow) / rows.wet_diagonal[q]
-        } else {
-            below
-        };
+        x[q] = rows.solve(q, inflow);
     }
 }
 
@@ -2072,8 +2393,10 @@ fn nonlinear_sweep(matrix: &SparseMatrix, rows: &SubstepRows, x: &mut [f64]) {
 /// [`MoistureParams::for_planet`], the surface winds of `circulation`
 /// (ticket M4-03) and the surface temperatures of `temperature` (the
 /// periodic state of the sea surface with currents, ticket M4-05, or of
-/// the energy balance, ticket M4-02); run to its periodic state
-/// ([`MoistureModel::periodic_state`]).
+/// the energy balance, ticket M4-02), each cell's evaporation limited by
+/// the sunlight it absorbs at those temperatures
+/// ([`evaporation_energy_w_m2`], [`MoistureModel::month_limited`]; ticket
+/// M4-13); run to its periodic state ([`MoistureModel::periodic_state`]).
 ///
 /// # Panics
 ///
@@ -2093,14 +2416,77 @@ pub fn monthly_moisture(
         sea_level_m,
         params.orbital_period_s,
     );
+    let energy = evaporation_energy_w_m2(params, grid, heights_m, sea_level_m, temperature);
     let months: [MoistureMonth; MONTHS] = core::array::from_fn(|k| {
-        model.month(
+        model.month_limited(
             &circulation.wind_east_m_s[k],
             &circulation.wind_north_m_s[k],
             &temperature.surface_k[k],
+            &energy[k],
         )
     });
     model.periodic_state(&months)
+}
+
+/// The energy `G` (W/m²) that limits the evaporation of each cell of
+/// `grid` in each month (module documentation, "The energy limit"): the
+/// sunlight it absorbs, `S = Q (1 − α)`, with the month's mean insolation
+/// `Q` ([`monthly_insolation`]) and the energy balance's albedo `α`
+/// ([`EnergyBalanceParams::albedo`] of [`EnergyBalanceParams::for_planet`])
+/// at the month's insolation-weighted cosine of the zenith angle
+/// ([`monthly_zenith_cosine`]) and the month's mean surface temperature of
+/// `temperature`; on the ocean (a height `heights_m` at most `sea_level_m`)
+/// the mean of the twelve months in month order, on land the month's.
+///
+/// # Panics
+///
+/// If `heights_m` or a month of `temperature` does not hold one value per
+/// cell, or a temperature is not finite and positive.
+pub fn evaporation_energy_w_m2(
+    params: &PlanetParams,
+    grid: &SphereGrid,
+    heights_m: &[f64],
+    sea_level_m: f64,
+    temperature: &Temperature,
+) -> [Vec<f64>; MONTHS] {
+    let n = grid.len();
+    assert!(
+        heights_m.len() == n && temperature.surface_k.iter().all(|t| t.len() == n),
+        "the energy of the evaporation needs one height and one temperature per cell"
+    );
+    assert!(
+        temperature
+            .surface_k
+            .iter()
+            .flatten()
+            .all(|&t| t > 0.0 && t.is_finite()),
+        "the energy of the evaporation needs positive finite temperatures"
+    );
+    let p = EnergyBalanceParams::for_planet(params);
+    let insolation = monthly_insolation(params, grid);
+    let zenith = monthly_zenith_cosine(params, grid);
+    let ocean: Vec<bool> = heights_m.iter().map(|&h| h <= sea_level_m).collect();
+    let mut energy: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+        (0..n)
+            .map(|i| {
+                let albedo = p.albedo(ocean[i], zenith[k][i], temperature.surface_k[k][i]);
+                insolation[k][i] * (1.0 - albedo)
+            })
+            .collect()
+    });
+    for i in 0..n {
+        if ocean[i] {
+            let mut sum = 0.0;
+            for month in &energy {
+                sum += month[i];
+            }
+            let mean = sum / MONTHS as f64;
+            for month in &mut energy {
+                month[i] = mean;
+            }
+        }
+    }
+    energy
 }
 
 #[cfg(test)]

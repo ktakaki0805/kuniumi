@@ -53,7 +53,10 @@
 //! vapour, the vapour carried by the surface winds, evaporated from the sea
 //! and recycled over land, raining where the column exceeds its share of
 //! saturation, where the wind converges and where it rises on slopes,
-//! [`moisture::monthly_moisture`] (ticket M4-06). The diffusion of the
+//! [`moisture::monthly_moisture`] (ticket M4-06), each cell evaporating no
+//! more than its absorbed sunlight pays for, the ocean's annual mean and
+//! the land's month's ([`moisture`], "The energy limit"; ticket M4-13).
+//! The diffusion of the
 //! energy balance, the sea surface and the moisture's potential are solved
 //! with the multigrid of [`crate::multigrid`], whose iterations do not grow
 //! with the grid (ticket M4-09); the moisture's upwind advection by
@@ -90,7 +93,9 @@
 //!    accelerated (ticket M4-44); until then the two differences are the
 //!    same;
 //! 3. the moisture of the coupled winds over the coupled sea surface's
-//!    surface temperatures, [`moisture::monthly_moisture`] (from no vapour,
+//!    surface temperatures, its evaporation limited by the sunlight that
+//!    the coupled state absorbs (ticket M4-13),
+//!    [`moisture::monthly_moisture`] (from no vapour,
 //!    each year followed by a Newton–Krylov step of the year map, ticket
 //!    M4-23, preconditioned by the balance step of its water budget of
 //!    ticket M4-22, to [`moisture::PERIODIC_TOLERANCE_KG_M2`], at most
@@ -159,7 +164,8 @@
 //! 77, corner 96 in 8 to 10; [`coupling`], "The drive"), and every moisture
 //! within 7 years (8 on 10,000 cells)
 //! since its Newton–Krylov step (ticket M4-23; 16 planets without water
-//! were not after their 10 years until ticket M4-22). The temperatures
+//! were not after their 10 years until ticket M4-22), within 8 since its
+//! energy limit (ticket M4-13: corners 85 and 87). The temperatures
 //! have no fixed bound at the corners (monthly means from about 95 K to
 //! about 14,000 K, tickets M4-02 and M4-10); only the circulation takes
 //! them bounded ([`circulation`], "The temperature bound").
