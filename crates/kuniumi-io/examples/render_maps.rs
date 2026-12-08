@@ -7,8 +7,9 @@
 //!
 //! Defaults: `OUT_DIR` = `out/M1-08`, `CELLS` = 10,000, `WIDTH` = 1024 (the
 //! globes are `WIDTH / 2` square); grid seed 1. The fields are `z` (the sine
-//! of latitude, viridis), `cell % 12` (categorical), `x` (diverging, centre
-//! 0) and a synthetic elevation in metres with land and sea (sea level 0).
+//! of latitude, viridis, and on viridis' square-root scale, ticket M4-18),
+//! `cell % 12` (categorical), `x` (diverging, centre 0) and a synthetic
+//! elevation in metres with land and sea (sea level 0).
 //! For each image the program prints the time to render it, the time to
 //! encode it and the size of the PNG.
 
@@ -68,6 +69,11 @@ fn main() {
             colormap: Colormap::Viridis,
         },
         Layer {
+            name: "z_sqrt",
+            values: positions.iter().map(|p| p.z).collect(),
+            colormap: Colormap::ViridisSqrt,
+        },
+        Layer {
             name: "classes",
             values: (0..grid.len()).map(|i| (i % 12) as f64).collect(),
             colormap: Colormap::Categorical,
@@ -109,7 +115,7 @@ fn main() {
         );
     }
     // The poles and the antimeridian, where projections tend to break.
-    let classes = &layers[1];
+    let classes = &layers[2];
     for (file, lat, lon) in [
         ("classes_north_pole.png", 90.0, 0.0),
         ("classes_south_pole.png", -90.0, 0.0),

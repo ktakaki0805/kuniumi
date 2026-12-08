@@ -1,8 +1,8 @@
 //! File formats and image output.
 //!
 //! - [`colormap`]: colour maps from values to 8-bit sRGB ([`Rgb8`]):
-//!   viridis, a diverging map, an elevation map with a break at sea level and
-//!   a categorical palette.
+//!   viridis (also on a square-root scale), a diverging map, an elevation
+//!   map with a break at sea level and a categorical palette.
 //! - [`render`]: equirectangular and orthographic (globe) maps of per-cell
 //!   fields on a [`kuniumi_sphere::SphereGrid`].
 //! - [`chart`]: bar charts of histograms, without text.

@@ -750,6 +750,13 @@ section: every change after which an existing seed produces a different world
   thermocline water, a thermocline's dropped reference heat by hand, and
   Newton's iteration from a wrong guess of the upwelled water.
 
+- Climate maps on shared scales (M4-18): `Colormap::ViridisSqrt`, viridis
+  on a square-root scale; `world_dir::world_map_colours`, the colour maps
+  of every field of a world with each family's range computed once;
+  `world_dir::SHARED_SCALE_QUANTILE` (0.999). The viewer's legend names the
+  square-root map; `examples/render_maps.rs` draws it, and the render
+  golden test has its fingerprint.
+
 ### Changed
 
 - `SphereGrid::from_parts` takes the edge lengths and centre distances as
@@ -1845,6 +1852,21 @@ section: every change after which an existing seed produces a different world
   latent heat flux 363 W/m² against 447 W/m² absorbed). The moisture's
   periodic state takes about 20 % longer (Earth 4.36 → 5.23 s on 40,000
   cells, 0.87 → 1.04 s on 10,000).
+
+- M4-18: the maps of the climate fields share one scale per quantity, in
+  the world directory and in the viewer (`world_dir::map_colours`, ticket
+  M4-18, the owner's choice): the 13 temperature fields viridis from their
+  smallest to their largest value; the 13 precipitation fields viridis on a
+  square-root scale from their smallest value to their area-weighted 0.999
+  quantile (the largest 0.1 % of the area drawn in the top colour); the
+  wind's and the currents' east and north components the diverging map
+  around 0 over ± the area-weighted 0.999 quantile of `|v|` over both. The
+  scales come from the world, not from fixed SI bounds. M4-17's
+  650,000-cell world of Earth, seed 1: 0 to 43 mm/day where the largest
+  rain is 206, ±0.038 m/s where the largest current is 0.167, so the
+  deserts, the rain bands and the gyres show; writing the world takes
+  about 1 s longer (0.55 s for the ranges). Every other map is unchanged
+  byte for byte.
 
 ### Removed
 

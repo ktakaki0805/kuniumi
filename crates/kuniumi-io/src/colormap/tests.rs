@@ -233,6 +233,7 @@ fn categorical_colours_are_distinct() {
 fn non_finite_values_have_no_data_colour() {
     let maps = [
         Colormap::Viridis,
+        Colormap::ViridisSqrt,
         Colormap::Diverging { centre: 0.0 },
         Colormap::Elevation { sea_level: 0.0 },
         Colormap::Categorical,
@@ -250,6 +251,46 @@ fn overflowing_ranges_give_no_data() {
     assert_eq!(Colormap::Viridis.colour(1e308, -1e308, 1e308), NO_DATA);
     // Without overflow, the largest values still have colours.
     assert_eq!(Colormap::Viridis.colour(1e308, 0.0, 1e308), viridis(1.0));
+    assert_eq!(Colormap::ViridisSqrt.colour(1e308, -1e308, 1e308), NO_DATA);
+    assert_eq!(
+        Colormap::ViridisSqrt.colour(1e308, 0.0, 1e308),
+        viridis(1.0)
+    );
+}
+
+/// The square-root scale over [2, 6], by hand: the value `v` sits at
+/// `t = √((v − 2)/4)`; values chosen so that `(v − 2)/4` and its root are
+/// exact (2.25 → √(1/16) = 1/4, 3 → √(1/4) = 1/2, 4.25 → √(9/16) = 3/4),
+/// and 4 → √(1/2), the correctly rounded `1/√2`.
+#[test]
+fn viridis_sqrt_by_hand() {
+    let map = Colormap::ViridisSqrt;
+    let cases = [
+        (2.0, 0.0),
+        (2.25, 0.25),
+        (3.0, 0.5),
+        (4.0, core::f64::consts::FRAC_1_SQRT_2),
+        (4.25, 0.75),
+        (6.0, 1.0),
+        // Clamped before the root.
+        (-9.0, 0.0),
+        (9.0, 1.0),
+    ];
+    for (v, t) in cases {
+        assert_eq!(map.colour(v, 2.0, 6.0), viridis(t), "{v}");
+    }
+    // Half of the colours in the lowest quarter of the range: the value at
+    // a quarter takes viridis' middle colour, where the linear map has its
+    // quarter colour.
+    assert_eq!(
+        map.colour(3.0, 2.0, 6.0),
+        Colormap::Viridis.colour(4.0, 2.0, 6.0)
+    );
+    // A constant field takes the middle colour, as viridis.
+    assert_eq!(map.colour(5.0, 5.0, 5.0), viridis(0.5));
+    // Over a range from 0, as the precipitation: the colours of √v / √max.
+    assert_eq!(map.colour(1.0, 0.0, 16.0), viridis(0.25));
+    assert_eq!(map.colour(4.0, 0.0, 16.0), viridis(0.5));
 }
 
 #[test]

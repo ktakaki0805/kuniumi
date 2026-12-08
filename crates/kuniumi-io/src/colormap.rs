@@ -1,6 +1,6 @@
 //! Colour maps for per-cell fields: values to 8-bit sRGB colours.
 //!
-//! Four maps ([`Colormap`]):
+//! Five maps ([`Colormap`]):
 //!
 //! - [`Colormap::Viridis`], perceptually uniform and sequential: viridis by
 //!   Nathaniel J. Smith, Stefan van der Walt and Eric Firing (2015), released
@@ -10,6 +10,8 @@
 //!   matplotlib ships), so 52 control points at `t = k/51`. Interpolated
 //!   linearly between them, the map deviates from the full table by at most
 //!   0.62 of an 8-bit unit (`tools/colormap_tables.py`).
+//! - [`Colormap::ViridisSqrt`]: the same colours on a square-root scale, for
+//!   quantities with a heavy tail such as the precipitation (ticket M4-18).
 //! - [`Colormap::Diverging`]: ColorBrewer RdBu with 11 classes, reversed so
 //!   that low values are blue and high values red, white at the centre.
 //! - [`Colormap::Elevation`]: blues below sea level and greens and browns
@@ -28,10 +30,12 @@
 //!
 //! Interpolation is linear in sRGB, in `f64`; each channel, in 8-bit units,
 //! is clamped to [0, 255] and rounded half away from zero
-//! ([`f64::round`]). Besides `+ − × ÷` and comparisons, the only operations
-//! are that rounding and conversions from `f64` to integers of values that
-//! are already integers or are truncated on purpose (the segment index),
-//! all exact, so the colours are the same on every platform.
+//! ([`f64::round`]). Besides `+ − × ÷`, the square root of
+//! [`Colormap::ViridisSqrt`] (correctly rounded, as `+ − × ÷`) and
+//! comparisons, the only operations are that rounding and conversions from
+//! `f64` to integers of values that are already integers or are truncated
+//! on purpose (the segment index), all exact, so the colours are the same
+//! on every platform.
 
 /// An 8-bit sRGB colour: red, green, blue.
 pub type Rgb8 = [u8; 3];
@@ -154,6 +158,12 @@ pub enum Colormap {
     /// Viridis, perceptually uniform and sequential: dark purple at the
     /// minimum, yellow at the maximum.
     Viridis,
+    /// Viridis on a square-root scale: the colours of [`Colormap::Viridis`],
+    /// the value placed at the square root of its fraction of the range,
+    /// so that half of the colours lie in the lowest quarter of the range
+    /// and small values (a desert's rain against a rain band's) stay apart
+    /// beside a heavy tail.
+    ViridisSqrt,
     /// Blue below `centre`, white at it, red above it (ColorBrewer RdBu),
     /// with the same scale on both sides: the half-width of the map is
     /// `m = max(centre − min, max − centre)`, so the value `centre ± m` takes
@@ -182,11 +192,11 @@ pub enum Range {
     /// From the smallest to the largest finite value of the field.
     Auto,
     /// From `min` to `max`, both finite, `min ≤ max`. Values outside are
-    /// clamped by each colour map: [`Colormap::Viridis`] and
-    /// [`Colormap::Elevation`] draw them with the colour of the nearer
-    /// bound, [`Colormap::Diverging`] clamps at `centre ± m` (so beyond the
-    /// nearer bound a value still darkens), and [`Colormap::Categorical`]
-    /// ignores the range.
+    /// clamped by each colour map: [`Colormap::Viridis`],
+    /// [`Colormap::ViridisSqrt`] and [`Colormap::Elevation`] draw them with
+    /// the colour of the nearer bound, [`Colormap::Diverging`] clamps at
+    /// `centre ± m` (so beyond the nearer bound a value still darkens), and
+    /// [`Colormap::Categorical`] ignores the range.
     Fixed {
         /// The lower bound, in the unit of the field.
         min: f64,
@@ -235,7 +245,9 @@ impl Colormap {
     /// [`Range::resolve`]): [`NO_DATA`] for a non-finite value, else as
     /// described for each map. For [`Colormap::Viridis`], `value` is placed
     /// at `t = (value − min)/(max − min)`, clamped to [0, 1], and at
-    /// `t = 0.5` when `max = min`.
+    /// `t = 0.5` when `max = min`; for [`Colormap::ViridisSqrt`] at
+    /// `t = √((value − min)/(max − min))`, the fraction clamped to [0, 1]
+    /// before the root, and at `t = 0.5` when `max = min`.
     ///
     /// # Panics
     ///
@@ -252,6 +264,16 @@ impl Colormap {
         }
         match self {
             Colormap::Viridis => viridis(fraction(value, min, max)),
+            Colormap::ViridisSqrt => {
+                // A NaN fraction (overflow) stays NaN through the clamp and
+                // the root, and gives NO_DATA.
+                let t = if max > min {
+                    fraction(value, min, max).clamp(0.0, 1.0).sqrt()
+                } else {
+                    0.5
+                };
+                viridis(t)
+            }
             Colormap::Diverging { centre } => {
                 let half_width = f64::max(centre - min, max - centre);
                 let t = if half_width > 0.0 {

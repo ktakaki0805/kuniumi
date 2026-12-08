@@ -13,8 +13,12 @@
 //!   ([`render::equirect_cells`]), coloured as [`map_colours`] chooses:
 //!   class fields with the categorical palette, `surface_height` with the
 //!   elevation map at the sea level (blue below it, green to brown above
-//!   it) over the x axis of `hypsometry.png`, other quantities with viridis
-//!   over the field's own range;
+//!   it) over the x axis of `hypsometry.png`, the climate fields on one
+//!   scale per quantity (ticket M4-18): the annual and monthly temperatures
+//!   with viridis over their common range, the annual and monthly
+//!   precipitation with viridis on a square-root scale, the wind's and the
+//!   currents' east and north components with the diverging map around 0;
+//!   other quantities with viridis over the field's own range;
 //!
 //! then, for a world with the field `surface_height` (the Crust stage has
 //! run), the validation metrics of `kuniumi_sim::metrics` (ticket M2-06):
@@ -171,6 +175,10 @@ use kuniumi_sim::metrics::{
     DrainageMetrics, ElevationMetrics, HYPSOMETRY_BIN_M, Hypsometry, MAX_HYPSOMETRY_BINS,
     PERCENTILES, VALLEY_RATIO, earth,
 };
+use kuniumi_sim::stages::climate::{
+    CURRENT_EAST, CURRENT_NORTH, PRECIPITATION_ANNUAL, PRECIPITATION_MONTHS, TEMPERATURE_ANNUAL,
+    TEMPERATURE_MONTHS, WIND_EAST, WIND_NORTH,
+};
 use kuniumi_sim::stages::crust::SURFACE_HEIGHT;
 use kuniumi_sim::stages::erosion::{DISCHARGE, DRAINAGE_AREA};
 use kuniumi_sphere::SphereGrid;
@@ -283,6 +291,19 @@ pub const RIVER_MIN_FACTOR: f64 = 5.0;
 /// [`RIVERS_FILE`] draws: 0.35; it rises with the logarithm of the
 /// discharge to 1 on the largest.
 pub const RIVER_MIN_WEIGHT: f64 = 0.35;
+
+/// The area-weighted quantile that bounds the shared scales of the
+/// precipitation, the wind and the currents ([`map_colours`]): 0.999, so
+/// that the largest values over 0.1 % of the area, pooled over a family's
+/// fields, take the colour of the bound. A visual choice of ticket M4-18:
+/// on Earth's worlds of seed 1 the largest rain of the 13 precipitation
+/// fields is 1.7 (40,000 cells) to 4.8 times (650,000 cells, the climate
+/// of ticket M4-17) this quantile (38 and 43 mm/day) and the largest
+/// current 2.1 to 4.4 times it; on scales up to the largest values the
+/// 650,000-cell world's global mean rain takes the colour at `t = 0.11` of
+/// the square-root scale and its currents' maps are white but for the
+/// western boundary currents.
+pub const SHARED_SCALE_QUANTILE: f64 = 0.999;
 
 /// The contents of `world.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -650,11 +671,79 @@ pub fn world_json(world: &World) -> io::Result<Vec<u8>> {
 ///   [`Range::Auto`] (the field's own range) without `metrics`, or if a
 ///   bound is not finite (`z + x` overflows, for a sea level of magnitude
 ///   beyond about 1e307 m);
+/// - a quantity of one of the climate's families (ticket M4-18), one map
+///   and one range for every field of the family, computed over the
+///   family's quantity fields present in `world` (the finite values only):
+///   - the temperatures, `temperature_annual` and `temperature_m01` …
+///     `temperature_m12`: [`Colormap::Viridis`] from their smallest to
+///     their largest value;
+///   - the precipitation, `precipitation_annual` and `precipitation_m01` …
+///     `precipitation_m12`: [`Colormap::ViridisSqrt`] from their smallest
+///     value to their area-weighted quantile [`SHARED_SCALE_QUANTILE`]
+///     (below), or to their largest value if the quantile is the
+///     smallest;
+///   - the wind, `wind_east` and `wind_north`, and the currents,
+///     `current_east` and `current_north`: [`Colormap::Diverging`] around
+///     0 from `−q` to `q`, `q` the area-weighted quantile
+///     [`SHARED_SCALE_QUANTILE`] of `|v|` over both components (the
+///     largest `|v|` if the quantile is 0), so that a colour is the same
+///     speed in both;
+///
+///   and [`Range::Auto`] if the family has no finite value. The scales come
+///   from the world, not from fixed bounds in SI units, since the planets
+///   of v1 lie far from Earth's ranges (monthly temperatures from about
+///   95 K to about 11,600 K, ticket M4-02). The area-weighted quantile `p`
+///   of a family: the pairs `(x, a)` of each finite value `x` (`|x|` for
+///   the wind and the currents) and the area `a` of its cell
+///   ([`SphereGrid::area_sr`]), in field order then cell order, sorted
+///   stably by `x` ([`f64::total_cmp`]); `A` the sum of the areas in that
+///   order; the first `x` at which the running sum of the areas reaches
+///   `p · A`. Stable sorting and sums in a fixed order make the bound, and
+///   so the maps, the same on every platform;
 /// - every other quantity: [`Colormap::Viridis`] over [`Range::Auto`].
+///
+/// For a field of a family this sorts the family's values (the
+/// precipitation's 13 fields of a 650,000-cell world are 8.45 million
+/// values); [`world_map_colours`] sorts each family once for all of a
+/// world's fields: 0.55 s for such a world in a release build, against
+/// 6.0 s for `map_colours` of each of its fields (ticket M4-18).
 ///
 /// The elevation map needs a finite sea level ([`Colormap::colour`] panics
 /// otherwise), which [`write()`] checks before drawing ([`world_json`]).
 pub fn map_colours(
+    field: &Field,
+    world: &World,
+    metrics: Option<&ElevationMetrics>,
+) -> (Colormap, Range) {
+    match Family::of(field) {
+        Some(family) => (family.colormap(), family.range(world)),
+        None => map_colours_of_no_family(field, world, metrics),
+    }
+}
+
+/// The colour map of every field of `world`, in the world's order:
+/// [`map_colours`] of each, with the range of each family of climate fields
+/// computed once. `metrics` are the world's, as for [`map_colours`].
+pub fn world_map_colours(
+    world: &World,
+    metrics: Option<&ElevationMetrics>,
+) -> Vec<(Colormap, Range)> {
+    let mut ranges: [Option<Range>; Family::ALL.len()] = [None; Family::ALL.len()];
+    world
+        .fields
+        .iter()
+        .map(|field| match Family::of(field) {
+            Some(family) => {
+                let range = ranges[family as usize].get_or_insert_with(|| family.range(world));
+                (family.colormap(), *range)
+            }
+            None => map_colours_of_no_family(field, world, metrics),
+        })
+        .collect()
+}
+
+/// [`map_colours`] of `field`, which belongs to no family.
+fn map_colours_of_no_family(
     field: &Field,
     world: &World,
     metrics: Option<&ElevationMetrics>,
@@ -676,6 +765,124 @@ pub fn map_colours(
         }
         FieldKind::Quantity => (Colormap::Viridis, Range::Auto),
     }
+}
+
+/// A family of climate fields drawn on one scale ([`map_colours`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Family {
+    Temperature,
+    Precipitation,
+    Wind,
+    Current,
+}
+
+impl Family {
+    /// Every family, each at its index.
+    const ALL: [Family; 4] = [
+        Family::Temperature,
+        Family::Precipitation,
+        Family::Wind,
+        Family::Current,
+    ];
+
+    /// The family of `field`: `None` for a class field or a quantity of no
+    /// family.
+    fn of(field: &Field) -> Option<Family> {
+        if field.kind != FieldKind::Quantity {
+            return None;
+        }
+        Family::ALL
+            .into_iter()
+            .find(|family| family.names().any(|name| name == field.name))
+    }
+
+    /// The names of the family's fields.
+    fn names(self) -> impl Iterator<Item = &'static str> {
+        let (annual, months, components): (_, &[&'static str], _) = match self {
+            Family::Temperature => (Some(TEMPERATURE_ANNUAL), &TEMPERATURE_MONTHS, None),
+            Family::Precipitation => (Some(PRECIPITATION_ANNUAL), &PRECIPITATION_MONTHS, None),
+            Family::Wind => (None, &[], Some([WIND_EAST, WIND_NORTH])),
+            Family::Current => (None, &[], Some([CURRENT_EAST, CURRENT_NORTH])),
+        };
+        annual
+            .into_iter()
+            .chain(months.iter().copied())
+            .chain(components.into_iter().flatten())
+    }
+
+    /// The colour map of the family's fields.
+    fn colormap(self) -> Colormap {
+        match self {
+            Family::Temperature => Colormap::Viridis,
+            Family::Precipitation => Colormap::ViridisSqrt,
+            Family::Wind | Family::Current => Colormap::Diverging { centre: 0.0 },
+        }
+    }
+
+    /// The range of the family's fields in `world` ([`map_colours`]).
+    fn range(self, world: &World) -> Range {
+        let magnitude = matches!(self, Family::Wind | Family::Current);
+        let fields: Vec<&Field> = world
+            .fields
+            .iter()
+            .filter(|f| Family::of(f) == Some(self))
+            .collect();
+        // At most one pair per value: no reallocation, which would hold two
+        // buffers at once (135 MB of pairs for the precipitation of a
+        // 650,000-cell world).
+        let mut pairs = Vec::with_capacity(fields.iter().map(|f| f.values.len()).sum());
+        for field in fields {
+            for (cell, &v) in (0..).zip(&field.values) {
+                if v.is_finite() && cell < world.grid.len() as u32 {
+                    let v = if magnitude { v.abs() } else { v };
+                    pairs.push((v, world.grid.area_sr(cell)));
+                }
+            }
+        }
+        // Plain comparisons in pair order: the first of equal values is
+        // kept.
+        let Some((lo, hi)) = pairs.iter().fold(None, |bounds, &(v, _)| match bounds {
+            None => Some((v, v)),
+            Some((lo, hi)) => Some((if v < lo { v } else { lo }, if v > hi { v } else { hi })),
+        }) else {
+            return Range::Auto;
+        };
+        match self {
+            Family::Temperature => Range::Fixed { min: lo, max: hi },
+            Family::Precipitation | Family::Wind | Family::Current => {
+                // The floor of the scale: the smallest value, or 0 for the
+                // half-width of a diverging map.
+                let floor = if magnitude { 0.0 } else { lo };
+                let quantile = area_quantile(pairs, SHARED_SCALE_QUANTILE).unwrap_or(hi);
+                let max = if quantile > floor { quantile } else { hi };
+                if magnitude {
+                    Range::Fixed { min: -max, max }
+                } else {
+                    Range::Fixed { min: lo, max }
+                }
+            }
+        }
+    }
+}
+
+/// The area-weighted quantile `p` (in [0, 1]) of the values of `pairs`, each
+/// `(value, area)` with a finite value and a non-negative area: the pairs
+/// sorted stably by value ([`f64::total_cmp`]), `A` the sum of their areas
+/// in that order, the first value at which the running sum of the areas
+/// reaches `p · A`; `None` for no pairs.
+fn area_quantile(mut pairs: Vec<(f64, f64)>, p: f64) -> Option<f64> {
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let total: f64 = pairs.iter().map(|&(_, a)| a).sum();
+    let threshold = p * total;
+    let mut running = 0.0;
+    for &(value, area) in &pairs {
+        running += area;
+        if running >= threshold {
+            return Some(value);
+        }
+    }
+    // Only if rounding left `p · A` above `A`: the largest value.
+    pairs.last().map(|&(value, _)| value)
 }
 
 /// The colour of each cell of `world` on [`RIVERS_FILE`], given the
@@ -1093,13 +1300,14 @@ fn write_maps_of_width(dir: &Path, world: &World, width_px: u32) -> io::Result<V
     written.push(path);
 
     let cells = render::equirect_cells(&world.grid, width_px);
-    for field in &world.fields {
+    let maps = world_map_colours(world, metrics.as_ref());
+    for (field, &map) in world.fields.iter().zip(&maps) {
         let path = dir.join(format!("{}.kfield", field.name));
         write_kfield(&path, field).map_err(|e| with_path(&path, e))?;
         written.push(path);
 
         let path = dir.join(format!("{}.png", field.name));
-        let pixels = map_pixels(&cells, field, world, metrics.as_ref());
+        let pixels = map_pixels(&cells, field, map);
         let bytes = png::encode_rgb8(width_px, width_px / 2, &pixels);
         std::fs::write(&path, bytes).map_err(|e| with_path(&path, e))?;
         written.push(path);
@@ -1269,15 +1477,9 @@ fn write_grid_file(path: &Path, grid: &SphereGrid) -> io::Result<()> {
     grid_file::write_grid(std::fs::File::create(path)?, grid)
 }
 
-/// The pixels of `field`'s map in `world`, whose metrics are `metrics`,
-/// given the cell under each pixel ([`map_colours`]).
-fn map_pixels(
-    cells: &[u32],
-    field: &Field,
-    world: &World,
-    metrics: Option<&ElevationMetrics>,
-) -> Vec<Rgb8> {
-    let (colormap, range) = map_colours(field, world, metrics);
+/// The pixels of `field`'s map on the colour map `colormap` over `range`
+/// ([`world_map_colours`]), given the cell under each pixel.
+fn map_pixels(cells: &[u32], field: &Field, (colormap, range): (Colormap, Range)) -> Vec<Rgb8> {
     let colours = colormap.colours(&field.values, range);
     cells.iter().map(|&cell| colours[cell as usize]).collect()
 }
@@ -1633,3 +1835,6 @@ mod tests;
 
 #[cfg(test)]
 mod read_tests;
+
+#[cfg(test)]
+mod scale_tests;

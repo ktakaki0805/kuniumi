@@ -363,8 +363,9 @@ fn orthographic_rejects_size_zero() {
 /// Golden fingerprints (FNV-1a 64 of the RGB bytes) of one map per colour map
 /// on `fibonacci(1_000, 1)`. Recorded after the invariant tests above passed
 /// and the images of `examples/render_maps.rs` had been viewed (ticket
-/// M1-08); they change only with a world-breaking change to the grid, the
-/// projections or the colour maps.
+/// M1-08; the square-root map's, the last, likewise in ticket M4-18); they
+/// change only with a world-breaking change to the grid, the projections or
+/// the colour maps.
 #[test]
 fn golden_fingerprints() {
     let grid = SphereGrid::fibonacci(1_000, 1).unwrap();
@@ -399,13 +400,21 @@ fn golden_fingerprints() {
             -0.4,
             -2.5,
         ),
+        equirect(
+            &grid,
+            &z_values(&grid),
+            Colormap::ViridisSqrt,
+            Range::Auto,
+            64,
+        ),
     ];
     let fingerprints: Vec<u64> = maps.iter().map(|m| fnv1a64(m.as_flattened())).collect();
-    let golden: [u64; 4] = [
+    let golden: [u64; 5] = [
         0x2f5d_397d_cb9c_00a5,
         0x7831_0d22_d8a1_4e3e,
         0x57ab_0c8f_033b_a73f,
         0xdc5c_ec4e_4461_e245,
+        0x153f_f84a_8d5b_edc9,
     ];
     assert_eq!(fingerprints, golden, "{fingerprints:#018x?}");
 }

@@ -43,7 +43,8 @@
 //!   (ticket M3-08).
 //!
 //! Reading directories back (ticket MV-01) is tested in `read_tests.rs`,
-//! with the worlds of this file.
+//! with the worlds of this file, and the shared scales of the climate
+//! fields' maps (ticket M4-18) in `scale_tests.rs`.
 #![allow(clippy::disallowed_methods)]
 
 use std::path::PathBuf;
@@ -1683,13 +1684,13 @@ fn huge_elevations_have_finite_metrics() {
 
 /// A fresh path for the test `name` under the system's temporary directory
 /// (unique to this process); the directory itself does not exist.
-fn scratch(name: &str) -> PathBuf {
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("kuniumi-world_dir-{}-{name}", std::process::id()));
     remove(&dir);
     dir
 }
 
-fn remove(dir: &Path) {
+pub(super) fn remove(dir: &Path) {
     if dir.exists() {
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1700,7 +1701,7 @@ fn read(path: &Path) -> Vec<u8> {
 }
 
 /// Decodes an 8-bit RGB PNG: width, height and pixels.
-fn decode_png(path: &Path) -> (u32, u32, Vec<Rgb8>) {
+pub(super) fn decode_png(path: &Path) -> (u32, u32, Vec<Rgb8>) {
     let decoder = ::png::Decoder::new(std::io::Cursor::new(read(path)));
     let mut reader = decoder.read_info().unwrap();
     let mut buf = vec![0; reader.output_buffer_size().unwrap()];

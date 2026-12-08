@@ -172,7 +172,9 @@ pub fn wrap(line: &str, columns: usize) -> Vec<String> {
 
 /// The colours of a bar of `n` columns for `layer`, from its minimum on the
 /// left to its maximum on the right: for a continuous map, column `i` has
-/// the colour of the value `min + (i + ½)/n · (max − min)`; for the
+/// the colour of the value `min + (i + ½)/n · (max − min)`, equally spaced
+/// in value (so the bar of [`Colormap::ViridisSqrt`] shows the curve of its
+/// scale, half of its colours in the left quarter); for the
 /// categorical map, of the class `min + ⌊(i + ½)·k/n⌋` with `k = max − min
 /// + 1` classes, so every class from `min` to `max` gets an equal share.
 pub fn bar_colours(layer: &Layer, n: usize) -> Vec<Rgb8> {
@@ -1062,6 +1064,19 @@ mod tests {
                 viridis(0.375),
                 viridis(0.625),
                 viridis(0.875)
+            ]
+        );
+        // The square-root scale over [0, 64], four columns: the values 8, 24,
+        // 40, 56, equally spaced in value, at t = √(1/8), √(3/8), √(5/8),
+        // √(7/8): the bar shows the curve of the scale (ticket M4-18).
+        let sqrt = layer(Colormap::ViridisSqrt, 0.0, 64.0, "m/s");
+        assert_eq!(
+            bar_colours(&sqrt, 4),
+            [
+                viridis(0.125f64.sqrt()),
+                viridis(0.375f64.sqrt()),
+                viridis(0.625f64.sqrt()),
+                viridis(0.875f64.sqrt())
             ]
         );
         // Classes 3 to 6 over eight columns: two columns each.

@@ -1,12 +1,17 @@
 //! The layers of the globe: one per field of the world, in the world's
 //! order, coloured exactly as the field's PNG map in the world directory
-//! (`kuniumi_io::world_dir::map_colours`): class fields with the categorical
-//! palette, `surface_height` with the elevation map at the sea level over the
-//! axis of `hypsometry.png`, other quantities with viridis over their range.
+//! (`kuniumi_io::world_dir::map_colours`, all at once with
+//! `world_map_colours`): class fields with the categorical palette,
+//! `surface_height` with the elevation map at the sea level over the axis
+//! of `hypsometry.png`, the climate fields on one scale per quantity
+//! (ticket M4-18: the temperatures with viridis over their common range,
+//! the precipitation with viridis on a square-root scale, the wind's and
+//! the currents' components with the diverging map around 0), other
+//! quantities with viridis over their range.
 
 use kuniumi_io::Rgb8;
 use kuniumi_io::colormap::Colormap;
-use kuniumi_io::world_dir::map_colours;
+use kuniumi_io::world_dir::world_map_colours;
 use kuniumi_sim::metrics::{ElevationMetrics, HYPSOMETRY_BIN_M, Hypsometry, MAX_HYPSOMETRY_BINS};
 use kuniumi_sim::stages::crust::SURFACE_HEIGHT;
 use kuniumi_world::{FieldKind, World};
@@ -51,6 +56,9 @@ impl Layer {
                 format!("{name} (class ids {min} to {max}): categorical palette")
             }
             Colormap::Viridis => format!("{name} ({unit}): viridis from {min} to {max}"),
+            Colormap::ViridisSqrt => {
+                format!("{name} ({unit}): viridis on a square-root scale from {min} to {max}")
+            }
             Colormap::Diverging { centre } => {
                 let centre = number(centre);
                 format!("{name} ({unit}): diverging around {centre}, from {min} to {max}")
@@ -81,8 +89,8 @@ impl Layers {
         let layers = world
             .fields
             .iter()
-            .map(|field| {
-                let (colormap, range) = map_colours(field, world, metrics.as_ref());
+            .zip(world_map_colours(world, metrics.as_ref()))
+            .map(|(field, (colormap, range))| {
                 let (min, max) = range.resolve(&field.values);
                 Layer {
                     name: field.name.clone(),
@@ -223,6 +231,11 @@ pub fn metrics(world: &World) -> Option<ElevationMetrics> {
 #[cfg(test)]
 mod tests {
     use kuniumi_io::colormap::Range;
+    use kuniumi_io::world_dir::map_colours;
+    use kuniumi_sim::stages::climate::{
+        CURRENT_EAST, CURRENT_NORTH, PRECIPITATION_ANNUAL, PRECIPITATION_MONTHS,
+        TEMPERATURE_ANNUAL, TEMPERATURE_MONTHS, WIND_EAST, WIND_NORTH,
+    };
     use kuniumi_world::{PlanetParams, Settings};
 
     use super::*;
@@ -282,10 +295,76 @@ mod tests {
                     );
                     assert_eq!(layer.max.to_bits(), (world.sea_level_m + 9_000.0).to_bits());
                 }
-                FieldKind::Quantity => assert_eq!(layer.colormap, Colormap::Viridis),
+                FieldKind::Quantity => {}
             }
         }
         assert!(seen_class);
+
+        // The climate's families on one scale each (ticket M4-18), the other
+        // quantities with viridis over their own range.
+        let temperatures: Vec<&str> = [TEMPERATURE_ANNUAL]
+            .into_iter()
+            .chain(TEMPERATURE_MONTHS)
+            .collect();
+        let precipitation: Vec<&str> = [PRECIPITATION_ANNUAL]
+            .into_iter()
+            .chain(PRECIPITATION_MONTHS)
+            .collect();
+        let families = [
+            (temperatures, Colormap::Viridis),
+            (precipitation, Colormap::ViridisSqrt),
+            (
+                vec![WIND_EAST, WIND_NORTH],
+                Colormap::Diverging { centre: 0.0 },
+            ),
+            (
+                vec![CURRENT_EAST, CURRENT_NORTH],
+                Colormap::Diverging { centre: 0.0 },
+            ),
+        ];
+        let layer_of = |layers: &mut Layers, name: &str| -> Layer {
+            layers.select(name).unwrap();
+            layers.current().unwrap().clone()
+        };
+        let mut in_a_family = Vec::new();
+        for (names, colormap) in &families {
+            let first = layer_of(&mut layers, names[0]);
+            assert!(first.min < first.max, "{}", first.name);
+            for name in names {
+                let layer = layer_of(&mut layers, name);
+                assert_eq!(layer.colormap, *colormap, "{name}");
+                assert_eq!((layer.min, layer.max), (first.min, first.max), "{name}");
+                in_a_family.push(*name);
+            }
+            if matches!(colormap, Colormap::Diverging { .. }) {
+                assert_eq!(
+                    first.min.to_bits(),
+                    (-first.max).to_bits(),
+                    "{}",
+                    first.name
+                );
+            }
+        }
+        assert_eq!(in_a_family.len(), 30);
+        // Each month's own range is not the family's: the scale is shared.
+        let january = layer_of(&mut layers, TEMPERATURE_MONTHS[0]);
+        let own = Range::Auto.resolve(&world.field(TEMPERATURE_MONTHS[0]).unwrap().values);
+        assert_ne!((january.min, january.max), own);
+        for field in &world.fields {
+            if field.kind == FieldKind::Quantity
+                && field.name != SURFACE_HEIGHT
+                && !in_a_family.contains(&field.name.as_str())
+            {
+                let layer = layer_of(&mut layers, &field.name);
+                assert_eq!(layer.colormap, Colormap::Viridis, "{}", field.name);
+                assert_eq!(
+                    (layer.min, layer.max),
+                    Range::Auto.resolve(&field.values),
+                    "{}",
+                    field.name
+                );
+            }
+        }
     }
 
     #[test]
@@ -382,6 +461,17 @@ mod tests {
         assert_eq!(
             layer(Colormap::Viridis, 0.0, 1.0, FieldKind::Quantity, "").legend(),
             "f (dimensionless): viridis from 0 to 1"
+        );
+        assert_eq!(
+            layer(
+                Colormap::ViridisSqrt,
+                0.0,
+                4.5e-7,
+                FieldKind::Quantity,
+                "m/s"
+            )
+            .legend(),
+            "f (m/s): viridis on a square-root scale from 0 to 4.5e-7"
         );
         assert_eq!(
             layer(
