@@ -23,12 +23,14 @@ png = "0.18.1"
 # metadata is written from finished worlds and its numbers are checked to
 # parse back bit for bit, so neither is pinned to an exact version. The bytes
 # of `world.json` do depend on serde_json's float formatter (older releases
-# wrote `1.335e18` where 1.0.154 writes `1.335e+18`), so an upgrade may change
-# them; the byte-exact layout tests of `world_dir` decide, as the pixel
-# fingerprints do for `png`.
-# `float_roundtrip` makes serde_json's parser return every f64 exactly.
+# wrote `1.335e18` where 1.0.154 to 1.0.157 write `1.335e+18`), so an upgrade
+# may change them; the byte-exact layout tests of `world_dir` decide, as the
+# pixel fingerprints do for `png`.
+# `float_roundtrip` makes serde_json's parser return every f64 exactly. At
+# least 1.0.157: earlier releases have the advisories RUSTSEC-2026-0649,
+# RUSTSEC-2026-0650 and RUSTSEC-2026-0659 (cargo-deny).
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 
 [lints]
 workspace = true

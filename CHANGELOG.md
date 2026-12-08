@@ -1993,6 +1993,12 @@ section: every change after which an existing seed produces a different world
   so only a world whose sea surface used an unconverged solve before could
   change (M4-42).
 
+- `serde_json` 1.0.157 (at least, in `kuniumi-io`; `Cargo.lock` from
+  1.0.154): the RustSec advisories RUSTSEC-2026-0649, RUSTSEC-2026-0650 and
+  RUSTSEC-2026-0659, published against earlier releases, failed
+  `cargo-deny`. The bytes of `world.json` are unchanged (the byte-exact
+  layout tests of `world_dir` pass).
+
 ### World-breaking
 
 - M4-13: the precipitation changes on every planet where the energy limit
