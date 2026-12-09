@@ -24,6 +24,11 @@ In:
 - The Köppen agreement score (cell-area-weighted fraction of land with the same
   class, overall and by main group A–E) added to the Earth calibration report of
   M4-08.
+- The observed Köppen–Geiger map of Beck et al. (2018) (moved here from
+  M4-08 with the owner's approval): its download by `tools/earth_data.py`,
+  its conversion from GeoTIFF (and the Python package that reads it, D-11),
+  its resampling onto the grid (a class per cell), and its licence and
+  citation recorded in D-16 before use.
 
 Out:
 - Biomes (M5-05).

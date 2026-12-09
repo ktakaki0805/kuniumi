@@ -1,0 +1,1045 @@
+//! `kuniumi calibrate`: the climate model on Earth's real topography,
+//! scored against observed climate (ticket M4-08; design, 気候モデル /
+//! 較正：地球を正解として使う).
+//!
+//! The data come from `tools/earth_data.py` (D-11, D-16), which downloads
+//! ETOPO 2022 (the 60″ ice-surface relief), the NCEP/NCAR Reanalysis 1
+//! monthly 2 m air temperature and the GPCP v2.3 monthly precipitation
+//! (both 1991–2020 climatologies) and converts them into the `.kraster`
+//! files of [`DATA_FILES`] ([`kuniumi_io::raster`]).
+//!
+//! # Steps
+//!
+//! 1. Read the five rasters; build the grid of the Grid stage for `--cells`
+//!    and `--seed` (the seed only jitters the grid).
+//! 2. Earth's relief on the grid ([`earth_relief`]).
+//! 3. The climate of [`PlanetParams::earth`] on that relief with the sea
+//!    level at 0 m ([`kuniumi_sim::stages::climate::climate`]), with the
+//!    parameters as they are: this ticket records the baseline, ticket
+//!    M4-60 tunes them.
+//! 4. The observations at the cells: the temperature, the reanalysis's
+//!    values at the points of its grid, bilinear at each cell's centre
+//!    ([`kuniumi_io::raster::Raster::on_grid`]); the precipitation, GPCP's
+//!    means over its 2.5° boxes (Adler et al. 2003), as the area-weighted
+//!    mean of the boxes over each cell, in sub-pixels of 0.1°
+//!    ([`kuniumi_io::raster::Raster::area_means`],
+//!    [`PRECIPITATION_SUBDIVISIONS`]), which keeps the boxes' means over the
+//!    bands that they cover (ticket M4-08, review).
+//! 5. The scores ([`score`]) and the report ([`write_report`]).
+//!
+//! # Scores
+//!
+//! The cells fall into [`BANDS`] bands of 5° by the latitude of their
+//! centre, from the south ([`band_of`]). For a quantity `x` of the model or
+//! the observation and a set of cells (all cells, or the land cells), with
+//! `a_i` the cell areas:
+//!
+//! - the zonal mean of band `b`, `Z_b = Σ_{i∈b} a_i x_i / Σ_{i∈b} a_i`,
+//!   over the bands that hold cells of the set;
+//! - its error `e_b = Z_b(model) − Z_b(observed)`;
+//! - the root mean square error `√(Σ_b W_b e_b² / Σ_b W_b)`, with
+//!   `W_b = Σ_{i∈b} a_i` the area of the set in the band;
+//! - the largest error `e_b` by magnitude (the first band on a tie) and the
+//!   band's centre latitude;
+//! - the global means `Σ a_i x_i / Σ a_i` of model and observation.
+//!
+//! For the temperature (K) and the precipitation (m/s, reported in mm/day),
+//! each for the annual mean (the mean of the twelve months), January and
+//! July, for all cells and for the land cells: 24 rows of scores.
+//!
+//! The observed temperature is the air at 2 m over the reanalysis's own
+//! orography; the model's temperature field is the sea surface over the
+//! ocean and the air at the cell's height over land. Neither is corrected
+//! to the other (ticket M4-08, Out).
+//!
+//! Every sum runs in index order, so the scores of the same data, grid and
+//! generator version are the same on every platform; the report also holds
+//! the run time, which is not.
+
+use core::f64::consts::{FRAC_PI_2, PI};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use clap::Args;
+use kuniumi_io::chart::{self, Line, LineAxes};
+use kuniumi_io::colormap::{Colormap, Range, Rgb8};
+use kuniumi_io::raster::{Raster, read_raster};
+use kuniumi_io::{png, render};
+use kuniumi_math::units::SECONDS_PER_DAY;
+use kuniumi_sim::stages::climate::insolation::MONTHS;
+use kuniumi_sim::stages::climate::{self, Climate};
+use kuniumi_sphere::SphereGrid;
+use kuniumi_sphere::coords;
+use kuniumi_world::{GENERATOR_VERSION, PlanetParams, Settings};
+
+/// The options of `kuniumi calibrate`.
+#[derive(Debug, Args)]
+pub struct CalibrateArgs {
+    /// Directory of the converted data: the .kraster files that
+    /// `tools/earth_data.py convert` writes
+    #[arg(long, value_name = "DIR")]
+    pub data: PathBuf,
+    /// Output directory for report.txt, the maps and the zonal-mean charts
+    /// (created if missing)
+    #[arg(long, value_name = "DIR")]
+    pub out: PathBuf,
+    /// Number of grid cells, 1000 to 715827884
+    #[arg(long, value_name = "N", default_value_t = DEFAULT_CELLS,
+          value_parser = crate::cells_parser())]
+    pub cells: u32,
+    /// Random seed of the grid (it only jitters the cells)
+    #[arg(long, value_name = "N", default_value_t = 1)]
+    pub seed: u64,
+}
+
+/// The default `--cells`: 40,000, the grid of the climate's calibrations.
+pub const DEFAULT_CELLS: u32 = 40_000;
+
+/// The land fraction of each 0.1° pixel of ETOPO 2022 (1).
+pub const LAND_FRACTION_FILE: &str = "relief_land_fraction.kraster";
+/// The mean height of the land part of each pixel (m, above 0 m; 0 where
+/// there is none).
+pub const LAND_HEIGHT_FILE: &str = "relief_land_height.kraster";
+/// The mean height of the sea part of each pixel (m, at most 0 m; 0 where
+/// there is none).
+pub const OCEAN_HEIGHT_FILE: &str = "relief_ocean_height.kraster";
+/// The observed monthly-mean 2 m air temperature (K, January first).
+pub const TEMPERATURE_FILE: &str = "temperature.kraster";
+/// The observed monthly-mean precipitation (m/s of liquid water, January
+/// first).
+pub const PRECIPITATION_FILE: &str = "precipitation.kraster";
+
+/// The files `kuniumi calibrate` reads from `--data`.
+pub const DATA_FILES: [&str; 5] = [
+    LAND_FRACTION_FILE,
+    LAND_HEIGHT_FILE,
+    OCEAN_HEIGHT_FILE,
+    TEMPERATURE_FILE,
+    PRECIPITATION_FILE,
+];
+
+/// The report.
+pub const REPORT_FILE: &str = "report.txt";
+
+/// The sub-pixels of each pixel of the observed precipitation along each
+/// axis in its area means ([`Raster::area_means`]): 25, so that GPCP's 2.5°
+/// boxes fall into sub-pixels of 0.1°, the size of the relief's pixels.
+pub const PRECIPITATION_SUBDIVISIONS: usize = 25;
+
+/// The images, in the order they are written: the maps, then the charts.
+pub const IMAGE_FILES: [&str; 13] = [
+    "relief.png",
+    "temperature_annual_model.png",
+    "temperature_annual_observed.png",
+    "temperature_annual_difference.png",
+    "precipitation_annual_model.png",
+    "precipitation_annual_observed.png",
+    "precipitation_annual_difference.png",
+    "zonal_temperature_annual.png",
+    "zonal_temperature_january.png",
+    "zonal_temperature_july.png",
+    "zonal_precipitation_annual.png",
+    "zonal_precipitation_january.png",
+    "zonal_precipitation_july.png",
+];
+
+/// The number of latitude bands of the scores: 36 of 5°.
+pub const BANDS: usize = 36;
+
+/// Metres of water per second to millimetres per day.
+const MM_DAY_PER_M_S: f64 = 1_000.0 * SECONDS_PER_DAY;
+
+/// The width of the maps (pixels; height half of it).
+pub const MAP_WIDTH_PX: u32 = 2_048;
+/// The size of the charts (pixels), as the hypsometry chart.
+pub const CHART_WIDTH_PX: u32 = 1_040;
+/// The height of the charts (pixels).
+pub const CHART_HEIGHT_PX: u32 = 540;
+
+/// The range of the temperature maps (K): 220 to 310.
+pub const TEMPERATURE_MAP_K: (f64, f64) = (220.0, 310.0);
+/// The half-width of the temperature difference map (K): 10.
+pub const TEMPERATURE_DIFFERENCE_K: f64 = 10.0;
+/// The range of the precipitation maps (mm/day, square-root scale): 0 to 10.
+pub const PRECIPITATION_MAP_MM_DAY: (f64, f64) = (0.0, 10.0);
+/// The half-width of the precipitation difference map (mm/day): 5.
+pub const PRECIPITATION_DIFFERENCE_MM_DAY: f64 = 5.0;
+
+/// The axes of the temperature charts: latitude −90° to 90° (grid every
+/// 30°), 200 to 310 K (every 10 K).
+pub const TEMPERATURE_AXES: LineAxes = LineAxes {
+    x_min: -90.0,
+    x_max: 90.0,
+    x_step: 30.0,
+    y_min: 200.0,
+    y_max: 310.0,
+    y_step: 10.0,
+};
+
+/// The axes of the precipitation charts: latitude −90° to 90° (every 30°),
+/// 0 to 12 mm/day (every 1 mm/day).
+pub const PRECIPITATION_AXES: LineAxes = LineAxes {
+    x_min: -90.0,
+    x_max: 90.0,
+    x_step: 30.0,
+    y_min: 0.0,
+    y_max: 12.0,
+    y_step: 1.0,
+};
+
+/// The colours of the chart lines: the model over all cells (red), the
+/// observation over all cells (black), the model over land (light red) and
+/// the observation over land (grey). The land lines are drawn first.
+pub const MODEL_COLOUR: Rgb8 = [200, 0, 0];
+/// The observation over all cells.
+pub const OBSERVED_COLOUR: Rgb8 = [0, 0, 0];
+/// The model over land.
+pub const MODEL_LAND_COLOUR: Rgb8 = [240, 150, 150];
+/// The observation over land.
+pub const OBSERVED_LAND_COLOUR: Rgb8 = [150, 150, 150];
+
+/// Earth's relief on a grid ([`earth_relief`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Relief {
+    /// The height of each cell (m, on the sea level 0 m): above 0 m on land,
+    /// at most 0 m at sea.
+    pub heights_m: Vec<f64>,
+    /// The land fraction of each cell's area (1).
+    pub land_fraction: Vec<f64>,
+    /// The area of land summed over the cells (sr): `Σ L` of [`earth_relief`].
+    pub land_area_sr: f64,
+    /// The area of the pixels summed over the cells (sr).
+    pub area_sr: f64,
+    /// The cells that took the pixel under their centre, having received no
+    /// pixel centre.
+    pub fallback_cells: u32,
+}
+
+/// Earth's relief on `grid` from the rasters of the land fraction `f`, the
+/// land part's mean height `h_l` and the sea part's mean height `h_o` (one
+/// layer each, the same pixels):
+///
+/// each pixel goes to the cell nearest its centre
+/// ([`Raster::pixel_cells`]); with `A_p` its area, a cell's land and sea
+/// areas are `L = Σ A_p f_p` and `O = Σ A_p (1 − f_p)`. The cell is land if
+/// `L > O`, with the height `Σ A_p f_p h_l,p / L`, otherwise sea with
+/// `Σ A_p (1 − f_p) h_o,p / O`; its land fraction is `L / (L + O)`. A cell
+/// that receives no pixel centre takes the pixel under its own centre
+/// ([`Raster::pixel_at`]): land if its `f > 1/2`. Sums in pixel order.
+///
+/// # Errors
+///
+/// If the rasters do not have one layer each and the same rows and columns,
+/// or a land fraction lies outside [0, 1], a land height where `f > 0` is not
+/// above 0 m, or a sea height where `f < 1` is above 0 m: the message names
+/// the raster and the pixel.
+pub fn earth_relief(
+    grid: &SphereGrid,
+    land_fraction: &Raster,
+    land_height: &Raster,
+    ocean_height: &Raster,
+) -> Result<Relief, String> {
+    for raster in [land_fraction, land_height, ocean_height] {
+        if raster.layers.len() != 1 {
+            return Err(format!(
+                "the relief raster `{}` has {} layers, not 1",
+                raster.name,
+                raster.layers.len()
+            ));
+        }
+        let same = |a: &[f64], b: &[f64]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+        };
+        if !same(&raster.latitudes_rad, &land_fraction.latitudes_rad)
+            || !same(&raster.longitudes_rad, &land_fraction.longitudes_rad)
+        {
+            return Err(format!(
+                "the relief raster `{}` does not have the pixels of `{}`",
+                raster.name, land_fraction.name
+            ));
+        }
+    }
+    let (f, hl, ho) = (
+        &land_fraction.layers[0],
+        &land_height.layers[0],
+        &ocean_height.layers[0],
+    );
+    for (i, ((&fi, &hli), &hoi)) in f.iter().zip(hl).zip(ho).enumerate() {
+        if !(0.0..=1.0).contains(&fi) {
+            return Err(format!(
+                "the land fraction of pixel {i}, {fi}, is outside [0, 1]"
+            ));
+        }
+        if fi > 0.0 && hli <= 0.0 {
+            return Err(format!(
+                "pixel {i} has land but its land height, {hli} m, is not above 0 m"
+            ));
+        }
+        if fi < 1.0 && hoi > 0.0 {
+            return Err(format!(
+                "pixel {i} has sea but its sea height, {hoi} m, is above 0 m"
+            ));
+        }
+    }
+
+    let n = grid.len();
+    let (mut land, mut sea) = (vec![0.0; n], vec![0.0; n]);
+    let (mut land_sum, mut sea_sum) = (vec![0.0; n], vec![0.0; n]);
+    let cells = land_fraction.pixel_cells(grid);
+    let areas = land_fraction.pixel_areas_sr();
+    for (i, &cell) in cells.iter().enumerate() {
+        let cell = cell as usize;
+        let (a_land, a_sea) = (areas[i] * f[i], areas[i] * (1.0 - f[i]));
+        land[cell] += a_land;
+        sea[cell] += a_sea;
+        land_sum[cell] += a_land * hl[i];
+        sea_sum[cell] += a_sea * ho[i];
+    }
+
+    let mut relief = Relief {
+        heights_m: Vec::with_capacity(n),
+        land_fraction: Vec::with_capacity(n),
+        land_area_sr: 0.0,
+        area_sr: 0.0,
+        fallback_cells: 0,
+    };
+    for cell in 0..n {
+        let (l, o) = (land[cell], sea[cell]);
+        relief.land_area_sr += l;
+        relief.area_sr += l + o;
+        if l + o > 0.0 {
+            relief.land_fraction.push(l / (l + o));
+            relief.heights_m.push(if l > o {
+                land_sum[cell] / l
+            } else {
+                sea_sum[cell] / o
+            });
+        } else {
+            let (lat, lon) = coords::lat_lon(grid.position(cell as u32));
+            let (r, c) = land_fraction.pixel_at(lat, lon);
+            let i = r * land_fraction.columns() + c;
+            relief.fallback_cells += 1;
+            relief.land_fraction.push(f[i]);
+            relief
+                .heights_m
+                .push(if f[i] > 0.5 { hl[i] } else { ho[i] });
+        }
+    }
+    Ok(relief)
+}
+
+/// The band of the latitude `lat_rad` (rad): `⌊(φ + π/2) / 5°⌋`, from 0 at
+/// the south pole to `BANDS − 1`, which holds the north pole.
+pub fn band_of(lat_rad: f64) -> usize {
+    let band = ((lat_rad + FRAC_PI_2) / (PI / BANDS as f64)).floor();
+    if band < 0.0 {
+        0
+    } else if band < BANDS as f64 {
+        band as usize
+    } else {
+        BANDS - 1
+    }
+}
+
+/// The centre latitude of `band` (degrees): −87.5 for band 0.
+pub fn band_centre_deg(band: usize) -> f64 {
+    -87.5 + 5.0 * band as f64
+}
+
+/// The zonal mean of a band and the area it is taken over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ZonalMean {
+    /// `Z_b` (the unit of the quantity).
+    pub mean: f64,
+    /// `W_b` (sr).
+    pub area_sr: f64,
+}
+
+/// The zonal means of `values` over the cells of `grid` where `mask` holds
+/// (module documentation, "Scores"), the band of each cell given by
+/// `bands`; none for a band without such cells.
+///
+/// # Panics
+///
+/// If `values`, `bands` or `mask` do not hold one entry per cell.
+pub fn zonal_means(
+    grid: &SphereGrid,
+    bands: &[usize],
+    values: &[f64],
+    mask: &[bool],
+) -> [Option<ZonalMean>; BANDS] {
+    assert!(
+        values.len() == grid.len() && bands.len() == grid.len() && mask.len() == grid.len(),
+        "zonal means need one value, band and mask entry per cell"
+    );
+    let (mut sum, mut area) = ([0.0; BANDS], [0.0; BANDS]);
+    for i in (0..grid.len()).filter(|&i| mask[i]) {
+        let a = grid.area_sr(i as u32);
+        sum[bands[i]] += a * values[i];
+        area[bands[i]] += a;
+    }
+    core::array::from_fn(|b| {
+        (area[b] > 0.0).then(|| ZonalMean {
+            mean: sum[b] / area[b],
+            area_sr: area[b],
+        })
+    })
+}
+
+/// The scores of a model field against an observed one (module
+/// documentation, "Scores").
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Score {
+    /// The area-weighted root mean square of the zonal-mean errors.
+    pub rms: f64,
+    /// The largest zonal-mean error by magnitude, signed (model minus
+    /// observation).
+    pub largest: f64,
+    /// The band of `largest`.
+    pub largest_band: usize,
+    /// The model's mean over the cells.
+    pub model_mean: f64,
+    /// The observation's mean over the cells.
+    pub observed_mean: f64,
+}
+
+/// The scores of `model` against `observed` over the cells of `grid` where
+/// `mask` holds (module documentation, "Scores"); none without such cells.
+///
+/// # Panics
+///
+/// As [`zonal_means`].
+pub fn score(
+    grid: &SphereGrid,
+    bands: &[usize],
+    model: &[f64],
+    observed: &[f64],
+    mask: &[bool],
+) -> Option<Score> {
+    let zm = zonal_means(grid, bands, model, mask);
+    let zo = zonal_means(grid, bands, observed, mask);
+    let (mut squares, mut weight) = (0.0, 0.0);
+    let mut largest: Option<(f64, usize)> = None;
+    for b in 0..BANDS {
+        if let (Some(m), Some(o)) = (zm[b], zo[b]) {
+            let e = m.mean - o.mean;
+            squares += m.area_sr * e * e;
+            weight += m.area_sr;
+            if largest.is_none_or(|(l, _)| e.abs() > l.abs()) {
+                largest = Some((e, b));
+            }
+        }
+    }
+    let (largest, largest_band) = largest?;
+    let mean = |values: &[f64]| {
+        let (mut sum, mut area) = (0.0, 0.0);
+        for i in (0..grid.len()).filter(|&i| mask[i]) {
+            let a = grid.area_sr(i as u32);
+            sum += a * values[i];
+            area += a;
+        }
+        sum / area
+    };
+    Some(Score {
+        rms: (squares / weight).sqrt(),
+        largest,
+        largest_band,
+        model_mean: mean(model),
+        observed_mean: mean(observed),
+    })
+}
+
+/// The annual mean of twelve monthly values per cell: the sum of the months
+/// in month order, divided by 12 (as the Climate stage's annual fields).
+pub fn annual_mean(months: &[Vec<f64>]) -> Vec<f64> {
+    (0..months[0].len())
+        .map(|i| {
+            let mut sum = 0.0;
+            for month in months {
+                sum += month[i];
+            }
+            sum / months.len() as f64
+        })
+        .collect()
+}
+
+/// A period of the scores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Period {
+    /// The annual mean.
+    Annual,
+    /// January (month index 0).
+    January,
+    /// July (month index 6).
+    July,
+}
+
+impl Period {
+    /// The periods, in the order of the report.
+    pub const ALL: [Period; 3] = [Period::Annual, Period::January, Period::July];
+
+    /// The name in keys and file names.
+    pub fn name(self) -> &'static str {
+        match self {
+            Period::Annual => "annual",
+            Period::January => "january",
+            Period::July => "july",
+        }
+    }
+
+    /// The values of the period: the annual mean of `months`, or a month.
+    fn of(self, months: &[Vec<f64>], annual: &[f64]) -> Vec<f64> {
+        match self {
+            Period::Annual => annual.to_vec(),
+            Period::January => months[0].clone(),
+            Period::July => months[6].clone(),
+        }
+    }
+}
+
+/// A quantity of the scores, with its unit in the report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quantity {
+    /// Temperature, K.
+    Temperature,
+    /// Precipitation, m/s, reported in mm/day.
+    Precipitation,
+}
+
+impl Quantity {
+    /// The name in keys and file names.
+    pub fn name(self) -> &'static str {
+        match self {
+            Quantity::Temperature => "temperature",
+            Quantity::Precipitation => "precipitation",
+        }
+    }
+
+    /// The unit suffix of the report's keys.
+    fn suffix(self) -> &'static str {
+        match self {
+            Quantity::Temperature => "k",
+            Quantity::Precipitation => "mm_day",
+        }
+    }
+
+    /// The factor from SI to the report's unit.
+    fn factor(self) -> f64 {
+        match self {
+            Quantity::Temperature => 1.0,
+            Quantity::Precipitation => MM_DAY_PER_M_S,
+        }
+    }
+}
+
+/// The model and the observation of a quantity at the cells: monthly
+/// (January first) and annual.
+struct Pair {
+    model_months: Vec<Vec<f64>>,
+    observed_months: Vec<Vec<f64>>,
+    model_annual: Vec<f64>,
+    observed_annual: Vec<f64>,
+}
+
+impl Pair {
+    fn new(model_months: Vec<Vec<f64>>, observed_months: Vec<Vec<f64>>) -> Self {
+        let model_annual = annual_mean(&model_months);
+        let observed_annual = annual_mean(&observed_months);
+        Self {
+            model_months,
+            observed_months,
+            model_annual,
+            observed_annual,
+        }
+    }
+
+    fn model(&self, period: Period) -> Vec<f64> {
+        period.of(&self.model_months, &self.model_annual)
+    }
+
+    fn observed(&self, period: Period) -> Vec<f64> {
+        period.of(&self.observed_months, &self.observed_annual)
+    }
+}
+
+/// Reads the `.kraster` file `name` of the data directory `dir`.
+fn read_data(dir: &Path, name: &str) -> Result<Raster, String> {
+    let path = dir.join(name);
+    let bytes = std::fs::read(&path).map_err(|e| {
+        format!(
+            "{}: {e} (download and convert the data with tools/earth_data.py, \
+             tools/README.md)",
+            path.display()
+        )
+    })?;
+    read_raster(bytes.as_slice()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Checks that an observed raster has the unit `unit` and twelve layers.
+fn check_monthly(raster: &Raster, name: &str, unit: &str) -> Result<(), String> {
+    if raster.unit != unit || raster.layers.len() != MONTHS {
+        return Err(format!(
+            "{name} holds {} layers in `{}`, not {MONTHS} months in `{unit}`",
+            raster.layers.len(),
+            raster.unit
+        ));
+    }
+    Ok(())
+}
+
+/// `kuniumi calibrate` (module documentation, "Steps").
+pub fn run(args: &CalibrateArgs) -> Result<(), String> {
+    let start = Instant::now();
+    let rasters = DATA_FILES
+        .iter()
+        .map(|name| read_data(&args.data, name))
+        .collect::<Result<Vec<_>, _>>()?;
+    let [
+        land_fraction,
+        land_height,
+        ocean_height,
+        temperature,
+        precipitation,
+    ] = <[Raster; 5]>::try_from(rasters).expect("five files");
+    check_monthly(&temperature, TEMPERATURE_FILE, "K")?;
+    check_monthly(&precipitation, PRECIPITATION_FILE, "m/s")?;
+
+    let settings = Settings {
+        cells: args.cells,
+        ..Settings::default()
+    };
+    settings.validate().map_err(|e| e.to_string())?;
+    let grid = kuniumi_sim::stages::grid::run(&settings, args.seed)
+        .map_err(|e| format!("cannot build the grid: {e}"))?;
+    eprintln!("[grid] {} cells", grid.len());
+    let relief = earth_relief(&grid, &land_fraction, &land_height, &ocean_height)?;
+    drop((land_fraction, land_height, ocean_height));
+    eprintln!(
+        "[relief] land {:.4} of the cells",
+        land_share(&grid, &relief.heights_m)
+    );
+
+    let params = PlanetParams::earth();
+    let mut last = String::new();
+    let climate = climate::climate(&params, &grid, &relief.heights_m, 0.0, &mut |p| {
+        let line = format!("[climate] {:.0}%", p * 100.0);
+        if line != last {
+            eprintln!("{line}");
+            last = line;
+        }
+    });
+    eprintln!("[climate] 100%");
+    let warnings = climate.warnings();
+    for warning in &warnings {
+        eprintln!("warning: climate: {warning}");
+    }
+
+    let temperature = Pair::new(
+        climate.sea_surface.temperature.surface_k.to_vec(),
+        (0..MONTHS).map(|m| temperature.on_grid(m, &grid)).collect(),
+    );
+    let precipitation_means = precipitation.area_means(&grid, PRECIPITATION_SUBDIVISIONS);
+    let precipitation_fallback_cells = precipitation_means.fallback_cells;
+    let precipitation = Pair::new(
+        climate.moisture.precipitation_m_s.to_vec(),
+        precipitation_means.layers,
+    );
+    let run_time_s = start.elapsed().as_secs_f64();
+
+    let out = &args.out;
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    let report = Report {
+        args,
+        grid: &grid,
+        relief: &relief,
+        climate: &climate,
+        warnings: &warnings,
+        temperature: &temperature,
+        precipitation: &precipitation,
+        precipitation_fallback_cells,
+        run_time_s,
+    };
+    let path = out.join(REPORT_FILE);
+    std::fs::write(&path, write_report(&report)).map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("wrote {}", path.display());
+    write_images(&report)
+}
+
+/// The land share of the cells' area: cells above the sea level 0 m.
+fn land_share(grid: &SphereGrid, heights_m: &[f64]) -> f64 {
+    let (mut land, mut total) = (0.0, 0.0);
+    for (i, &h) in heights_m.iter().enumerate() {
+        let a = grid.area_sr(i as u32);
+        total += a;
+        if h > 0.0 {
+            land += a;
+        }
+    }
+    land / total
+}
+
+/// What the report and the images are made of.
+struct Report<'a> {
+    args: &'a CalibrateArgs,
+    grid: &'a SphereGrid,
+    relief: &'a Relief,
+    climate: &'a Climate,
+    warnings: &'a [String],
+    temperature: &'a Pair,
+    precipitation: &'a Pair,
+    precipitation_fallback_cells: u32,
+    run_time_s: f64,
+}
+
+impl Report<'_> {
+    fn pair(&self, quantity: Quantity) -> &Pair {
+        match quantity {
+            Quantity::Temperature => self.temperature,
+            Quantity::Precipitation => self.precipitation,
+        }
+    }
+
+    /// The land mask: cells above the sea level 0 m.
+    fn land(&self) -> Vec<bool> {
+        self.relief.heights_m.iter().map(|&h| h > 0.0).collect()
+    }
+
+    fn bands(&self) -> Vec<usize> {
+        self.grid
+            .positions()
+            .iter()
+            .map(|&p| band_of(coords::lat_lon(p).0))
+            .collect()
+    }
+}
+
+/// The text of `report.txt`: `key = value` lines with `#` comments, as
+/// `metrics.txt`.
+fn write_report(report: &Report<'_>) -> String {
+    let Report {
+        args,
+        grid,
+        relief,
+        climate,
+        warnings,
+        run_time_s,
+        ..
+    } = *report;
+    let mut t = String::new();
+    let _ = writeln!(
+        t,
+        "# kuniumi Earth calibration (ticket M4-08): the climate model on Earth's\n\
+         # relief (ETOPO 2022), scored against observed climate (NCEP/NCAR\n\
+         # Reanalysis 1 2 m air temperature and GPCP v2.3 precipitation,\n\
+         # 1991-2020 monthly climatologies; docs/decisions.md, D-16)."
+    );
+    let _ = writeln!(t, "generator_version = {GENERATOR_VERSION}");
+    let _ = writeln!(t, "cells = {}", grid.len());
+    let _ = writeln!(t, "seed = {}", args.seed);
+    let _ = writeln!(t, "data = {}", args.data.display());
+    let _ = writeln!(t, "run_time_s = {run_time_s:.1}");
+
+    let _ = writeln!(
+        t,
+        "\n# Relief: each 0.1 degree pixel to the cell nearest its centre; a cell is\n\
+         # land where land covers more than half of it (Earth: about 0.29 of the\n\
+         # surface is land). land_fraction_pixels is the land area of the pixels;\n\
+         # coast_cells hold both land and sea; fallback_cells took the pixel under\n\
+         # their centre, as did precipitation_fallback_cells for the observed\n\
+         # precipitation (the area mean of its boxes over each cell)."
+    );
+    let land = report.land();
+    let _ = writeln!(
+        t,
+        "land_fraction_cells = {:.6}",
+        land_share(grid, &relief.heights_m)
+    );
+    let _ = writeln!(
+        t,
+        "land_fraction_pixels = {:.6}",
+        relief.land_area_sr / relief.area_sr
+    );
+    let coast = relief
+        .land_fraction
+        .iter()
+        .filter(|&&f| f > 0.0 && f < 1.0)
+        .count();
+    let _ = writeln!(t, "coast_cells = {coast}");
+    let _ = writeln!(t, "fallback_cells = {}", relief.fallback_cells);
+    let _ = writeln!(
+        t,
+        "precipitation_fallback_cells = {}",
+        report.precipitation_fallback_cells
+    );
+    let (highest, lowest) = relief
+        .heights_m
+        .iter()
+        .fold((f64::NEG_INFINITY, f64::INFINITY), |(hi, lo), &h| {
+            (if h > hi { h } else { hi }, if h < lo { h } else { lo })
+        });
+    let _ = writeln!(t, "highest_m = {highest:.1}");
+    let _ = writeln!(t, "lowest_m = {lowest:.1}");
+
+    let _ = writeln!(
+        t,
+        "\n# Climate: years to the periodic state of each model, and whether it\n\
+         # was reached; the warnings follow, one per line."
+    );
+    let eb = &climate.energy_balance;
+    let ss = &climate.sea_surface.temperature;
+    let _ = writeln!(t, "energy_balance_years = {}", eb.years);
+    let _ = writeln!(t, "energy_balance_converged = {}", yes_no(eb.converged));
+    let _ = writeln!(t, "coupled_years = {}", ss.years);
+    let _ = writeln!(t, "coupled_converged = {}", yes_no(ss.converged));
+    let _ = writeln!(t, "moisture_years = {}", climate.moisture.years);
+    let _ = writeln!(
+        t,
+        "moisture_converged = {}",
+        yes_no(climate.moisture.converged)
+    );
+    let _ = writeln!(t, "warnings = {}", warnings.len());
+    for w in warnings {
+        let _ = writeln!(t, "warning = {w}");
+    }
+
+    let _ = writeln!(
+        t,
+        "\n# Scores (src/calibrate.rs, \"Scores\"): zonal means in 36 bands of 5\n\
+         # degrees, area-weighted; rms is the root mean square of the zonal-mean\n\
+         # errors (model minus observation) weighted by the bands' areas, largest\n\
+         # the largest error by magnitude at the band centred on largest_band_deg,\n\
+         # and model_mean and observed_mean the area-weighted means. `all` is every\n\
+         # cell, `land` the cells above 0 m. The model's temperature is the sea\n\
+         # surface over the ocean and the air at the cell's height over land; the\n\
+         # observation the air at 2 m over the reanalysis orography, bilinear at\n\
+         # the cell's centre. The observed precipitation is the area mean of\n\
+         # GPCP's 2.5 degree boxes over each cell."
+    );
+    let bands = report.bands();
+    let all = vec![true; grid.len()];
+    for quantity in [Quantity::Temperature, Quantity::Precipitation] {
+        let pair = report.pair(quantity);
+        let (k, unit) = (quantity.factor(), quantity.suffix());
+        for period in Period::ALL {
+            let (model, observed) = (pair.model(period), pair.observed(period));
+            for (domain, mask) in [("all", &all), ("land", &land)] {
+                let key = format!("{}_{}_{domain}", quantity.name(), period.name());
+                match score(grid, &bands, &model, &observed, mask) {
+                    Some(s) => {
+                        let _ = writeln!(t, "{key}_rms_{unit} = {:.3}", k * s.rms);
+                        let _ = writeln!(t, "{key}_largest_{unit} = {:.3}", k * s.largest);
+                        let _ = writeln!(
+                            t,
+                            "{key}_largest_band_deg = {:.1}",
+                            band_centre_deg(s.largest_band)
+                        );
+                        let _ = writeln!(t, "{key}_model_mean_{unit} = {:.3}", k * s.model_mean);
+                        let _ =
+                            writeln!(t, "{key}_observed_mean_{unit} = {:.3}", k * s.observed_mean);
+                    }
+                    None => {
+                        let _ = writeln!(t, "{key} = none");
+                    }
+                }
+            }
+        }
+    }
+
+    let _ = writeln!(
+        t,
+        "\n# Annual zonal means over all cells, from the south: the band's centre\n\
+         # (degrees), the temperature of the model and the observation (K), the\n\
+         # precipitation of the model and the observation (mm/day)."
+    );
+    let zone = |values: &[f64]| zonal_means(grid, &bands, values, &all);
+    let (tm, to) = (
+        zone(&report.temperature.model_annual),
+        zone(&report.temperature.observed_annual),
+    );
+    let (pm, po) = (
+        zone(&report.precipitation.model_annual),
+        zone(&report.precipitation.observed_annual),
+    );
+    for b in 0..BANDS {
+        let cell = |z: Option<ZonalMean>, k: f64| match z {
+            Some(z) => format!("{:.3}", k * z.mean),
+            None => "none".into(),
+        };
+        let _ = writeln!(
+            t,
+            "zonal = {:.1} {} {} {} {}",
+            band_centre_deg(b),
+            cell(tm[b], 1.0),
+            cell(to[b], 1.0),
+            cell(pm[b], MM_DAY_PER_M_S),
+            cell(po[b], MM_DAY_PER_M_S)
+        );
+    }
+
+    let _ = writeln!(
+        t,
+        "\n# Images. Maps: equirectangular, {MAP_WIDTH_PX} x {} pixels, longitude -180\n\
+         # to 180 degrees, north up. relief.png: elevation colours, blue below 0 m.\n\
+         # Annual temperature: viridis from {} to {} K for model and observation,\n\
+         # the difference blue-white-red over +-{} K. Annual precipitation:\n\
+         # viridis on a square-root scale from {} to {} mm/day, the difference\n\
+         # over +-{} mm/day.\n\
+         # Charts: {CHART_WIDTH_PX} x {CHART_HEIGHT_PX} pixels, latitude -90 to 90 degrees\n\
+         # (grid every 30); temperature {} to {} K (every {} K), precipitation {}\n\
+         # to {} mm/day (every {} mm/day). Model red, observation black, over all\n\
+         # cells; model light red and observation grey over land.",
+        MAP_WIDTH_PX / 2,
+        TEMPERATURE_MAP_K.0,
+        TEMPERATURE_MAP_K.1,
+        TEMPERATURE_DIFFERENCE_K,
+        PRECIPITATION_MAP_MM_DAY.0,
+        PRECIPITATION_MAP_MM_DAY.1,
+        PRECIPITATION_DIFFERENCE_MM_DAY,
+        TEMPERATURE_AXES.y_min,
+        TEMPERATURE_AXES.y_max,
+        TEMPERATURE_AXES.y_step,
+        PRECIPITATION_AXES.y_min,
+        PRECIPITATION_AXES.y_max,
+        PRECIPITATION_AXES.y_step,
+    );
+    for name in IMAGE_FILES {
+        let _ = writeln!(t, "image = {name}");
+    }
+    t
+}
+
+fn yes_no(b: bool) -> &'static str {
+    if b { "yes" } else { "no" }
+}
+
+/// Writes the images of [`IMAGE_FILES`] into the output directory.
+fn write_images(report: &Report<'_>) -> Result<(), String> {
+    let out = &report.args.out;
+    let grid = report.grid;
+    let (w, h) = (MAP_WIDTH_PX, MAP_WIDTH_PX / 2);
+    let map = |values: &[f64], colormap: Colormap, range: Range| -> Vec<Rgb8> {
+        render::equirect(grid, values, colormap, range, MAP_WIDTH_PX)
+    };
+    write_png(
+        &out.join(IMAGE_FILES[0]),
+        w,
+        h,
+        &map(
+            &report.relief.heights_m,
+            Colormap::Elevation { sea_level: 0.0 },
+            Range::Auto,
+        ),
+    )?;
+    let mut next = 1;
+    for (quantity, (lo, hi), half, colormap) in [
+        (
+            Quantity::Temperature,
+            TEMPERATURE_MAP_K,
+            TEMPERATURE_DIFFERENCE_K,
+            Colormap::Viridis,
+        ),
+        (
+            Quantity::Precipitation,
+            PRECIPITATION_MAP_MM_DAY,
+            PRECIPITATION_DIFFERENCE_MM_DAY,
+            Colormap::ViridisSqrt,
+        ),
+    ] {
+        let pair = report.pair(quantity);
+        let k = quantity.factor();
+        let scaled = |v: &[f64]| v.iter().map(|x| k * x).collect::<Vec<_>>();
+        let (model, observed) = (scaled(&pair.model_annual), scaled(&pair.observed_annual));
+        let difference: Vec<f64> = model.iter().zip(&observed).map(|(m, o)| m - o).collect();
+        let range = Range::Fixed { min: lo, max: hi };
+        for (values, colormap, range) in [
+            (&model, colormap, range),
+            (&observed, colormap, range),
+            (
+                &difference,
+                Colormap::Diverging { centre: 0.0 },
+                Range::Fixed {
+                    min: -half,
+                    max: half,
+                },
+            ),
+        ] {
+            write_png(
+                &out.join(IMAGE_FILES[next]),
+                w,
+                h,
+                &map(values, colormap, range),
+            )?;
+            next += 1;
+        }
+    }
+
+    let bands = report.bands();
+    let all = vec![true; grid.len()];
+    let land = report.land();
+    for (quantity, axes) in [
+        (Quantity::Temperature, TEMPERATURE_AXES),
+        (Quantity::Precipitation, PRECIPITATION_AXES),
+    ] {
+        let pair = report.pair(quantity);
+        let k = quantity.factor();
+        for period in Period::ALL {
+            let mut series = Vec::new();
+            for (values, mask, colour) in [
+                (pair.model(period), &land, MODEL_LAND_COLOUR),
+                (pair.observed(period), &land, OBSERVED_LAND_COLOUR),
+                (pair.model(period), &all, MODEL_COLOUR),
+                (pair.observed(period), &all, OBSERVED_COLOUR),
+            ] {
+                let zm = zonal_means(grid, &bands, &values, mask);
+                for run in runs(&zm, k) {
+                    series.push((run, colour));
+                }
+            }
+            let lines: Vec<Line<'_>> = series
+                .iter()
+                .map(|(points, colour)| Line {
+                    points,
+                    colour: *colour,
+                })
+                .collect();
+            let pixels = chart::lines(CHART_WIDTH_PX, CHART_HEIGHT_PX, &axes, &lines);
+            let name = format!("zonal_{}_{}.png", quantity.name(), period.name());
+            debug_assert!(IMAGE_FILES.contains(&name.as_str()));
+            write_png(&out.join(&name), CHART_WIDTH_PX, CHART_HEIGHT_PX, &pixels)?;
+        }
+    }
+    Ok(())
+}
+
+/// The runs of consecutive bands that have a zonal mean, as points
+/// `(band centre in degrees, k · mean)`.
+fn runs(zonal: &[Option<ZonalMean>; BANDS], k: f64) -> Vec<Vec<(f64, f64)>> {
+    let mut runs = Vec::new();
+    let mut current = Vec::new();
+    for (b, z) in zonal.iter().enumerate() {
+        match z {
+            Some(z) => current.push((band_centre_deg(b), k * z.mean)),
+            None => {
+                if !current.is_empty() {
+                    runs.push(std::mem::take(&mut current));
+                }
+            }
+        }
+    }
+    if !current.is_empty() {
+        runs.push(current);
+    }
+    runs
+}
+
+/// Encodes `pixels` as a PNG and writes it to `path`.
+fn write_png(path: &Path, width: u32, height: u32, pixels: &[Rgb8]) -> Result<(), String> {
+    std::fs::write(path, png::encode_rgb8(width, height, pixels))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("wrote {} ({width}x{height})", path.display());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

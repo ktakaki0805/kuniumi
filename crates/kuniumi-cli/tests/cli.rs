@@ -922,7 +922,14 @@ fn help_exits_with_code_0() {
         let o = kuniumi(args);
         assert!(o.status.success(), "{args:?}: {o:?}");
         let text = stdout(&o);
-        for command in ["version", "params", "generate", "grid", "test-image"] {
+        for command in [
+            "version",
+            "params",
+            "generate",
+            "grid",
+            "calibrate",
+            "test-image",
+        ] {
             assert!(text.contains(command), "{args:?}: {command}: {text}");
         }
     }
@@ -1383,4 +1390,211 @@ fn generate_reports_a_bad_planet_file_and_writes_nothing() {
         assert!(message.contains(part), "{path}: {text}");
         assert!(!dir.exists(), "{path}: {} was created", dir.display());
     }
+}
+
+/// The value of `key` in a `key = value` report.
+fn report_value(text: &str, key: &str) -> String {
+    let prefix = format!("{key} = ");
+    text.lines()
+        .find_map(|l| l.strip_prefix(&prefix))
+        .unwrap_or_else(|| panic!("`{key}` missing from\n{text}"))
+        .to_owned()
+}
+
+/// A regular raster covering the sphere, `rows × columns` pixels, named
+/// `name` in `unit`, one layer per month of `f(month, lat, lon)`.
+fn synthetic_raster(
+    name: &str,
+    unit: &str,
+    rows: usize,
+    columns: usize,
+    layers: usize,
+    f: impl Fn(usize, f64, f64) -> f64,
+) -> kuniumi_io::raster::Raster {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    let lat: Vec<f64> = (0..rows)
+        .map(|r| FRAC_PI_2 - (r as f64 + 0.5) * PI / rows as f64)
+        .collect();
+    let lon: Vec<f64> = (0..columns)
+        .map(|c| -PI + (c as f64 + 0.5) * TAU / columns as f64)
+        .collect();
+    let layers = (0..layers)
+        .map(|m| {
+            let mut values = Vec::with_capacity(rows * columns);
+            for &a in &lat {
+                for &b in &lon {
+                    values.push(f(m, a, b));
+                }
+            }
+            values
+        })
+        .collect();
+    kuniumi_io::raster::Raster {
+        name: name.into(),
+        unit: unit.into(),
+        latitudes_rad: lat,
+        longitudes_rad: lon,
+        layers,
+    }
+}
+
+/// A data directory for `kuniumi calibrate` written by hand: a continent
+/// from 40° S to 60° N and 60° W to 30° E at 500 m in a sea 4,000 m deep,
+/// the temperature `300 − 40 sin²φ + (m − 5.5)` K in month `m` (0 for
+/// January) and the precipitation `2 + 2 cos²φ` mm/day. Their global means
+/// over the year: `300 − 40/3` K and `2 + 4/3` mm/day.
+#[allow(clippy::disallowed_methods)] // std's sin and cos: test data only.
+fn synthetic_data(dir: &Path) {
+    use std::f64::consts::PI;
+    std::fs::create_dir_all(dir).expect("data directory");
+    let deg = PI / 180.0;
+    let land = |lat: f64, lon: f64| {
+        (-40.0 * deg..=60.0 * deg).contains(&lat) && (-60.0 * deg..=30.0 * deg).contains(&lon)
+    };
+    let mm_day = 1.0 / 86_400_000.0;
+    let rasters = [
+        (
+            "relief_land_fraction.kraster",
+            synthetic_raster("land_fraction", "1", 90, 180, 1, |_, a, b| {
+                if land(a, b) { 1.0 } else { 0.0 }
+            }),
+        ),
+        (
+            "relief_land_height.kraster",
+            synthetic_raster("land_height", "m", 90, 180, 1, |_, a, b| {
+                if land(a, b) { 500.0 } else { 0.0 }
+            }),
+        ),
+        (
+            "relief_ocean_height.kraster",
+            synthetic_raster("ocean_height", "m", 90, 180, 1, |_, a, b| {
+                if land(a, b) { 0.0 } else { -4_000.0 }
+            }),
+        ),
+        (
+            "temperature.kraster",
+            synthetic_raster("temperature", "K", 46, 96, 12, |m, a, _| {
+                300.0 - 40.0 * a.sin() * a.sin() + (m as f64 - 5.5)
+            }),
+        ),
+        (
+            "precipitation.kraster",
+            synthetic_raster("precipitation", "m/s", 36, 72, 12, |_, a, _| {
+                (2.0 + 2.0 * a.cos() * a.cos()) * mm_day
+            }),
+        ),
+    ];
+    for (file, raster) in rasters {
+        let mut bytes = Vec::new();
+        kuniumi_io::raster::write_raster(&mut bytes, &raster).expect("a valid raster");
+        std::fs::write(dir.join(file), bytes).expect("write the raster");
+    }
+}
+
+#[test]
+fn calibrate_writes_the_report_and_its_images() {
+    let dir = scratch("calibrate_writes_the_report_and_its_images");
+    let data = dir.join("data");
+    synthetic_data(&data);
+    let out = dir.join("out");
+    let o = kuniumi(&[
+        "calibrate",
+        "--data",
+        data.to_str().expect("UTF-8 path"),
+        "--out",
+        out.to_str().expect("UTF-8 path"),
+        "--cells",
+        "1000",
+    ]);
+    assert!(o.status.success(), "{o:?}");
+    assert!(stderr(&o).contains("[climate] 100%"), "{}", stderr(&o));
+    let text = std::fs::read_to_string(out.join("report.txt")).expect("report.txt");
+    assert_eq!(report_value(&text, "cells"), "1000");
+    assert_eq!(report_value(&text, "seed"), "1");
+    assert_eq!(report_value(&text, "fallback_cells"), "0");
+    assert_eq!(report_value(&text, "precipitation_fallback_cells"), "0");
+    // The continent covers (sin 60° + sin 40°) / 2 · 90/360 of the sphere.
+    let continent = (0.866_025_403_784_438_6 + 0.642_787_609_686_539_3) / 2.0 / 4.0;
+    let land: f64 = report_value(&text, "land_fraction_pixels").parse().unwrap();
+    assert!((land - continent).abs() < 0.01, "{land} {continent}");
+    let cells: f64 = report_value(&text, "land_fraction_cells").parse().unwrap();
+    assert!((cells - continent).abs() < 0.03, "{cells} {continent}");
+    // The observations through the rasters, the bilinear sampling (the
+    // temperature) and the area means (the precipitation): their global
+    // means within the sampling error of 1,000 cells.
+    let value = |key: &str| -> f64 { report_value(&text, key).parse().unwrap() };
+    let t = value("temperature_annual_all_observed_mean_k");
+    assert!((t - (300.0 - 40.0 / 3.0)).abs() < 0.1, "{t}");
+    let tj = value("temperature_january_all_observed_mean_k");
+    assert!((tj - (t - 5.5)).abs() < 2e-3, "{tj} {t}");
+    // July, month 6, is 0.5 K above the annual mean.
+    let tl = value("temperature_july_all_observed_mean_k");
+    assert!((tl - (t + 0.5)).abs() < 2e-3, "{tl} {t}");
+    let p = value("precipitation_annual_all_observed_mean_mm_day");
+    assert!((p - (2.0 + 4.0 / 3.0)).abs() < 0.02, "{p}");
+    // Every score row: 2 quantities × 3 periods × 2 domains.
+    for quantity in [("temperature", "k"), ("precipitation", "mm_day")] {
+        for period in ["annual", "january", "july"] {
+            for domain in ["all", "land"] {
+                let key = format!("{}_{period}_{domain}", quantity.0);
+                for part in ["rms", "largest", "model_mean", "observed_mean"] {
+                    let v: f64 = report_value(&text, &format!("{key}_{part}_{}", quantity.1))
+                        .parse()
+                        .unwrap();
+                    assert!(v.is_finite(), "{key} {part}");
+                }
+                report_value(&text, &format!("{key}_largest_band_deg"));
+            }
+        }
+    }
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with("zonal = ")).count(),
+        36
+    );
+    let maps = [
+        "relief.png",
+        "temperature_annual_model.png",
+        "temperature_annual_observed.png",
+        "temperature_annual_difference.png",
+        "precipitation_annual_model.png",
+        "precipitation_annual_observed.png",
+        "precipitation_annual_difference.png",
+    ];
+    for map in maps {
+        assert_eq!(png_size(&out.join(map)), (2048, 1024), "{map}");
+        assert!(text.contains(&format!("\nimage = {map}\n")), "{map}");
+    }
+    for quantity in ["temperature", "precipitation"] {
+        for period in ["annual", "january", "july"] {
+            let chart = format!("zonal_{quantity}_{period}.png");
+            assert_eq!(png_size(&out.join(&chart)), (1040, 540), "{chart}");
+            assert!(text.contains(&format!("\nimage = {chart}\n")), "{chart}");
+        }
+    }
+    // The report, the 13 images and nothing else.
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 14);
+}
+
+#[test]
+fn calibrate_names_a_missing_data_file() {
+    let dir = scratch("calibrate_names_a_missing_data_file");
+    let data = dir.join("data");
+    synthetic_data(&data);
+    std::fs::remove_file(data.join("precipitation.kraster")).unwrap();
+    let out = dir.join("out");
+    let o = kuniumi(&[
+        "calibrate",
+        "--data",
+        data.to_str().expect("UTF-8 path"),
+        "--out",
+        out.to_str().expect("UTF-8 path"),
+        "--cells",
+        "1000",
+    ]);
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let err = stderr(&o);
+    assert!(err.starts_with("error:"), "{err}");
+    assert!(err.contains("precipitation.kraster"), "{err}");
+    assert!(err.contains("tools/earth_data.py"), "{err}");
+    assert!(!out.exists());
 }

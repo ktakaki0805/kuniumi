@@ -2,7 +2,7 @@
 
 - Status: draft
 - Milestone: M4
-- Depends on: M4-07, M4-08
+- Depends on: M4-07, M4-60
 - Crates: kuniumi-sim (stages/erosion, stages/climate)
 - Design: 侵食と地形発達 / 基本方程式; 気候モデル / 構成要素
 - Decisions: none
@@ -26,7 +26,8 @@ In:
   uplift (up to 10 mm/yr) is never eroded. A floor under the rain of
   erosion gave 6.6 to 27 km at 0.1 m/yr and 3.8 to 17 km at 0.3 m/yr (not
   chosen).
-- Rain on the dry land: the calibration of the moisture on Earth (M4-08)
+- Rain on the dry land: the calibration of the moisture on Earth (M4-60,
+  split from M4-08)
   or a background precipitation in the moisture model, against Earth's
   share of arid and hyper-arid land.
 - A limit on relief where erosion is slow: threshold hillslopes or another

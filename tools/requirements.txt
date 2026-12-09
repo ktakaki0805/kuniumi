@@ -1,2 +1,6 @@
 # Packages for the development scripts in tools/ (D-11), pinned exactly.
 mpmath==1.4.1
+# Reading NetCDF-4 (HDF5) reference data and reducing it (earth_data.py,
+# ticket M4-08; D-11).
+numpy==2.5.5
+h5py==3.16.0

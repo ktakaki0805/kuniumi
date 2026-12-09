@@ -14,6 +14,7 @@ use kuniumi_math::units::deg_to_rad;
 use kuniumi_sim::SimError;
 use kuniumi_world::{GENERATOR_VERSION, PlanetParams, Settings, Warning};
 
+mod calibrate;
 mod grid_report;
 
 use grid_report::{GridStats, RunInfo};
@@ -42,6 +43,10 @@ enum Command {
     Generate(GenerateArgs),
     /// Build the cell grid and write maps of its cells and statistics
     Grid(GridArgs),
+    /// Run the climate on Earth's real topography and score it against
+    /// observed climate: report.txt, maps and zonal-mean charts (the data
+    /// come from tools/earth_data.py)
+    Calibrate(calibrate::CalibrateArgs),
     /// Write a test image to check the image pipeline
     TestImage {
         /// The PNG file to write
@@ -138,6 +143,7 @@ fn run(command: Option<Command>) -> Result<(), String> {
         }
         Some(Command::Generate(args)) => generate(&args),
         Some(Command::Grid(args)) => grid(&args),
+        Some(Command::Calibrate(args)) => calibrate::run(&args),
         Some(Command::TestImage { file }) => test_image(&file),
     }
 }
@@ -318,7 +324,7 @@ mod tests {
 
     /// Every subcommand with the arguments its help must list, written by
     /// hand: long options as `--name <VALUE>`, positionals as `<VALUE>`.
-    const EXPECTED: [(&str, &[&str]); 5] = [
+    const EXPECTED: [(&str, &[&str]); 6] = [
         ("version", &[]),
         ("params", &[]),
         (
@@ -333,6 +339,10 @@ mod tests {
         (
             "grid",
             &["--seed <N>", "--out <DIR>", "--cells <N>", "--width <PX>"],
+        ),
+        (
+            "calibrate",
+            &["--data <DIR>", "--out <DIR>", "--cells <N>", "--seed <N>"],
         ),
         ("test-image", &["<FILE.png>"]),
     ];
@@ -408,6 +418,10 @@ mod tests {
             assert!(text.contains(&bounds), "{command}: {bounds}: {text}");
             assert!(text.contains(default), "{command}: {default}: {text}");
         }
+        let text = help(&["kuniumi", "calibrate", "--help"]);
+        assert!(text.contains(&bounds), "calibrate: {bounds}: {text}");
+        assert!(text.contains("[default: 40000]"), "{text}");
+        assert!(text.contains("[default: 1]"), "{text}");
         let text = help(&["kuniumi", "grid", "--help"]);
         assert!(text.contains("[default: 2048]"), "{text}");
         let width_bounds = format!("2 to {MAX_WIDTH_PX}");
@@ -464,6 +478,28 @@ mod tests {
             Ok(Some(Command::Grid(a))) => assert_eq!((a.cells, a.width), (650_000, 2048)),
             other => panic!("{other:?}"),
         }
+        match parse(&["kuniumi", "calibrate", "--data", "d", "--out", "o"]) {
+            Ok(Some(Command::Calibrate(a))) => {
+                assert_eq!((a.cells, a.seed), (40_000, 1));
+                assert_eq!((a.data, a.out), (PathBuf::from("d"), PathBuf::from("o")));
+            }
+            other => panic!("{other:?}"),
+        }
+        match parse(&[
+            "kuniumi",
+            "calibrate",
+            "--data",
+            "d",
+            "--out",
+            "o",
+            "--cells",
+            "10000",
+            "--seed",
+            "4",
+        ]) {
+            Ok(Some(Command::Calibrate(a))) => assert_eq!((a.cells, a.seed), (10_000, 4)),
+            other => panic!("{other:?}"),
+        }
         match parse(&["kuniumi", "test-image", "a.png"]) {
             Ok(Some(Command::TestImage { file })) => assert_eq!(file, PathBuf::from("a.png")),
             other => panic!("{other:?}"),
@@ -488,6 +524,23 @@ mod tests {
         assert_eq!(
             kind(&["kuniumi", "test-image"]),
             ErrorKind::MissingRequiredArgument
+        );
+        assert_eq!(
+            kind(&["kuniumi", "calibrate", "--out", "o"]),
+            ErrorKind::MissingRequiredArgument
+        );
+        assert_eq!(
+            kind(&[
+                "kuniumi",
+                "calibrate",
+                "--data",
+                "d",
+                "--out",
+                "o",
+                "--cells",
+                "999"
+            ]),
+            ErrorKind::ValueValidation
         );
         assert_eq!(
             kind(&["kuniumi", "generate", "--seed", "-1", "--out", "x"]),

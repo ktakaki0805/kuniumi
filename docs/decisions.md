@@ -148,6 +148,20 @@ quantity accepts its SI key or one human-unit key.
 Köppen–Geiger maps of Beck et al. (2018); observed temperature and
 precipitation datasets are chosen in M4-08. Each dataset's licence and citation
 is recorded here before use. Data is downloaded by scripts and never committed.
+`tools/earth_data.py` downloads into the git-ignored `data/earth/` and checks
+each file's SHA-256.
+
+| Dataset | Used for | Licence | Citation | Added by |
+| --- | --- | --- | --- | --- |
+| ETOPO 2022, 60″ ice-surface elevation (NetCDF) | Earth's relief | CC0-1.0 (NOAA, not subject to copyright in the US; NOAA waives the rest worldwide) | NOAA National Centers for Environmental Information (2022): ETOPO 2022 15 Arc-Second Global Relief Model, doi:10.25921/fd45-gt74 | M4-08 |
+| NCEP/NCAR Reanalysis 1, 2 m air temperature, monthly long-term mean 1991–2020 (NOAA PSL) | observed temperature | no restrictions; PSL asks for the acknowledgement "NCEP Reanalysis data provided by the NOAA PSL, Boulder, Colorado, USA, from their website at https://psl.noaa.gov" | Kalnay, E., et al. (1996): The NCEP/NCAR 40-Year Reanalysis Project, Bull. Amer. Meteor. Soc. 77, 437–471 | M4-08 |
+| GPCP v2.3 monthly precipitation, long-term mean 1991–2020 (NOAA PSL) | observed precipitation | non-proprietary, no restrictions (NCEI's use agreement of the GPCP CDR; PSL); acknowledgement "GPCP Precipitation data provided by the NOAA PSL, Boulder, Colorado, USA, from their website at https://psl.noaa.gov" | Adler, R. F., et al. (2018): The Global Precipitation Climatology Project (GPCP) Monthly Analysis (New Version 2.3) and a Review of 2017 Global Precipitation, Atmosphere 9(4), 138, doi:10.3390/atmos9040138; and Adler, R. F., et al. (2003): The Version 2 Global Precipitation Climatology Project (GPCP) Monthly Precipitation Analysis (1979–Present), J. Hydrometeor. 4, 1147–1167 (the file's own citation) | M4-08 |
+
+The Köppen–Geiger maps are recorded by M5-04, which uses them. Chosen with
+the owner in M4-08 over ERA5 (better, but its download needs a Copernicus
+account), Berkeley Earth and WorldClim (non-commercial licences), and CRU and
+GPCC (land only).
+(changed 2026-12-09: the datasets of M4-08)
 
 **D-17 FFT.** Written in-house (radix-2), so results are identical on every CPU;
 external FFT crates choose different code paths per instruction set.

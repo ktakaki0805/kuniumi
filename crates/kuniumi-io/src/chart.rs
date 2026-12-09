@@ -1,5 +1,6 @@
 //! Charts drawn into pixel buffers, for images that humans and Claude Code
-//! look at: so far bar charts of histograms ([`histogram`]).
+//! look at: bar charts of histograms ([`histogram`]) and line charts
+//! ([`lines`], ticket M4-08; its layout under "Line charts").
 //!
 //! A chart is a row-major buffer of [`Rgb8`] pixels, top row first, ready for
 //! [`crate::png::encode_rgb8`]. It holds no text: the numbers it shows, and
@@ -276,6 +277,231 @@ pub fn histogram(
         pixels[y * width + margin - 1] = AXIS;
     }
     pixels
+}
+
+/// The ranges of the axes of a line chart ([`lines`]) and the spacing of
+/// their grid lines.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LineAxes {
+    /// The value at the left edge of the plot.
+    pub x_min: f64,
+    /// The value at the right edge of the plot, above `x_min`.
+    pub x_max: f64,
+    /// The spacing of the vertical grid lines, positive.
+    pub x_step: f64,
+    /// The value at the bottom of the plot.
+    pub y_min: f64,
+    /// The value at the top of the plot, above `y_min`.
+    pub y_max: f64,
+    /// The spacing of the horizontal grid lines, positive.
+    pub y_step: f64,
+}
+
+/// A line of a line chart: its points `(x, y)` in the units of the
+/// [`LineAxes`], joined in order by straight segments.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Line<'a> {
+    /// The points; a single point is drawn as a dot.
+    pub points: &'a [(f64, f64)],
+    /// The colour.
+    pub colour: Rgb8,
+}
+
+/// A line chart of `lines` on `axes`, `width_px × height_px` pixels.
+///
+/// # Line charts
+///
+/// The plot is `P × Q` pixels inside the margin of [`MARGIN_PX`] (`M`), on
+/// a white [`BACKGROUND`], as for [`histogram`]. The value `(x, y)` lies at
+/// `u = (x − x_min)/(x_max − x_min) · P` columns from the left edge of the
+/// plot and `v = (y_max − y)/(y_max − y_min) · Q` rows from its top; the
+/// pixel of a position `(u, v)` in the plot is column `⌊u⌋` and row `⌊v⌋`,
+/// at most `P − 1` and `Q − 1` (so `x_max` and `y_min` fall on the last
+/// column and row). In drawing order:
+///
+/// 1. [`GRID`] lines across the plot at every whole multiple of `x_step`
+///    from `x_min` to `x_max` (vertical) and of `y_step` from `y_min` to
+///    `y_max` (horizontal), on the column or row of their value.
+/// 2. The lines, in order (a later one over an earlier one): each segment
+///    between consecutive points is clipped to the plot (Liang–Barsky, on
+///    the positions `(u, v)`), then sampled at the `n + 1` positions
+///    `(u₀ + k Δu / n, v₀ + k Δv / n)`, `k = 0 … n`, with
+///    `n = max(1, ⌈max(|Δu|, |Δv|)⌉)` of the clipped segment, each
+///    colouring the 2 × 2 pixels whose top-left one is its pixel, within
+///    the plot: lines two pixels thick. A line of one point is a dot,
+///    drawn if the point lies in the plot.
+/// 3. [`AXIS`] lines just outside the plot, below it and left of it, as
+///    for [`histogram`].
+///
+/// Only `+ − × ÷`, comparisons, `floor`, `ceil` and conversions are used,
+/// so the pixels are the same on every platform.
+///
+/// # Panics
+///
+/// If the image is not larger than the margins (at least 41 × 41 pixels),
+/// if a bound or step of `axes` is not finite, `x_min ≥ x_max`,
+/// `y_min ≥ y_max`, a range `x_max − x_min` or `y_max − y_min` is not finite,
+/// a step is not positive, there would be more grid lines than columns or
+/// rows, or a point is not finite.
+pub fn lines(width_px: u32, height_px: u32, axes: &LineAxes, lines: &[Line<'_>]) -> Vec<Rgb8> {
+    assert!(
+        width_px > 2 * MARGIN_PX && height_px > 2 * MARGIN_PX,
+        "a chart of {width_px} x {height_px} pixels is not larger than its margins"
+    );
+    let LineAxes {
+        x_min,
+        x_max,
+        x_step,
+        y_min,
+        y_max,
+        y_step,
+    } = *axes;
+    let (x_range, y_range) = (x_max - x_min, y_max - y_min);
+    assert!(
+        x_min < x_max && y_min < y_max && x_range.is_finite() && y_range.is_finite(),
+        "a line chart needs finite x_min < x_max and y_min < y_max, got {axes:?}"
+    );
+    assert!(
+        x_step.is_finite() && x_step > 0.0 && y_step.is_finite() && y_step > 0.0,
+        "a chart needs finite, positive steps, got {x_step} and {y_step}"
+    );
+    for line in lines {
+        assert!(
+            line.points
+                .iter()
+                .all(|(x, y)| x.is_finite() && y.is_finite()),
+            "a line holds a point that is not finite: {line:?}"
+        );
+    }
+    let (width, margin) = (width_px as usize, MARGIN_PX as usize);
+    let (columns, rows) = (width_px - 2 * MARGIN_PX, height_px - 2 * MARGIN_PX);
+    let (p, q) = (f64::from(columns), f64::from(rows));
+    let first_x = (x_min / x_step).ceil();
+    let x_lines = (x_max / x_step).floor() - first_x + 1.0;
+    let first_y = (y_min / y_step).ceil();
+    let y_lines = (y_max / y_step).floor() - first_y + 1.0;
+    assert!(
+        x_lines <= p && y_lines <= q,
+        "{x_lines} vertical and {y_lines} horizontal lines: more grid lines than \
+         the {columns} columns or {rows} rows"
+    );
+
+    let u_of = |x: f64| (x - x_min) / x_range * p;
+    let v_of = |y: f64| (y_max - y) / y_range * q;
+    // The pixel of a position within the plot, `[0, P] × [0, Q]`.
+    let column = |u: f64| {
+        let c = u.floor();
+        if c < p {
+            c as usize
+        } else {
+            columns as usize - 1
+        }
+    };
+    let row = |v: f64| {
+        let r = v.floor();
+        if r < q { r as usize } else { rows as usize - 1 }
+    };
+    let mut pixels = vec![BACKGROUND; width * height_px as usize];
+    let mut set = |c: usize, r: usize, colour: Rgb8| {
+        pixels[(margin + r) * width + margin + c] = colour;
+    };
+
+    // 1. Grid lines.
+    for j in 0..x_lines.max(0.0) as usize {
+        let x = (first_x + j as f64) * x_step;
+        if x > x_max {
+            break;
+        }
+        let c = column(u_of(x));
+        for r in 0..rows as usize {
+            set(c, r, GRID);
+        }
+    }
+    for j in 0..y_lines.max(0.0) as usize {
+        let y = (first_y + j as f64) * y_step;
+        if y > y_max {
+            break;
+        }
+        let r = row(v_of(y));
+        for c in 0..columns as usize {
+            set(c, r, GRID);
+        }
+    }
+
+    // 2. The lines.
+    let mut dot = |u: f64, v: f64, colour: Rgb8| {
+        let (c, r) = (column(u), row(v));
+        for (dc, dr) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            if c + dc < columns as usize && r + dr < rows as usize {
+                set(c + dc, r + dr, colour);
+            }
+        }
+    };
+    let inside = |u: f64, v: f64| (0.0..=p).contains(&u) && (0.0..=q).contains(&v);
+    for line in lines {
+        let positions: Vec<(f64, f64)> = line
+            .points
+            .iter()
+            .map(|&(x, y)| (u_of(x), v_of(y)))
+            .collect();
+        if let &[(u, v)] = positions.as_slice() {
+            if inside(u, v) {
+                dot(u, v, line.colour);
+            }
+            continue;
+        }
+        for pair in positions.windows(2) {
+            let Some(((u0, v0), (u1, v1))) = clip(pair[0], pair[1], p, q) else {
+                continue;
+            };
+            let (du, dv) = (u1 - u0, v1 - v0);
+            let n = du.abs().max(dv.abs()).ceil();
+            let steps = if n < 1.0 { 1 } else { n as usize };
+            let n = steps as f64;
+            for k in 0..=steps {
+                let k = k as f64;
+                dot(u0 + k * du / n, v0 + k * dv / n, line.colour);
+            }
+        }
+    }
+
+    // 3. Axis lines, outside the plot: below it and left of it.
+    let bottom = (margin + rows as usize) * width;
+    for x in margin - 1..margin + columns as usize {
+        pixels[bottom + x] = AXIS;
+    }
+    for y in margin..=margin + rows as usize {
+        pixels[y * width + margin - 1] = AXIS;
+    }
+    pixels
+}
+
+/// The part of the segment from `a` to `b` within `[0, p] × [0, q]`
+/// (Liang–Barsky), or none if it misses the rectangle.
+fn clip(a: (f64, f64), b: (f64, f64), p: f64, q: f64) -> Option<((f64, f64), (f64, f64))> {
+    let (du, dv) = (b.0 - a.0, b.1 - a.1);
+    let (mut t0, mut t1) = (0.0, 1.0);
+    for (along, room) in [(-du, a.0), (du, p - a.0), (-dv, a.1), (dv, q - a.1)] {
+        if along == 0.0 {
+            if room < 0.0 {
+                return None;
+            }
+        } else {
+            let t = room / along;
+            if along < 0.0 {
+                if t > t0 {
+                    t0 = t;
+                }
+            } else if t < t1 {
+                t1 = t;
+            }
+        }
+    }
+    if t0 > t1 {
+        return None;
+    }
+    let at = |t: f64| (a.0 + t * du, a.1 + t * dv);
+    Some((at(t0), at(t1)))
 }
 
 #[cfg(test)]

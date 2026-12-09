@@ -182,8 +182,9 @@ parallel with later milestones.
 | [M4-13](M4-13-latent-heat.md) | Latent heat: evaporation paid by the energy balance | M4-06 |
 | [M4-18](M4-18-climate-maps.md) | Climate maps on shared scales | M4-07 |
 | [M4-08](M4-08-earth-calibration.md) | Earth calibration harness | M4-07 |
+| [M4-60](M4-60-earth-tuned-climate.md) | Climate calibrated on Earth's topography | M4-08 |
 | [M4-55](M4-55-tropical-transport-ekman.md) | The tropical ocean heat transport by the Ekman transport | M4-08, M4-50 |
-| [M4-19](M4-19-erosion-from-climate.md) | Erosion from the climate's precipitation | M4-07, M4-08 |
+| [M4-19](M4-19-erosion-from-climate.md) | Erosion from the climate's precipitation | M4-07, M4-60 |
 
 ### M5 — Hydrology and biomes (first complete planet)
 

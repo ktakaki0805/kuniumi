@@ -757,6 +757,25 @@ section: every change after which an existing seed produces a different world
   square-root map; `examples/render_maps.rs` draws it, and the render
   golden test has its fingerprint.
 
+- Earth calibration harness (M4-08): `kuniumi calibrate --data DIR --out
+  DIR [--cells N] [--seed N]` runs the climate model on Earth's real relief
+  (ETOPO 2022) and scores it against observed climate (NCEP/NCAR
+  Reanalysis 1 2 m air temperature and GPCP v2.3 precipitation, 1991–2020
+  climatologies): zonal-mean errors in 5° bands (root mean square, largest
+  error, global means) for the annual mean, January and July, over all
+  cells and over land, in `report.txt`, with maps of the relief and of the
+  annual temperature and precipitation (model, observation, difference)
+  and zonal-mean line charts. `tools/earth_data.py` downloads the data
+  (SHA-256 checked) into the git-ignored `data/earth/`, converts it and
+  prints the observations' reference means; `numpy` 2.5.5 and `h5py`
+  3.16.0 in `tools/requirements.txt`. `kuniumi_io::raster`: the `.kraster`
+  format for reference data on a latitude–longitude grid, its pixel areas,
+  the cell of each pixel, bilinear sampling at the cells (the observed
+  temperature) and area means over the cells (the observed precipitation,
+  GPCP's box means).
+  `kuniumi_io::chart::lines`: line charts. The licences and citations of
+  the datasets in D-16. The parameters are not changed (M4-60 tunes them).
+
 ### Changed
 
 - `SphereGrid::from_parts` takes the edge lengths and centre distances as

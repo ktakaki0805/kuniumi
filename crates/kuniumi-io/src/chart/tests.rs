@@ -472,3 +472,208 @@ fn needs_finite_bars() {
         H as u32,
     );
 }
+
+// Line charts (ticket M4-08), on the same 60 × 50 image (a plot of 20 × 10).
+
+/// x from 0 to 20 with lines every 5, y from −5 to 5 with lines every 5:
+/// `u = x`, `v = 5 − y`.
+const LINE_AXES: LineAxes = LineAxes {
+    x_min: 0.0,
+    x_max: 20.0,
+    x_step: 5.0,
+    y_min: -5.0,
+    y_max: 5.0,
+    y_step: 5.0,
+};
+
+/// A blank line chart of [`LINE_AXES`]: vertical lines at x = 0, 5, 10, 15
+/// and 20 (columns 0, 5, 10, 15 and 19), horizontal lines at y = −5, 0 and
+/// 5 (rows 9, 5 and 0), the axes as for the bar charts.
+fn blank_lines() -> Image {
+    let mut image = Image(vec![BACKGROUND; W * H]);
+    for c in [0, 5, 10, 15, 19] {
+        for r in 0..Q {
+            image.set(c, r, GRID);
+        }
+    }
+    for r in [9, 5, 0] {
+        for c in 0..P {
+            image.set(c, r, GRID);
+        }
+    }
+    for x in M - 1..M + P {
+        image.0[(M + Q) * W + x] = AXIS;
+    }
+    for y in M..=M + Q {
+        image.0[y * W + M - 1] = AXIS;
+    }
+    image
+}
+
+/// Colours the 2 × 2 block at plot column `c`, row `r`, within the plot.
+fn block(image: &mut Image, c: usize, r: usize, colour: Rgb8) {
+    for (dc, dr) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        if c + dc < P && r + dr < Q {
+            image.set(c + dc, r + dr, colour);
+        }
+    }
+}
+
+fn draw(lines_: &[Line<'_>]) -> Vec<Rgb8> {
+    lines(W as u32, H as u32, &LINE_AXES, lines_)
+}
+
+#[test]
+fn an_empty_line_chart_has_its_grid_and_axes() {
+    assert_eq!(draw(&[]), blank_lines().0);
+}
+
+#[test]
+fn horizontal_vertical_and_diagonal_segments() {
+    // y = 2.5 is v = 2.5 (row 2); x from 2 to 12: 11 samples, columns 2 to
+    // 12, blocks to column 13.
+    let flat = [(2.0, 2.5), (12.0, 2.5)];
+    let mut want = blank_lines();
+    for c in 2..=12 {
+        block(&mut want, c, 2, RED);
+    }
+    assert_eq!(
+        draw(&[Line {
+            points: &flat,
+            colour: RED
+        }]),
+        want.0
+    );
+
+    // x = 7.5 (column 7), y from 4.5 (v = 0.5) to −2.5 (v = 7.5): rows 0
+    // to 7.
+    let upright = [(7.5, 4.5), (7.5, -2.5)];
+    let mut want = blank_lines();
+    for r in 0..=7 {
+        block(&mut want, 7, r, BLUE);
+    }
+    assert_eq!(
+        draw(&[Line {
+            points: &upright,
+            colour: BLUE
+        }]),
+        want.0
+    );
+
+    // From the top-left corner (0, 5) to (10, −5), the bottom row: the
+    // samples (k, k), the last one on row 9 (v = 10 is the last row).
+    let diagonal = [(0.0, 5.0), (10.0, -5.0)];
+    let mut want = blank_lines();
+    for k in 0..=10 {
+        block(&mut want, k, k.min(9), GREEN);
+    }
+    assert_eq!(
+        draw(&[Line {
+            points: &diagonal,
+            colour: GREEN
+        }]),
+        want.0
+    );
+}
+
+#[test]
+fn segments_are_clipped_to_the_plot() {
+    // y = 0 (v = 5) from far left to far right: every column, rows 5 and 6.
+    let across = [(-1_000.0, 0.0), (1_000.0, 0.0)];
+    let mut want = blank_lines();
+    for c in 0..P {
+        block(&mut want, c, 5, GREY);
+    }
+    assert_eq!(
+        draw(&[Line {
+            points: &across,
+            colour: GREY
+        }]),
+        want.0
+    );
+
+    // A segment above the plot, and one beside it: nothing.
+    let above = [(2.0, 6.0), (18.0, 50.0)];
+    let beside = [(-3.0, 0.0), (-1.0, 4.0)];
+    assert_eq!(
+        draw(&[
+            Line {
+                points: &above,
+                colour: GREY
+            },
+            Line {
+                points: &beside,
+                colour: GREY
+            }
+        ]),
+        blank_lines().0
+    );
+
+    // Entering through the top: from (4, 10) (v = −5) to (4, 0) (v = 5),
+    // clipped to rows 0 to 5 of column 4.
+    let entering = [(4.0, 10.0), (4.0, 0.0)];
+    let mut want = blank_lines();
+    for r in 0..=5 {
+        block(&mut want, 4, r, ORANGE);
+    }
+    assert_eq!(
+        draw(&[Line {
+            points: &entering,
+            colour: ORANGE
+        }]),
+        want.0
+    );
+}
+
+#[test]
+fn later_lines_are_drawn_over_earlier_ones_and_points_are_dots() {
+    let first = [(0.0, 0.0), (20.0, 0.0)];
+    let second = [(3.0, 0.5)];
+    let outside = [(30.0, 0.0)];
+    let mut want = blank_lines();
+    for c in 0..P {
+        block(&mut want, c, 5, FIRST);
+    }
+    // (3, 0.5) is v = 4.5: the block of column 3, row 4.
+    block(&mut want, 3, 4, SECOND);
+    assert_eq!(
+        draw(&[
+            Line {
+                points: &first,
+                colour: FIRST
+            },
+            Line {
+                points: &second,
+                colour: SECOND
+            },
+            Line {
+                points: &outside,
+                colour: MARK
+            },
+            Line {
+                points: &[],
+                colour: MARK
+            },
+        ]),
+        want.0
+    );
+}
+
+#[test]
+#[should_panic(expected = "y_min < y_max")]
+fn a_line_chart_needs_an_ordered_y_axis() {
+    let axes = LineAxes {
+        y_min: 5.0,
+        ..LINE_AXES
+    };
+    lines(W as u32, H as u32, &axes, &[]);
+}
+
+#[test]
+#[should_panic(expected = "not finite")]
+fn a_line_chart_rejects_points_that_are_not_finite() {
+    draw(&[Line {
+        points: &[(1.0, f64::NAN)],
+        colour: RED,
+    }]);
+}

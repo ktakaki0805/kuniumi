@@ -8,3 +8,6 @@ mise.local.toml
 
 # Python virtual environment for tools/ (D-11)
 /tools/.venv
+
+# Reference data downloaded by tools/earth_data.py, never committed (D-16)
+/data
