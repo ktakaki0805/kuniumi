@@ -14,9 +14,11 @@
 //!    and `--seed` (the seed only jitters the grid).
 //! 2. Earth's relief on the grid ([`earth_relief`]).
 //! 3. The climate of [`PlanetParams::earth`] on that relief with the sea
-//!    level at 0 m ([`kuniumi_sim::stages::climate::climate`]), with the
-//!    parameters as they are: this ticket records the baseline, ticket
-//!    M4-60 tunes them.
+//!    level at 0 m ([`kuniumi_sim::stages::climate::climate_with`]), with
+//!    the models' parameters of [`ClimateParams::for_planet`] and the
+//!    overrides of `--set` ([`apply_overrides`], [`OVERRIDE_KEYS`]; ticket
+//!    M4-60, which tunes them with `tools/calibrate_search.py`; ticket
+//!    M4-08 recorded the baseline without overrides).
 //! 4. The observations at the cells: the temperature, the reanalysis's
 //!    values at the points of its grid, bilinear at each cell's centre
 //!    ([`kuniumi_io::raster::Raster::on_grid`]); the precipitation, GPCP's
@@ -68,7 +70,7 @@ use kuniumi_io::raster::{Raster, read_raster};
 use kuniumi_io::{png, render};
 use kuniumi_math::units::SECONDS_PER_DAY;
 use kuniumi_sim::stages::climate::insolation::MONTHS;
-use kuniumi_sim::stages::climate::{self, Climate};
+use kuniumi_sim::stages::climate::{self, Climate, ClimateParams};
 use kuniumi_sphere::SphereGrid;
 use kuniumi_sphere::coords;
 use kuniumi_world::{GENERATOR_VERSION, PlanetParams, Settings};
@@ -91,6 +93,184 @@ pub struct CalibrateArgs {
     /// Random seed of the grid (it only jitters the cells)
     #[arg(long, value_name = "N", default_value_t = 1)]
     pub seed: u64,
+    /// Override a parameter of the climate's models for this run, SI
+    /// (repeatable), such as sea_surface_balance.olr_at_freezing_w_m2=203.0
+    /// or moisture.gust_speed_m_s=1.0; the keys are listed in the error of
+    /// an unknown key
+    #[arg(long = "set", value_name = "KEY=VALUE")]
+    pub overrides: Vec<String>,
+}
+
+/// The parameters of the climate's models that `--set` overrides: the
+/// model (a field of [`ClimateParams`]) and the parameter's field, each
+/// with an SI value. Each key sets its one field: the coupled state's lapse
+/// rate (`sea_surface_balance.lapse_rate_k_m`) leaves the moisture's own
+/// (`MoistureParams::lapse_rate_k_m`, not a key) and the energy balance
+/// without currents' as they are.
+pub const OVERRIDE_KEYS: [&str; 39] = [
+    "energy_balance.olr_at_freezing_w_m2",
+    "energy_balance.diffusion_w_m2_k",
+    "sea_surface_balance.olr_at_freezing_w_m2",
+    "sea_surface_balance.olr_slope_w_m2_k",
+    "sea_surface_balance.diffusion_w_m2_k",
+    "sea_surface_balance.land_heat_capacity_j_m2_k",
+    "sea_surface_balance.ocean_heat_capacity_j_m2_k",
+    "sea_surface_balance.ocean_albedo",
+    "sea_surface_balance.land_albedo",
+    "sea_surface_balance.albedo_zenith_slope",
+    "sea_surface_balance.reference_zenith_cosine",
+    "sea_surface_balance.ice_albedo",
+    "sea_surface_balance.frozen_temperature_k",
+    "sea_surface_balance.lapse_rate_k_m",
+    "sea_surface_balance.inversion_transport_factor",
+    "sea_surface.upwelling_contrast",
+    "sea_surface.ekman_friction_rate_per_s",
+    "sea_surface.air_sea_coupling_w_m2_k",
+    "sea_surface.thermocline_depth_m",
+    "sea_surface.thermocline_water_fraction",
+    "sea_surface.lateral_mixing_m2_s",
+    "circulation.hadley_edge_rad",
+    "circulation.cell_width_rad",
+    "circulation.equatorial_low_pa",
+    "circulation.subtropical_high_pa",
+    "circulation.subpolar_low_pa",
+    "circulation.polar_high_pa",
+    "circulation.thermal_depth",
+    "circulation.friction_rate_per_s",
+    "circulation.smoothing_length_m",
+    "circulation.equatorial_easterly_width_rad",
+    "moisture.precipitation_threshold",
+    "moisture.condensation_time_s",
+    "moisture.dalton_number",
+    "moisture.gust_speed_m_s",
+    "moisture.recycling_fraction",
+    "moisture.convergence_efficiency",
+    "moisture.orographic_efficiency",
+    "moisture.divergent_fraction",
+];
+
+/// The parameter of `models` that the key `key` names ([`OVERRIDE_KEYS`]).
+fn parameter<'a>(models: &'a mut ClimateParams, key: &str) -> Option<&'a mut f64> {
+    if !OVERRIDE_KEYS.contains(&key) {
+        return None;
+    }
+    let (model, name) = key.split_once('.')?;
+    match model {
+        "energy_balance" | "sea_surface_balance" => {
+            let b = if model == "energy_balance" {
+                &mut models.energy_balance
+            } else {
+                &mut models.sea_surface_balance
+            };
+            Some(match name {
+                "olr_at_freezing_w_m2" => &mut b.olr_at_freezing_w_m2,
+                "olr_slope_w_m2_k" => &mut b.olr_slope_w_m2_k,
+                "diffusion_w_m2_k" => &mut b.diffusion_w_m2_k,
+                "land_heat_capacity_j_m2_k" => &mut b.land_heat_capacity_j_m2_k,
+                "ocean_heat_capacity_j_m2_k" => &mut b.ocean_heat_capacity_j_m2_k,
+                "ocean_albedo" => &mut b.ocean_albedo,
+                "land_albedo" => &mut b.land_albedo,
+                "albedo_zenith_slope" => &mut b.albedo_zenith_slope,
+                "reference_zenith_cosine" => &mut b.reference_zenith_cosine,
+                "ice_albedo" => &mut b.ice_albedo,
+                "frozen_temperature_k" => &mut b.frozen_temperature_k,
+                "lapse_rate_k_m" => &mut b.lapse_rate_k_m,
+                "inversion_transport_factor" => &mut b.inversion_transport_factor,
+                _ => return None,
+            })
+        }
+        "sea_surface" => {
+            let s = &mut models.sea_surface;
+            Some(match name {
+                "upwelling_contrast" => &mut s.upwelling_contrast,
+                "ekman_friction_rate_per_s" => &mut s.ekman_friction_rate_per_s,
+                "air_sea_coupling_w_m2_k" => &mut s.air_sea_coupling_w_m2_k,
+                "thermocline_depth_m" => &mut s.thermocline_depth_m,
+                "thermocline_water_fraction" => &mut s.thermocline_water_fraction,
+                "lateral_mixing_m2_s" => &mut s.lateral_mixing_m2_s,
+                _ => return None,
+            })
+        }
+        "circulation" => {
+            let c = &mut models.circulation;
+            Some(match name {
+                "hadley_edge_rad" => &mut c.hadley_edge_rad,
+                "cell_width_rad" => &mut c.cell_width_rad,
+                "equatorial_low_pa" => &mut c.equatorial_low_pa,
+                "subtropical_high_pa" => &mut c.subtropical_high_pa,
+                "subpolar_low_pa" => &mut c.subpolar_low_pa,
+                "polar_high_pa" => &mut c.polar_high_pa,
+                "thermal_depth" => &mut c.thermal_depth,
+                "friction_rate_per_s" => &mut c.friction_rate_per_s,
+                "smoothing_length_m" => &mut c.smoothing_length_m,
+                "equatorial_easterly_width_rad" => &mut c.equatorial_easterly_width_rad,
+                _ => return None,
+            })
+        }
+        "moisture" => {
+            let m = &mut models.moisture;
+            Some(match name {
+                "precipitation_threshold" => &mut m.precipitation_threshold,
+                "condensation_time_s" => &mut m.condensation_time_s,
+                "dalton_number" => &mut m.dalton_number,
+                "gust_speed_m_s" => &mut m.gust_speed_m_s,
+                "recycling_fraction" => &mut m.recycling_fraction,
+                "convergence_efficiency" => &mut m.convergence_efficiency,
+                "orographic_efficiency" => &mut m.orographic_efficiency,
+                "divergent_fraction" => &mut m.divergent_fraction,
+                _ => return None,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// `models` with the overrides `KEY=VALUE` of `--set` applied in order (a
+/// repeated key's last value wins), and the overrides as `(key, value)`;
+/// `models` unchanged on an error.
+///
+/// # Errors
+///
+/// An override that is not `KEY=VALUE`, whose key is not one of
+/// [`OVERRIDE_KEYS`] (the message lists the keys), or whose value is not a
+/// finite number; or overrides that leave a model's parameters out of the
+/// range it accepts ([`ClimateParams::out_of_range`]; the message names the
+/// model and every override). Overrides in range may still leave the planet
+/// no physical climate, which panics in a model when the run gets there
+/// ([`climate::climate_with`]).
+pub fn apply_overrides(
+    models: &mut ClimateParams,
+    overrides: &[String],
+) -> Result<Vec<(String, f64)>, String> {
+    let mut trial = *models;
+    let mut applied = Vec::with_capacity(overrides.len());
+    for o in overrides {
+        let (key, value) = o
+            .split_once('=')
+            .ok_or_else(|| format!("--set {o}: expected KEY=VALUE"))?;
+        let (key, value) = (key.trim(), value.trim());
+        let value: f64 = value
+            .parse()
+            .ok()
+            .filter(|v: &f64| v.is_finite())
+            .ok_or_else(|| format!("--set {o}: the value is not a finite number"))?;
+        let slot = parameter(&mut trial, key).ok_or_else(|| {
+            format!(
+                "--set {o}: unknown key; the keys are: {}",
+                OVERRIDE_KEYS.join(", ")
+            )
+        })?;
+        *slot = value;
+        applied.push((key.to_owned(), value));
+    }
+    if let Some(model) = trial.out_of_range() {
+        return Err(format!(
+            "--set {}: the parameters of `{model}` are out of the range its model accepts",
+            overrides.join(" --set ")
+        ));
+    }
+    *models = trial;
+    Ok(applied)
 }
 
 /// The default `--cells`: 40,000, the grid of the climate's calibrations.
@@ -591,6 +771,9 @@ fn check_monthly(raster: &Raster, name: &str, unit: &str) -> Result<(), String> 
 /// `kuniumi calibrate` (module documentation, "Steps").
 pub fn run(args: &CalibrateArgs) -> Result<(), String> {
     let start = Instant::now();
+    let params = PlanetParams::earth();
+    let mut models = ClimateParams::for_planet(&params);
+    let overrides = apply_overrides(&mut models, &args.overrides)?;
     let rasters = DATA_FILES
         .iter()
         .map(|name| read_data(&args.data, name))
@@ -620,15 +803,18 @@ pub fn run(args: &CalibrateArgs) -> Result<(), String> {
         land_share(&grid, &relief.heights_m)
     );
 
-    let params = PlanetParams::earth();
+    for (key, value) in &overrides {
+        eprintln!("[set] {key} = {value}");
+    }
     let mut last = String::new();
-    let climate = climate::climate(&params, &grid, &relief.heights_m, 0.0, &mut |p| {
-        let line = format!("[climate] {:.0}%", p * 100.0);
-        if line != last {
-            eprintln!("{line}");
-            last = line;
-        }
-    });
+    let climate =
+        climate::climate_with(&params, &models, &grid, &relief.heights_m, 0.0, &mut |p| {
+            let line = format!("[climate] {:.0}%", p * 100.0);
+            if line != last {
+                eprintln!("{line}");
+                last = line;
+            }
+        });
     eprintln!("[climate] 100%");
     let warnings = climate.warnings();
     for warning in &warnings {
@@ -657,6 +843,7 @@ pub fn run(args: &CalibrateArgs) -> Result<(), String> {
         warnings: &warnings,
         temperature: &temperature,
         precipitation: &precipitation,
+        overrides: &overrides,
         precipitation_fallback_cells,
         run_time_s,
     };
@@ -688,6 +875,7 @@ struct Report<'a> {
     warnings: &'a [String],
     temperature: &'a Pair,
     precipitation: &'a Pair,
+    overrides: &'a [(String, f64)],
     precipitation_fallback_cells: u32,
     run_time_s: f64,
 }
@@ -739,6 +927,14 @@ fn write_report(report: &Report<'_>) -> String {
     let _ = writeln!(t, "seed = {}", args.seed);
     let _ = writeln!(t, "data = {}", args.data.display());
     let _ = writeln!(t, "run_time_s = {run_time_s:.1}");
+    let _ = writeln!(
+        t,
+        "\n# The parameters of the climate's models overridden with --set (SI)."
+    );
+    let _ = writeln!(t, "overrides = {}", report.overrides.len());
+    for (key, value) in report.overrides {
+        let _ = writeln!(t, "set = {key} = {value}");
+    }
 
     let _ = writeln!(
         t,

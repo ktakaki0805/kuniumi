@@ -1,0 +1,58 @@
+# M4-63 The winter of the northern continents
+
+- Status: draft
+- Milestone: M4
+- Depends on: M4-61
+- Crates: kuniumi-sim (stages/climate: energy_balance, sea_surface)
+- Design: 気候モデル / 構成要素; 気候モデル / 較正：地球を正解として使う
+- Decisions: none
+
+## Goal
+
+The interiors of the northern continents are no colder than observed: the
+annual and winter means of Siberia and northern China within a few kelvin
+of the reanalysis on Earth's relief.
+
+## Scope
+
+Found by M4-60 (its Result gives the numbers and the maps): after the
+tuning within published ranges, the northern land is 2 to 3 K too cold in
+the zonal means from 22.5° N to 72.5° N, and the annual-mean difference
+map shows Siberia and northern China more than 10 K too cold, while the
+oceans at the same latitudes are within a few kelvin. The land's heat
+capacity is the column of air alone, and the model's heat reaches the
+interiors by diffusion only, without the westerlies' advection of the
+oceans' air; the winter inversion cuts the transport further under snow
+in the dark.
+
+In:
+- The cause on Earth's relief (the interiors' winter energy budget in the
+  model against the observed) and a documented change (for example the
+  advection of heat by the westerlies over land, or the heat capacity of
+  the soil), with its source.
+- The scores of `kuniumi calibrate` before and after, every threshold of
+  M4-60 still met.
+
+Out:
+- The monsoons (M4-65).
+
+## Implementation notes
+
+To be refined.
+
+## Acceptance criteria
+
+- [ ] The annual and January errors of the northern continents' interiors
+      reduced, by an amount agreed with the owner, on 40,000 cells; every
+      threshold of M4-60 met.
+- [ ] `mise run ci` passes.
+
+## Verification
+
+```sh
+cargo run --release -p kuniumi-cli -- calibrate --data data/earth --out out/M4-63/40k
+```
+
+## Result
+
+_(filled in when the ticket is implemented)_

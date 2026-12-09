@@ -342,7 +342,13 @@ mod tests {
         ),
         (
             "calibrate",
-            &["--data <DIR>", "--out <DIR>", "--cells <N>", "--seed <N>"],
+            &[
+                "--data <DIR>",
+                "--out <DIR>",
+                "--cells <N>",
+                "--seed <N>",
+                "--set <KEY=VALUE>",
+            ],
         ),
         ("test-image", &["<FILE.png>"]),
     ];
@@ -482,6 +488,7 @@ mod tests {
             Ok(Some(Command::Calibrate(a))) => {
                 assert_eq!((a.cells, a.seed), (40_000, 1));
                 assert_eq!((a.data, a.out), (PathBuf::from("d"), PathBuf::from("o")));
+                assert!(a.overrides.is_empty());
             }
             other => panic!("{other:?}"),
         }
@@ -496,8 +503,18 @@ mod tests {
             "10000",
             "--seed",
             "4",
+            "--set",
+            "moisture.gust_speed_m_s=2",
+            "--set",
+            "circulation.thermal_depth=0.3",
         ]) {
-            Ok(Some(Command::Calibrate(a))) => assert_eq!((a.cells, a.seed), (10_000, 4)),
+            Ok(Some(Command::Calibrate(a))) => {
+                assert_eq!((a.cells, a.seed), (10_000, 4));
+                assert_eq!(
+                    a.overrides,
+                    ["moisture.gust_speed_m_s=2", "circulation.thermal_depth=0.3"]
+                );
+            }
             other => panic!("{other:?}"),
         }
         match parse(&["kuniumi", "test-image", "a.png"]) {

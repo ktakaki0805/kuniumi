@@ -7,6 +7,9 @@
 //! - `the_climate_is_earth_like`: finite, positive temperatures,
 //!   non-negative precipitation, still water on land, Earth's global means
 //!   and seasons;
+//! - `overrides_reach_their_models`: the models' parameters of
+//!   `climate_with` (ticket M4-60), on 1,000 cells, and
+//!   `parameters_out_of_range_are_named`;
 //! - `climate_reports_its_progress`, `existing_outputs_leave_the_world_unchanged`,
 //!   `the_stage_needs_the_heights`;
 //! - `a_climate_that_settles_has_no_warnings` and
@@ -28,7 +31,7 @@ use kuniumi_math::rng::fnv1a64;
 use kuniumi_math::units::SECONDS_PER_YEAR;
 use kuniumi_world::{FieldKind, PlanetParams, Settings, World};
 
-use super::moisture::monthly_moisture;
+use super::moisture::{monthly_moisture, monthly_moisture_with};
 use super::test_worlds::{earth_10k, earth_coupled_10k};
 use super::*;
 
@@ -255,6 +258,258 @@ fn small_climate() -> &'static (Climate, Vec<f64>) {
         );
         (result, reports)
     })
+}
+
+#[test]
+fn overrides_reach_their_models() {
+    // Ticket M4-60, on the Earth-parameter world of seed 1 on 1,000 cells:
+    // `climate_with` with the moisture's gust speed overridden keeps every
+    // model before the moisture bit for bit (the moisture does not feed
+    // back) and its moisture is `monthly_moisture_with` of that gust speed
+    // over the same winds and temperatures, which differs from the
+    // climate's; with the coupled state's `A` lowered by 5 W/m² the energy
+    // balance without currents (its own parameters) stays bit for bit and
+    // the coupled state warms by more than 1 K. The sea surface's air–sea
+    // exchange and the circulation's thermal depth each change the coupled
+    // state (the sea surface, and the circulation) and leave the energy
+    // balance without currents bit for bit; a brighter ice of the coupled
+    // state's energy balance reaches the moisture's energy limit: its
+    // moisture is `monthly_moisture_with` of that energy balance over its
+    // own winds and temperatures, not of the energy balance without
+    // currents (whose ice is not brighter). The energy balance without
+    // currents takes its own parameters: with its `A` lowered by 5 W/m² it
+    // is `monthly_temperature_with` of them and differs from the climate's.
+    // (`climate_with` of
+    // `ClimateParams::for_planet` is the Climate stage's climate, which
+    // `the_stage_composes_the_models` checks against the models.)
+    let params = PlanetParams::earth();
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 1).expect("a partial world");
+    let grid = &world.grid;
+    let heights = values(&world, SURFACE_HEIGHT);
+    let z = world.sea_level_m;
+    let run = |models: &ClimateParams| climate_with(&params, models, grid, heights, z, &mut |_| {});
+    let earth = ClimateParams::for_planet(&params);
+    let plain = climate(&params, grid, heights, z, &mut |_| {});
+
+    let gusty = ClimateParams {
+        moisture: MoistureParams {
+            gust_speed_m_s: 2.0,
+            ..earth.moisture
+        },
+        ..earth
+    };
+    let wet = run(&gusty);
+    assert_eq!(wet.energy_balance, plain.energy_balance);
+    assert_eq!(wet.circulation, plain.circulation);
+    assert_eq!(wet.currents, plain.currents);
+    assert_eq!(wet.sea_surface, plain.sea_surface);
+    let by_hand = monthly_moisture_with(
+        &params,
+        (&gusty.moisture, &gusty.sea_surface_balance),
+        grid,
+        heights,
+        z,
+        &plain.circulation,
+        &plain.sea_surface.temperature,
+    );
+    assert_eq!(wet.moisture, by_hand);
+    assert_ne!(
+        wet.moisture.precipitation_m_s,
+        plain.moisture.precipitation_m_s
+    );
+
+    let warm = run(&ClimateParams {
+        sea_surface_balance: EnergyBalanceParams {
+            olr_at_freezing_w_m2: earth.sea_surface_balance.olr_at_freezing_w_m2 - 5.0,
+            ..earth.sea_surface_balance
+        },
+        ..earth
+    });
+    assert_eq!(warm.energy_balance, plain.energy_balance);
+    let mean = |c: &Climate| {
+        let annual = annual_mean(&c.sea_surface.temperature.surface_k);
+        let (mut sum, mut area) = (0.0, 0.0);
+        for (i, t) in annual.iter().enumerate() {
+            sum += grid.area_sr(i as u32) * t;
+            area += grid.area_sr(i as u32);
+        }
+        sum / area
+    };
+    println!(
+        "mean surface {:.3} K, with A − 5 W/m² {:.3} K",
+        mean(&plain),
+        mean(&warm)
+    );
+    assert!(mean(&warm) > mean(&plain) + 1.0);
+
+    let exchange = run(&ClimateParams {
+        sea_surface: SeaSurfaceParams {
+            air_sea_coupling_w_m2_k: 15.0,
+            ..earth.sea_surface
+        },
+        ..earth
+    });
+    assert_eq!(exchange.energy_balance, plain.energy_balance);
+    assert_ne!(
+        exchange.sea_surface.temperature,
+        plain.sea_surface.temperature
+    );
+    let shallow = run(&ClimateParams {
+        circulation: CirculationParams {
+            thermal_depth: 0.2,
+            ..earth.circulation
+        },
+        ..earth
+    });
+    assert_eq!(shallow.energy_balance, plain.energy_balance);
+    assert_ne!(shallow.circulation, plain.circulation);
+
+    let bright = ClimateParams {
+        sea_surface_balance: EnergyBalanceParams {
+            ice_albedo: 0.65,
+            ..earth.sea_surface_balance
+        },
+        ..earth
+    };
+    let icy = run(&bright);
+    assert_eq!(icy.energy_balance, plain.energy_balance);
+    let moisture_of = |balance: &EnergyBalanceParams| {
+        monthly_moisture_with(
+            &params,
+            (&bright.moisture, balance),
+            grid,
+            heights,
+            z,
+            &icy.circulation,
+            &icy.sea_surface.temperature,
+        )
+    };
+    assert_eq!(icy.moisture, moisture_of(&bright.sea_surface_balance));
+    assert_ne!(icy.moisture, moisture_of(&bright.energy_balance));
+
+    let start = EnergyBalanceParams {
+        olr_at_freezing_w_m2: earth.energy_balance.olr_at_freezing_w_m2 - 5.0,
+        ..earth.energy_balance
+    };
+    let started = run(&ClimateParams {
+        energy_balance: start,
+        ..earth
+    });
+    assert_eq!(
+        started.energy_balance,
+        monthly_temperature_with(&params, &start, grid, heights, z)
+    );
+    assert_ne!(started.energy_balance, plain.energy_balance);
+}
+
+#[test]
+fn parameters_out_of_range_are_named() {
+    // Ticket M4-60: `ClimateParams::out_of_range` names the first model
+    // whose parameters its model does not accept; none for Earth's.
+    let earth = ClimateParams::for_planet(&PlanetParams::earth());
+    assert_eq!(earth.out_of_range(), None);
+    let b = earth.sea_surface_balance;
+    let cases = [
+        (
+            ClimateParams {
+                energy_balance: EnergyBalanceParams {
+                    olr_slope_w_m2_k: 0.0,
+                    ..earth.energy_balance
+                },
+                ..earth
+            },
+            "energy_balance",
+        ),
+        (
+            ClimateParams {
+                sea_surface_balance: EnergyBalanceParams {
+                    ice_albedo: 1.5,
+                    ..b
+                },
+                ..earth
+            },
+            "sea_surface_balance",
+        ),
+        (
+            // An ice-free albedo above 1 at the darkest zenith angle.
+            ClimateParams {
+                sea_surface_balance: EnergyBalanceParams {
+                    land_albedo: 0.9,
+                    ..b
+                },
+                ..earth
+            },
+            "sea_surface_balance",
+        ),
+        (
+            ClimateParams {
+                sea_surface_balance: EnergyBalanceParams {
+                    frozen_temperature_k: b.melting_temperature_k,
+                    ..b
+                },
+                ..earth
+            },
+            "sea_surface_balance",
+        ),
+        (
+            ClimateParams {
+                sea_surface_balance: EnergyBalanceParams {
+                    inversion_transport_factor: 0.0,
+                    ..b
+                },
+                ..earth
+            },
+            "sea_surface_balance",
+        ),
+        (
+            ClimateParams {
+                sea_surface_balance: EnergyBalanceParams {
+                    diffusion_w_m2_k: f64::NAN,
+                    ..b
+                },
+                ..earth
+            },
+            "sea_surface_balance",
+        ),
+        (
+            ClimateParams {
+                sea_surface: SeaSurfaceParams {
+                    air_sea_coupling_w_m2_k: 0.0,
+                    ..earth.sea_surface
+                },
+                ..earth
+            },
+            "sea_surface",
+        ),
+        (
+            ClimateParams {
+                circulation: CirculationParams {
+                    thermal_depth: -0.1,
+                    ..earth.circulation
+                },
+                ..earth
+            },
+            "circulation",
+        ),
+        (
+            ClimateParams {
+                moisture: MoistureParams {
+                    recycling_fraction: 1.5,
+                    ..earth.moisture
+                },
+                ..earth
+            },
+            "moisture",
+        ),
+    ];
+    for (models, model) in cases {
+        assert_eq!(models.out_of_range(), Some(model), "{models:?}");
+    }
 }
 
 #[test]

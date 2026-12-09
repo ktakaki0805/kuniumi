@@ -1311,6 +1311,71 @@ fn earth_moisture(run: &'static Run, sea: &EarthSea) -> EarthMoisture {
     }
 }
 
+#[test]
+fn the_energy_takes_the_albedo_it_is_given() {
+    // Ticket M4-60: `evaporation_energy_with` limits the evaporation with
+    // the albedo of the energy balance's parameters it is given (the coupled
+    // state's in the Climate stage, which the Earth calibration overrides).
+    // With `EnergyBalanceParams::for_planet` it is `evaporation_energy_w_m2`
+    // bit for bit; with a brighter ice (0.7 for 0.6) only the cells under
+    // snow or ice in a sunlit month change (on the ocean, whose value is the
+    // mean of its months, in any such month), each absorbing less.
+    let earth = earth_moisture_10k();
+    let params = PlanetParams::earth();
+    let grid = &earth.run.world.grid;
+    let heights = &earth
+        .run
+        .world
+        .field(SURFACE_HEIGHT)
+        .expect("heights")
+        .values;
+    let temperature = &earth_sea_10k().temperature;
+    let p = EnergyBalanceParams::for_planet(&params);
+    let energy = |balance: &EnergyBalanceParams| {
+        evaporation_energy_with(
+            &params,
+            balance,
+            grid,
+            heights,
+            earth.run.world.sea_level_m,
+            temperature,
+        )
+    };
+    let same = energy(&p);
+    for (month, expected) in same.iter().zip(&earth.energy) {
+        for (a, b) in month.iter().zip(expected) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+    }
+    let bright = energy(&EnergyBalanceParams {
+        ice_albedo: 0.7,
+        ..p
+    });
+    let insolation = crate::stages::climate::insolation::monthly_insolation(&params, grid);
+    let ocean = earth.model.ocean();
+    let iced = |k: usize, i: usize| {
+        insolation[k][i] > 0.0 && p.ice_fraction(ocean[i], earth.surface_k[k][i]) > 0.0
+    };
+    let mut changed = 0;
+    for (k, (month, before)) in bright.iter().zip(&earth.energy).enumerate() {
+        for (i, (&g, &g0)) in month.iter().zip(before).enumerate() {
+            let under_ice = if ocean[i] {
+                (0..MONTHS).any(|m| iced(m, i))
+            } else {
+                iced(k, i)
+            };
+            if under_ice {
+                assert!(g < g0, "cell {i}, month {k}");
+                changed += 1;
+            } else {
+                assert_eq!(g.to_bits(), g0.to_bits());
+            }
+        }
+    }
+    println!("{changed} of {} cell-months under ice", grid.len() * MONTHS);
+    assert!(changed > grid.len() && changed < grid.len() * MONTHS / 2);
+}
+
 /// The moisture of the 10,000-cell run, once.
 fn earth_moisture_10k() -> &'static EarthMoisture {
     static MOISTURE: OnceLock<EarthMoisture> = OnceLock::new();

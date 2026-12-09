@@ -640,7 +640,7 @@ impl CirculationParams {
     }
 
     /// Whether every parameter is finite, and positive where it must be.
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         let positive = |x: f64| x > 0.0 && x.is_finite();
         positive(self.hadley_edge_rad)
             && positive(self.cell_width_rad)

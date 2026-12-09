@@ -4,6 +4,8 @@
 use core::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use kuniumi_math::units::deg_to_rad;
+use kuniumi_sim::stages::climate::energy_balance::EnergyBalanceParams;
+use kuniumi_sim::stages::climate::moisture::MoistureParams;
 
 use super::*;
 
@@ -374,4 +376,140 @@ fn annual_means_and_runs() {
             vec![(87.5, 70.0)],
         ]
     );
+}
+
+#[test]
+fn every_override_key_names_its_own_parameter() {
+    // Each key `<model>.<field>` reaches the field of that name in that
+    // model and nothing else: set one key at a time to a value no
+    // parameter has, and find it, by its name, in the model's debug text
+    // only (the derived `Debug` prints `field: value`).
+    let earth = ClimateParams::for_planet(&PlanetParams::earth());
+    for (k, key) in OVERRIDE_KEYS.iter().enumerate() {
+        let mut models = earth;
+        let sentinel = 7777.25 + k as f64;
+        *parameter(&mut models, key).unwrap_or_else(|| panic!("{key}")) = sentinel;
+        let (model, field) = key.split_once('.').unwrap();
+        let texts = [
+            ("energy_balance", format!("{:?}", models.energy_balance)),
+            (
+                "sea_surface_balance",
+                format!("{:?}", models.sea_surface_balance),
+            ),
+            ("sea_surface", format!("{:?}", models.sea_surface)),
+            ("circulation", format!("{:?}", models.circulation)),
+            ("moisture", format!("{:?}", models.moisture)),
+        ];
+        let value = format!("{sentinel:?}");
+        let entry = format!(" {field}: {value}");
+        for (name, text) in &texts {
+            let found = text.matches(&value).count();
+            if *name == model {
+                assert!(text.contains(&entry), "{key}: {text}");
+                assert_eq!(found, 1, "{key}: {text}");
+            } else {
+                assert_eq!(found, 0, "{key} in {name}: {text}");
+            }
+        }
+    }
+    let mut models = earth;
+    for key in [
+        "moisture.lapse_rate_k_m",
+        "ocean.drag_coefficient",
+        "gust_speed_m_s",
+        "energy_balance.land_albedo",
+        "energy_balance.lapse_rate_k_m",
+    ] {
+        assert!(parameter(&mut models, key).is_none(), "{key}");
+    }
+    assert_eq!(models, earth);
+}
+
+#[test]
+fn overrides_change_only_the_named_parameters() {
+    let earth = ClimateParams::for_planet(&PlanetParams::earth());
+    let mut models = earth;
+    let applied = apply_overrides(
+        &mut models,
+        &[
+            "sea_surface_balance.olr_at_freezing_w_m2=205.5".into(),
+            " moisture.gust_speed_m_s = 1.25 ".into(),
+            "moisture.gust_speed_m_s=2".into(),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        applied,
+        vec![
+            ("sea_surface_balance.olr_at_freezing_w_m2".to_owned(), 205.5),
+            ("moisture.gust_speed_m_s".to_owned(), 1.25),
+            ("moisture.gust_speed_m_s".to_owned(), 2.0),
+        ]
+    );
+    // The last of repeated keys wins; nothing else moves, the energy balance
+    // without currents keeps its own `A`.
+    let expected = ClimateParams {
+        sea_surface_balance: EnergyBalanceParams {
+            olr_at_freezing_w_m2: 205.5,
+            ..earth.sea_surface_balance
+        },
+        moisture: MoistureParams {
+            gust_speed_m_s: 2.0,
+            ..earth.moisture
+        },
+        ..earth
+    };
+    assert_eq!(models, expected);
+    assert!(apply_overrides(&mut models, &[]).unwrap().is_empty());
+    assert_eq!(models, expected);
+}
+
+#[test]
+fn bad_overrides_are_rejected() {
+    for bad in [
+        "moisture.gust_speed_m_s",
+        "moisture.gust_speed_m_s=",
+        "moisture.gust_speed_m_s=fast",
+        "moisture.gust_speed_m_s=inf",
+        "moisture.gust_speed_m_s=NaN",
+        "moisture.gust=1",
+        "=1",
+        "gust_speed_m_s=1",
+        "energy_balance.land_albedo=0.3",
+        "sea_surface_balance.ice_albedo=1.5",
+        "sea_surface_balance.frozen_temperature_k=280",
+        "sea_surface_balance.land_albedo=-0.1",
+        "moisture.recycling_fraction=1.5",
+        "circulation.hadley_edge_rad=0",
+        "sea_surface.air_sea_coupling_w_m2_k=-1",
+    ] {
+        let mut models = ClimateParams::for_planet(&PlanetParams::earth());
+        let err = apply_overrides(&mut models, &[bad.into()]).unwrap_err();
+        assert!(err.starts_with(&format!("--set {bad}: ")), "{err}");
+        assert_eq!(models, ClimateParams::for_planet(&PlanetParams::earth()));
+    }
+    let mut models = ClimateParams::for_planet(&PlanetParams::earth());
+    let err = apply_overrides(&mut models, &["moisture.gust=1".into()]).unwrap_err();
+    for key in OVERRIDE_KEYS {
+        assert!(err.contains(key), "{err}");
+    }
+    // Out of range: the model named, with every override. Each value is in
+    // range alone; only the last, the snow-covered land's temperature above
+    // the melting point, is not, and the models stay unchanged.
+    let err = apply_overrides(
+        &mut models,
+        &[
+            "sea_surface_balance.frozen_temperature_k=270".into(),
+            "moisture.gust_speed_m_s=2".into(),
+            "sea_surface_balance.frozen_temperature_k=274".into(),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        "--set sea_surface_balance.frozen_temperature_k=270 --set moisture.gust_speed_m_s=2 \
+         --set sea_surface_balance.frozen_temperature_k=274: the parameters of \
+         `sea_surface_balance` are out of the range its model accepts"
+    );
+    assert_eq!(models, ClimateParams::for_planet(&PlanetParams::earth()));
 }

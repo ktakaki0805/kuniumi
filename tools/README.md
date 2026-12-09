@@ -28,6 +28,7 @@ tools/.venv/bin/pip install -r tools/requirements.txt
 | `zenith_albedo_reference.py` | The insolation-weighted cosine of the zenith angle by day (quadrature over the hour angle) and by month (time integrals with Kepler's equation, the orbit of `insolation_reference.py`), the constants `b` and `μ_r` of the zenith angle law of the albedo from the moments of North & Coakley's `P₂` form on Earth's obliquity, the bands of both and the values at obliquity 90° (mpmath), quoted in the tests and the documentation of `kuniumi_sim::stages::climate::insolation` and `energy_balance` | M4-10 |
 | `font8x8_table.py` | The glyph tables of the viewer's bitmap font (`crates/kuniumi-viewer/src/font.rs`) from font8x8 (downloaded at a pinned commit, SHA-256 checked), and the hash of the whole table that its test quotes; standard library only | MV-06 |
 | `earth_data.py` | Downloads Earth's reference data (ETOPO 2022, the NCEP/NCAR Reanalysis 1 2 m air temperature and the GPCP v2.3 precipitation, D-16) into `data/earth/` (git-ignored, SHA-256 checked), converts it into the `.kraster` files of `kuniumi calibrate` and prints the observations' global and zonal means and ETOPO's land fraction from the source files (h5py, numpy) | M4-08 |
+| `calibrate_search.py` | Tunes the climate's parameters on Earth's relief: a pattern search over the `--set` overrides of `kuniumi calibrate`, each parameter within its range in `calibrate_search.json` (published where a source gives one, otherwise approved by the owner with M4-60's plan), towards the thresholds of "broadly match" agreed with the owner (the same file); prints the tuned values, their scores against the thresholds and the `--set` arguments; standard library only | M4-60 |
 
 Regenerate and compare with the committed file:
 
@@ -109,4 +110,21 @@ its area within the band):
 
 ```sh
 tools/.venv/bin/python tools/earth_data.py summary data/earth
+```
+
+Tune the climate's parameters on Earth's relief (ticket M4-60; the data of
+`earth_data.py` and a release build): from the start values of
+`calibrate_search.json` (the result of the ticket's earlier searches), with
+smaller steps and a margin for the 40,000-cell scores, as the ticket's last
+search ran (about 35 minutes for six rounds of up to 28 runs on 10,000
+cells, eight at a time, 0.3 GB each). Runs are cached under `--out`, so an
+interrupted search resumes. Then score any report against the thresholds:
+
+```sh
+cargo build --release -p kuniumi-cli
+mise exec -- python tools/calibrate_search.py --config tools/calibrate_search.json \
+    --data data/earth --out out/M4-60/search-cited --step-scale 0.5 --margin 0.95 \
+    --rounds 6 --jobs 8
+mise exec -- python tools/calibrate_search.py --config tools/calibrate_search.json \
+    --score out/M4-60/40k-tuned/report.txt
 ```

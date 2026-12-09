@@ -1,0 +1,187 @@
+{
+ "ticket": "M4-60",
+ "description": "The parameters of the climate's models that tools/calibrate_search.py tunes on Earth's relief (kuniumi calibrate --set), each within its range (min, max: published where the source gives one, otherwise the range the owner approved with ticket M4-60's plan, as the source says), from start (the result of ticket M4-60's earlier searches, clipped to these ranges) in steps of step; default is the model's value. The thresholds of broadly match agreed with the owner (M4-60, option 1), on 40,000 cells.",
+ "thresholds": [
+  {
+   "name": "temperature annual all RMS (K)",
+   "rms": "temperature_annual_all_rms_k",
+   "max": 2.5
+  },
+  {
+   "name": "temperature January all RMS (K)",
+   "rms": "temperature_january_all_rms_k",
+   "max": 2.5
+  },
+  {
+   "name": "temperature July all RMS (K)",
+   "rms": "temperature_july_all_rms_k",
+   "max": 3.0
+  },
+  {
+   "name": "temperature annual land RMS (K)",
+   "rms": "temperature_annual_land_rms_k",
+   "max": 5.0
+  },
+  {
+   "name": "temperature global annual mean error (K)",
+   "mean": "temperature_annual_all",
+   "unit": "k",
+   "max": 0.5
+  },
+  {
+   "name": "precipitation annual all RMS (mm/day)",
+   "rms": "precipitation_annual_all_rms_mm_day",
+   "max": 1.5
+  },
+  {
+   "name": "precipitation January all RMS (mm/day)",
+   "rms": "precipitation_january_all_rms_mm_day",
+   "max": 1.5
+  },
+  {
+   "name": "precipitation July all RMS (mm/day)",
+   "rms": "precipitation_july_all_rms_mm_day",
+   "max": 1.5
+  },
+  {
+   "name": "precipitation annual land RMS (mm/day)",
+   "rms": "precipitation_annual_land_rms_mm_day",
+   "max": 1.2
+  },
+  {
+   "name": "precipitation global annual mean error (relative)",
+   "mean": "precipitation_annual_all",
+   "unit": "mm_day",
+   "relative": true,
+   "max": 0.1
+  }
+ ],
+ "parameters": [
+  {
+   "key": "sea_surface_balance.olr_at_freezing_w_m2",
+   "default": 203.2,
+   "start": 209.5,
+   "min": 202.0,
+   "max": 212.0,
+   "step": 1.0,
+   "source": "A (W/m2): fits of the outgoing longwave radiation, 202 (Budyko 1969) to 212 (Cess 1976), 203.3 (North & Coakley 1979)"
+  },
+  {
+   "key": "sea_surface_balance.diffusion_w_m2_k",
+   "default": 0.455,
+   "start": 0.475,
+   "min": 0.38,
+   "max": 0.65,
+   "step": 0.04,
+   "source": "D (W m-2 K-1): 0.38 to 0.65 in energy-balance models (North et al. 1981; Williams & Kasting 1997) and the coupled state's own fits 0.400 to 0.561 (tickets M4-37 to M4-52)"
+  },
+  {
+   "key": "sea_surface_balance.land_albedo",
+   "default": 0.363,
+   "start": 0.28,
+   "min": 0.25,
+   "max": 0.4,
+   "step": 0.02,
+   "source": "snow-free land at the reference zenith angle, a top-of-atmosphere albedo with its clouds: about 0.25 (forests) to 0.40 (deserts) (ERBE; Harrison et al. 1990)"
+  },
+  {
+   "key": "sea_surface_balance.ocean_albedo",
+   "default": 0.263,
+   "start": 0.283,
+   "min": 0.22,
+   "max": 0.3,
+   "step": 0.01,
+   "source": "ice-free ocean at the reference zenith angle, a top-of-atmosphere albedo with its clouds (ERBE; Harrison et al. 1990)"
+  },
+  {
+   "key": "sea_surface_balance.ice_albedo",
+   "default": 0.6,
+   "start": 0.55,
+   "min": 0.5,
+   "max": 0.65,
+   "step": 0.02,
+   "source": "snow and ice with their clouds: 0.62 in North et al. (1981), 0.6 in the model (ticket M4-02); no published range, 0.50 to 0.65 approved with M4-60's plan (2026-12-09)"
+  },
+  {
+   "key": "sea_surface_balance.inversion_transport_factor",
+   "default": 0.5,
+   "start": 0.65,
+   "min": 0.3,
+   "max": 1.0,
+   "step": 0.1,
+   "source": "the winter inversion's share of the eddy transport: no published value (ticket M4-28 fitted 0.5; 1 is no inversion); 0.3 to 1 approved with M4-60's plan (2026-12-09)"
+  },
+  {
+   "key": "sea_surface.air_sea_coupling_w_m2_k",
+   "default": 23.4,
+   "start": 29.4,
+   "min": 15.0,
+   "max": 35.0,
+   "step": 4.0,
+   "source": "the air-sea heat exchange (W m-2 K-1): Barsugli & Battisti (1998) 23.4; no published range, 15 to 35 approved with M4-60's plan (2026-12-09)"
+  },
+  {
+   "key": "circulation.thermal_depth",
+   "default": 0.36,
+   "start": 0.36,
+   "min": 0.12,
+   "max": 0.36,
+   "step": 0.05,
+   "source": "the depth of the thermal lows and highs in scale heights: heat lows 1 to 3 km deep, 0.12 to 0.36 at 288 K (module documentation of the circulation, 3 km for 0.36)"
+  },
+  {
+   "key": "moisture.gust_speed_m_s",
+   "default": 0.5,
+   "start": 4.0,
+   "min": 0.0,
+   "max": 4.0,
+   "step": 0.5,
+   "source": "the gust speed of the bulk formula (m/s): about 1 m/s of convective gusts (Godfrey & Beljaars 1991) and the sub-monthly winds that a monthly-mean wind leaves out, a few m/s; 0 to 4 approved with M4-60's plan (2026-12-09)"
+  },
+  {
+   "key": "moisture.divergent_fraction",
+   "default": 0.5,
+   "start": 0.15,
+   "min": 0.15,
+   "max": 1.0,
+   "step": 0.05,
+   "source": "the share of the column that the divergent wind carries: no published value, the model's estimate 0.5 in the trades and less under a moist free troposphere (module documentation, The divergent part; ticket M4-06); 0.15 to 1, within the 0.1 to 1 approved with M4-60's plan (2026-12-09)"
+  },
+  {
+   "key": "moisture.precipitation_threshold",
+   "default": 0.85,
+   "start": 0.7,
+   "min": 0.7,
+   "max": 0.9,
+   "step": 0.03,
+   "source": "the relative humidity above which the excess rains: 0.7 (Frierson 2007) to 0.9 (Molteni 2003), 0.85 (Weaver et al. 2001)"
+  },
+  {
+   "key": "moisture.recycling_fraction",
+   "default": 0.6,
+   "start": 0.59,
+   "min": 0.59,
+   "max": 0.65,
+   "step": 0.05,
+   "source": "the land's evaporation over its precipitation: 0.59 (Oki & Kanae 2006) to 0.65 (Trenberth et al. 2007)"
+  },
+  {
+   "key": "moisture.convergence_efficiency",
+   "default": 1.0,
+   "start": 1.0,
+   "min": 0.5,
+   "max": 1.0,
+   "step": 0.1,
+   "source": "the share of the converging vapour that rains: 1 - b of Kuo (1974), b 0 to 0.5"
+  },
+  {
+   "key": "moisture.orographic_efficiency",
+   "default": 0.75,
+   "start": 0.75,
+   "min": 0.5,
+   "max": 1.0,
+   "step": 0.1,
+   "source": "the share of the vapour lifted upslope that rains: the moist adiabatic over the environment's lapse rate (Smith & Barstad 2004), about 0.5 to 1"
+  }
+ ]
+}

@@ -101,6 +101,12 @@
 //!    ticket M4-22, to [`moisture::PERIODIC_TOLERANCE_KG_M2`], at most
 //!    [`moisture::MAX_YEARS`] years).
 //!
+//! The models take their parameters from the planet
+//! ([`ClimateParams::for_planet`]); [`climate_with`] runs the same loop with
+//! the parameters of any [`ClimateParams`], with which the Earth
+//! calibration (`kuniumi calibrate --set`) tunes them on Earth's relief
+//! (ticket M4-60).
+//!
 //! So the climate's winds and currents follow its own temperatures. Ticket
 //! M4-07 composed the models once instead (the winds and currents of the
 //! energy balance without currents, the sea surface with them), because
@@ -334,13 +340,15 @@ pub mod sea_surface;
 use kuniumi_sphere::SphereGrid;
 use kuniumi_world::{FieldError, PlanetParams, Warning, World};
 
-use self::circulation::Circulation;
-use self::coupling::{Coupled, coupled_sea_surface};
-use self::energy_balance::{SUBSTEPS_PER_MONTH, Temperature, monthly_temperature};
+use self::circulation::{Circulation, CirculationParams};
+use self::coupling::{Coupled, coupled_sea_surface_with};
+use self::energy_balance::{
+    EnergyBalanceParams, SUBSTEPS_PER_MONTH, Temperature, monthly_temperature_with,
+};
 use self::insolation::MONTHS;
-use self::moisture::{MAX_ACTIVE_SET_ITERATIONS, Moisture, monthly_moisture};
+use self::moisture::{MAX_ACTIVE_SET_ITERATIONS, Moisture, MoistureParams, monthly_moisture_with};
 use self::ocean::OceanCurrents;
-use self::sea_surface::SeaSurface;
+use self::sea_surface::{SeaSurface, SeaSurfaceParams};
 use crate::stages::crust::SURFACE_HEIGHT;
 use crate::{SimError, StageId};
 
@@ -457,17 +465,118 @@ pub fn climate(
     sea_level_m: f64,
     progress: &mut dyn FnMut(f64),
 ) -> Climate {
-    let energy_balance = monthly_temperature(params, grid, heights_m, sea_level_m);
+    climate_with(
+        params,
+        &ClimateParams::for_planet(params),
+        grid,
+        heights_m,
+        sea_level_m,
+        progress,
+    )
+}
+
+/// The parameters of the models of the climate (ticket M4-60), which
+/// [`climate`] takes from the planet ([`ClimateParams::for_planet`]) and
+/// the Earth calibration (`kuniumi calibrate --set`) may override.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClimateParams {
+    /// The energy balance without currents, whose periodic state starts the
+    /// coupled loop ([`energy_balance::monthly_temperature_with`]):
+    /// [`EnergyBalanceParams::for_planet`].
+    pub energy_balance: EnergyBalanceParams,
+    /// The energy balance of the coupled sea surface, whose albedo also
+    /// limits the moisture's evaporation
+    /// ([`coupling::coupled_sea_surface_with`],
+    /// [`moisture::monthly_moisture_with`]):
+    /// [`SeaSurfaceParams::energy_balance`].
+    pub sea_surface_balance: EnergyBalanceParams,
+    /// The sea surface of the coupled loop: [`SeaSurfaceParams::earth`].
+    pub sea_surface: SeaSurfaceParams,
+    /// The circulation of the coupled loop:
+    /// [`CirculationParams::for_planet`].
+    pub circulation: CirculationParams,
+    /// The moisture: [`MoistureParams::for_planet`].
+    pub moisture: MoistureParams,
+}
+
+impl ClimateParams {
+    /// The parameters of the planet `params` (valid) with which [`climate`]
+    /// runs the models.
+    pub fn for_planet(params: &PlanetParams) -> Self {
+        Self {
+            energy_balance: EnergyBalanceParams::for_planet(params),
+            sea_surface_balance: SeaSurfaceParams::energy_balance(params),
+            sea_surface: SeaSurfaceParams::earth(),
+            circulation: CirculationParams::for_planet(params),
+            moisture: MoistureParams::for_planet(params),
+        }
+    }
+
+    /// The first model, by the name of its field (`"energy_balance"`,
+    /// `"sea_surface_balance"`, `"sea_surface"`, `"circulation"`,
+    /// `"moisture"`), whose parameters are out of the range its model
+    /// accepts; none where every model's are in range (ticket M4-60: the
+    /// Earth calibration checks its overrides with it before it runs).
+    /// [`ClimateParams::for_planet`] of a valid planet is in range.
+    pub fn out_of_range(&self) -> Option<&'static str> {
+        [
+            ("energy_balance", self.energy_balance.is_valid()),
+            ("sea_surface_balance", self.sea_surface_balance.is_valid()),
+            ("sea_surface", self.sea_surface.is_valid()),
+            ("circulation", self.circulation.is_valid()),
+            ("moisture", self.moisture.is_valid()),
+        ]
+        .into_iter()
+        .find(|&(_, valid)| !valid)
+        .map(|(model, _)| model)
+    }
+}
+
+/// [`climate`] with the models' parameters `models` (ticket M4-60): the
+/// same loop, and with [`ClimateParams::for_planet`] the same climate, bit
+/// for bit. The Earth calibration runs it with its overrides
+/// (`kuniumi calibrate --set`).
+///
+/// # Panics
+///
+/// As [`climate`]. The models' parameters must be in range
+/// ([`ClimateParams::out_of_range`] none): the models' constructors check
+/// only some of them, and with others out of range a model may panic later
+/// or return a meaningless climate. Parameters in range may still leave no
+/// physical climate (an `A` of 1,000 W/m² cools the planet towards 0 K),
+/// which panics in a model.
+pub fn climate_with(
+    params: &PlanetParams,
+    models: &ClimateParams,
+    grid: &SphereGrid,
+    heights_m: &[f64],
+    sea_level_m: f64,
+    progress: &mut dyn FnMut(f64),
+) -> Climate {
+    let energy_balance =
+        monthly_temperature_with(params, &models.energy_balance, grid, heights_m, sea_level_m);
     progress(PROGRESS[0]);
     let Coupled {
         circulation,
         currents,
         sea_surface,
         ..
-    } = coupled_sea_surface(params, grid, heights_m, sea_level_m, &energy_balance);
-    progress(PROGRESS[1]);
-    let moisture = monthly_moisture(
+    } = coupled_sea_surface_with(
         params,
+        grid,
+        heights_m,
+        sea_level_m,
+        &energy_balance,
+        (
+            &models.sea_surface,
+            &models.circulation,
+            &models.sea_surface_balance,
+        ),
+    );
+    progress(PROGRESS[1]);
+    let moisture = monthly_moisture_with(
+        params,
+        (&models.moisture, &models.sea_surface_balance),
         grid,
         heights_m,
         sea_level_m,

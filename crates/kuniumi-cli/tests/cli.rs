@@ -1511,6 +1511,8 @@ fn calibrate_writes_the_report_and_its_images() {
     let text = std::fs::read_to_string(out.join("report.txt")).expect("report.txt");
     assert_eq!(report_value(&text, "cells"), "1000");
     assert_eq!(report_value(&text, "seed"), "1");
+    assert_eq!(report_value(&text, "overrides"), "0");
+    assert!(!text.contains("\nset = "), "{text}");
     assert_eq!(report_value(&text, "fallback_cells"), "0");
     assert_eq!(report_value(&text, "precipitation_fallback_cells"), "0");
     // The continent covers (sin 60° + sin 40°) / 2 · 90/360 of the sphere.
@@ -1573,6 +1575,113 @@ fn calibrate_writes_the_report_and_its_images() {
     }
     // The report, the 13 images and nothing else.
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 14);
+}
+
+#[test]
+fn calibrate_applies_its_overrides() {
+    // Ticket M4-60: the overrides of `--set` reach the climate's models and
+    // the report: against a run without them on the same synthetic data, a
+    // higher `A` (more outgoing longwave radiation at 0 °C) cools the
+    // climate by more than 1 K, the precipitation changes with it and the
+    // gust speed, and the observations stay the same.
+    let dir = scratch("calibrate_applies_its_overrides");
+    let data = dir.join("data");
+    synthetic_data(&data);
+    let run = |out: &Path, overrides: &[&str]| -> String {
+        let mut args = vec![
+            "calibrate",
+            "--data",
+            data.to_str().expect("UTF-8 path"),
+            "--out",
+            out.to_str().expect("UTF-8 path"),
+            "--cells",
+            "1000",
+        ];
+        for o in overrides {
+            args.extend(["--set", o]);
+        }
+        let o = kuniumi(&args);
+        assert!(o.status.success(), "{o:?}");
+        let err = stderr(&o);
+        for set in overrides {
+            let (key, value) = set.split_once('=').unwrap();
+            assert!(err.contains(&format!("[set] {key} = {value}\n")), "{err}");
+        }
+        std::fs::read_to_string(out.join("report.txt")).expect("report.txt")
+    };
+    let plain = run(&dir.join("plain"), &[]);
+    let set = run(
+        &dir.join("set"),
+        &[
+            "sea_surface_balance.olr_at_freezing_w_m2=215",
+            "moisture.gust_speed_m_s=4",
+        ],
+    );
+    assert_eq!(report_value(&set, "overrides"), "2");
+    assert!(
+        set.contains("\nset = sea_surface_balance.olr_at_freezing_w_m2 = 215\n"),
+        "{set}"
+    );
+    assert!(
+        set.contains("\nset = moisture.gust_speed_m_s = 4\n"),
+        "{set}"
+    );
+    let value = |text: &str, key: &str| -> f64 { report_value(text, key).parse().unwrap() };
+    let t = "temperature_annual_all_model_mean_k";
+    assert!(
+        value(&set, t) < value(&plain, t) - 1.0,
+        "{} {}",
+        value(&set, t),
+        value(&plain, t)
+    );
+    let p = "precipitation_annual_all_model_mean_mm_day";
+    assert_ne!(report_value(&set, p), report_value(&plain, p));
+    for o in [
+        "temperature_annual_all_observed_mean_k",
+        "precipitation_annual_all_observed_mean_mm_day",
+    ] {
+        assert_eq!(report_value(&set, o), report_value(&plain, o));
+    }
+}
+
+#[test]
+fn calibrate_rejects_a_bad_override_before_running() {
+    // Checked before the data are read: the data directory does not exist,
+    // and the error is the override's, naming the keys.
+    let dir = scratch("calibrate_rejects_a_bad_override_before_running");
+    let out = dir.join("out");
+    for bad in ["moisture.gust=1", "moisture.gust_speed_m_s=fast", "gust"] {
+        let o = kuniumi(&[
+            "calibrate",
+            "--data",
+            dir.join("no-data").to_str().expect("UTF-8 path"),
+            "--out",
+            out.to_str().expect("UTF-8 path"),
+            "--cells",
+            "1000",
+            "--set",
+            bad,
+        ]);
+        assert_eq!(o.status.code(), Some(2), "{o:?}");
+        let err = stderr(&o);
+        assert!(err.starts_with(&format!("error: --set {bad}: ")), "{err}");
+        assert!(!out.exists());
+    }
+    let o = kuniumi(&[
+        "calibrate",
+        "--data",
+        "d",
+        "--out",
+        "o",
+        "--set",
+        "moisture.gust=1",
+    ]);
+    let err = stderr(&o);
+    assert!(err.contains("moisture.gust_speed_m_s"), "{err}");
+    assert!(
+        err.contains("sea_surface_balance.olr_at_freezing_w_m2"),
+        "{err}"
+    );
 }
 
 #[test]

@@ -891,15 +891,51 @@ pub fn coupled_sea_surface(
         heights_m,
         sea_level_m,
         start,
-        Control {
-            tolerance_k: PERIODIC_TOLERANCE_K,
-            max_years: MAX_YEARS,
-            relaxation: RELAXATION,
-            stabilised: true,
-        },
+        STAGE_CONTROL,
         &SeaSurfaceParams::earth(),
     )
 }
+
+/// [`coupled_sea_surface`] with the sea surface's parameters `sea`, the
+/// circulation's `circulation` and the energy balance's `balance` (`models`)
+/// in place of [`SeaSurfaceParams::earth`],
+/// [`CirculationParams::for_planet`] and
+/// [`SeaSurfaceParams::energy_balance`] (the Earth calibration's overrides,
+/// ticket M4-60): the same loop, the same controls; with those three, bit
+/// for bit [`coupled_sea_surface`].
+///
+/// # Panics
+///
+/// As [`coupled_sea_surface`], and if a model's parameters are out of range
+/// ([`SeaSurfaceModel::from_stress`], [`CirculationModel::new`],
+/// [`EnergyBalance::new`]).
+pub fn coupled_sea_surface_with(
+    params: &PlanetParams,
+    grid: &SphereGrid,
+    heights_m: &[f64],
+    sea_level_m: f64,
+    start: &Temperature,
+    models: (&SeaSurfaceParams, &CirculationParams, &EnergyBalanceParams),
+) -> Coupled {
+    coupled_run_with(
+        params,
+        grid,
+        heights_m,
+        sea_level_m,
+        start,
+        STAGE_CONTROL,
+        models,
+    )
+}
+
+/// The controls of [`coupled_sea_surface`]: [`PERIODIC_TOLERANCE_K`] within
+/// [`MAX_YEARS`], relaxed by [`RELAXATION`], stabilised.
+const STAGE_CONTROL: Control = Control {
+    tolerance_k: PERIODIC_TOLERANCE_K,
+    max_years: MAX_YEARS,
+    relaxation: RELAXATION,
+    stabilised: true,
+};
 
 /// The controls of the coupled loop ([`coupled_run`]).
 #[derive(Clone, Copy, Debug, PartialEq)]

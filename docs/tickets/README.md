@@ -183,8 +183,13 @@ parallel with later milestones.
 | [M4-18](M4-18-climate-maps.md) | Climate maps on shared scales | M4-07 |
 | [M4-08](M4-08-earth-calibration.md) | Earth calibration harness | M4-07 |
 | [M4-60](M4-60-earth-tuned-climate.md) | Climate calibrated on Earth's topography | M4-08 |
+| [M4-61](M4-61-earth-tuned-climate-default.md) | The Earth-tuned climate as the default | M4-60 |
+| [M4-62](M4-62-antarctic-plateau.md) | The cold of the Antarctic plateau | M4-61 |
+| [M4-63](M4-63-continental-winter.md) | The winter of the northern continents | M4-61 |
+| [M4-64](M4-64-rain-bands.md) | The equatorial rain band and the rain of the storm tracks | M4-61 |
+| [M4-65](M4-65-asian-monsoon.md) | The Asian monsoon | M4-61 |
 | [M4-55](M4-55-tropical-transport-ekman.md) | The tropical ocean heat transport by the Ekman transport | M4-08, M4-50 |
-| [M4-19](M4-19-erosion-from-climate.md) | Erosion from the climate's precipitation | M4-07, M4-60 |
+| [M4-19](M4-19-erosion-from-climate.md) | Erosion from the climate's precipitation | M4-07, M4-61 |
 
 ### M5 — Hydrology and biomes (first complete planet)
 

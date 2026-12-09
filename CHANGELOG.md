@@ -776,6 +776,20 @@ section: every change after which an existing seed produces a different world
   `kuniumi_io::chart::lines`: line charts. The licences and citations of
   the datasets in D-16. The parameters are not changed (M4-60 tunes them).
 
+- The climate's parameters tuned on Earth's relief (M4-60), without
+  changing any default: `kuniumi_sim::stages::climate::ClimateParams` and
+  `climate_with` run the climate with the parameters of its models given
+  (`monthly_temperature_with`, `coupled_sea_surface_with`,
+  `monthly_moisture_with`, `evaporation_energy_with` below them; `climate`
+  is `climate_with` of `ClimateParams::for_planet`, bit for bit);
+  `kuniumi calibrate --set KEY=VALUE` (repeatable) overrides any of 39 of
+  them for a run and records the overrides in `report.txt`;
+  `tools/calibrate_search.py` searches them within the ranges of
+  `tools/calibrate_search.json` (published where a source gives one,
+  otherwise approved by the owner with M4-60's plan) towards the thresholds of "broadly
+  match" agreed with the owner, which the tuned values meet on 40,000
+  cells (M4-60's Result). M4-61 makes them the defaults.
+
 ### Changed
 
 - `SphereGrid::from_parts` takes the edge lengths and centre distances as

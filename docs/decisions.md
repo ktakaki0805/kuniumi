@@ -104,8 +104,10 @@ the determinism rules for parallel code), `thiserror` (error types) and
 
 **D-11 Developer tools in Python.** Python scripts are allowed under `tools/`
 for development only: converting reference data (NetCDF, GeoTIFF) into simple
-formats the Rust code reads, and computing independent reference values for
-tests. They are never part of the build. The Python version is pinned in
+formats the Rust code reads, computing independent reference values for
+tests, and driving the Rust tools to tune parameters against reference data
+(`tools/calibrate_search.py`, which runs `kuniumi calibrate`). They are never
+part of the build. The Python version is pinned in
 `mise.toml` (D-23) and packages in `tools/requirements.txt`, both added with
 the first script. The pinned Python's standard library also serves the
 browser viewer's build on this machine (`mise run web-serve`, MV-03; no
@@ -113,6 +115,8 @@ script and no package), as a browser does not load a WebAssembly module from
 a `file://` page.
 (changed 2026-11-15: serving the browser viewer, chosen with the owner in
 MV-03)
+(changed 2026-12-09: the calibration's parameter search, approved by the
+owner with M4-60's plan)
 
 ## Scope
 

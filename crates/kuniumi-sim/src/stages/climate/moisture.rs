@@ -838,7 +838,7 @@ impl MoistureParams {
     }
 
     /// Whether every parameter is in its range (written so that NaN fails).
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         let non_negative = |x: f64| x >= 0.0 && x.is_finite();
         let positive = |x: f64| x > 0.0 && x.is_finite();
         let fraction = |x: f64| (0.0..=1.0).contains(&x);
@@ -2409,14 +2409,48 @@ pub fn monthly_moisture(
     circulation: &Circulation,
     temperature: &Temperature,
 ) -> Moisture {
+    monthly_moisture_with(
+        params,
+        (
+            &MoistureParams::for_planet(params),
+            &EnergyBalanceParams::for_planet(params),
+        ),
+        grid,
+        heights_m,
+        sea_level_m,
+        circulation,
+        temperature,
+    )
+}
+
+/// [`monthly_moisture`] with the moisture's parameters `moisture` and the
+/// energy balance's `balance`, whose albedo limits the evaporation
+/// ([`evaporation_energy_with`]), in place of [`MoistureParams::for_planet`]
+/// and [`EnergyBalanceParams::for_planet`] (`models`; the Earth
+/// calibration's overrides, ticket M4-60); the insolation, the zenith
+/// angles and the year of the planet `params`.
+///
+/// # Panics
+///
+/// As [`monthly_moisture`].
+pub fn monthly_moisture_with(
+    params: &PlanetParams,
+    (moisture, balance): (&MoistureParams, &EnergyBalanceParams),
+    grid: &SphereGrid,
+    heights_m: &[f64],
+    sea_level_m: f64,
+    circulation: &Circulation,
+    temperature: &Temperature,
+) -> Moisture {
     let model = MoistureModel::new(
-        &MoistureParams::for_planet(params),
+        moisture,
         grid,
         heights_m,
         sea_level_m,
         params.orbital_period_s,
     );
-    let energy = evaporation_energy_w_m2(params, grid, heights_m, sea_level_m, temperature);
+    let energy =
+        evaporation_energy_with(params, balance, grid, heights_m, sea_level_m, temperature);
     let months: [MoistureMonth; MONTHS] = core::array::from_fn(|k| {
         model.month_limited(
             &circulation.wind_east_m_s[k],
@@ -2449,6 +2483,31 @@ pub fn evaporation_energy_w_m2(
     sea_level_m: f64,
     temperature: &Temperature,
 ) -> [Vec<f64>; MONTHS] {
+    evaporation_energy_with(
+        params,
+        &EnergyBalanceParams::for_planet(params),
+        grid,
+        heights_m,
+        sea_level_m,
+        temperature,
+    )
+}
+
+/// [`evaporation_energy_w_m2`] with the albedo of the energy balance's
+/// parameters `balance` in place of [`EnergyBalanceParams::for_planet`]'s
+/// (ticket M4-60); the insolation and zenith angles of the planet `params`.
+///
+/// # Panics
+///
+/// As [`evaporation_energy_w_m2`].
+pub fn evaporation_energy_with(
+    params: &PlanetParams,
+    balance: &EnergyBalanceParams,
+    grid: &SphereGrid,
+    heights_m: &[f64],
+    sea_level_m: f64,
+    temperature: &Temperature,
+) -> [Vec<f64>; MONTHS] {
     let n = grid.len();
     assert!(
         heights_m.len() == n && temperature.surface_k.iter().all(|t| t.len() == n),
@@ -2462,7 +2521,7 @@ pub fn evaporation_energy_w_m2(
             .all(|&t| t > 0.0 && t.is_finite()),
         "the energy of the evaporation needs positive finite temperatures"
     );
-    let p = EnergyBalanceParams::for_planet(params);
+    let p = balance;
     let insolation = monthly_insolation(params, grid);
     let zenith = monthly_zenith_cosine(params, grid);
     let ocean: Vec<bool> = heights_m.iter().map(|&h| h <= sea_level_m).collect();

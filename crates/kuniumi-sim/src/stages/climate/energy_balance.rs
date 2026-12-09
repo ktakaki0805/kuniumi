@@ -1497,6 +1497,50 @@ impl EnergyBalanceParams {
                 / (self.melting_temperature_k - self.sea_water_freezing_temperature_k)
     }
 
+    /// Whether the parameters are in range (ticket M4-60, for the Earth
+    /// calibration's overrides): `A`, `Γ`'s and the temperatures finite;
+    /// `B`, the heat capacities positive; `D`, `Γ` and `L_ice` not
+    /// negative; every albedo, the ice-free ones at any mean cosine of the
+    /// zenith angle in `[0, 1]` (`α + b (μ_r − μ̄)`), within `[0, 1]`, with
+    /// `μ_r` too; `T_f` and `T_fz` below `T_m`; `g` in `(0, 1]`; and the
+    /// ramp's heat capacity at most the open ocean's, as
+    /// [`EnergyBalance::new`] needs. Every comparison is written so that NaN
+    /// fails.
+    pub(crate) fn is_valid(&self) -> bool {
+        let finite = |x: f64| x.is_finite();
+        let positive = |x: f64| x > 0.0 && x.is_finite();
+        let non_negative = |x: f64| x >= 0.0 && x.is_finite();
+        let unit = |x: f64| (0.0..=1.0).contains(&x);
+        let free = |base: f64| {
+            let b = self.albedo_zenith_slope;
+            let mu = self.reference_zenith_cosine;
+            unit(base + b * mu) && unit(base + b * (mu - 1.0))
+        };
+        let melting = self.melting_temperature_k;
+        finite(self.olr_at_freezing_w_m2)
+            && positive(self.olr_slope_w_m2_k)
+            && non_negative(self.diffusion_w_m2_k)
+            && positive(self.land_heat_capacity_j_m2_k)
+            && positive(self.ocean_heat_capacity_j_m2_k)
+            && finite(self.albedo_zenith_slope)
+            && unit(self.reference_zenith_cosine)
+            && unit(self.ocean_albedo)
+            && unit(self.land_albedo)
+            && free(self.ocean_albedo)
+            && free(self.land_albedo)
+            && unit(self.ice_albedo)
+            && finite(melting)
+            && finite(self.frozen_temperature_k)
+            && self.frozen_temperature_k < melting
+            && finite(self.sea_water_freezing_temperature_k)
+            && self.sea_water_freezing_temperature_k < melting
+            && non_negative(self.lapse_rate_k_m)
+            && non_negative(self.sea_ice_latent_heat_j_m2)
+            && self.inversion_transport_factor > 0.0
+            && self.inversion_transport_factor <= 1.0
+            && self.sea_ice_heat_capacity_j_m2_k() <= self.ocean_heat_capacity_j_m2_k
+    }
+
     /// The piece of the enthalpy of an ocean cell that holds the
     /// temperature `T` (K): open water from `T_m` on, the ramp from `T_fz`,
     /// full ice below.
@@ -3975,8 +4019,32 @@ pub fn monthly_temperature(
     heights_m: &[f64],
     sea_level_m: f64,
 ) -> Temperature {
-    let model = EnergyBalance::new(
+    monthly_temperature_with(
+        params,
         &EnergyBalanceParams::for_planet(params),
+        grid,
+        heights_m,
+        sea_level_m,
+    )
+}
+
+/// [`monthly_temperature`] with the energy balance's parameters `balance`
+/// in place of [`EnergyBalanceParams::for_planet`] (the Earth calibration's
+/// overrides, ticket M4-60); the insolation, the zenith angles and the year
+/// of the planet `params`.
+///
+/// # Panics
+///
+/// As [`EnergyBalance::new`].
+pub fn monthly_temperature_with(
+    params: &PlanetParams,
+    balance: &EnergyBalanceParams,
+    grid: &SphereGrid,
+    heights_m: &[f64],
+    sea_level_m: f64,
+) -> Temperature {
+    let model = EnergyBalance::new(
+        balance,
         grid,
         heights_m,
         sea_level_m,
