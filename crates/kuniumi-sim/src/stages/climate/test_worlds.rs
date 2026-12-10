@@ -13,7 +13,11 @@
 //! with the mixed layer of ticket M4-12 since ticket M4-37, the Ekman
 //! overturning of ticket M4-36 since ticket M4-49 and the circulation's
 //! equatorial easterly and the thermocline of ticket M4-41 since ticket
-//! M4-52 (the coupled state on 40,000 cells about 230 s, 25 years); the sea
+//! M4-52 (the coupled state on 40,000 cells about 230 s, 25 years), and
+//! the coupled state's energy balance and `γ` tuned on Earth's relief since
+//! ticket M4-61 (20 years); the models of the stage before that ticket,
+//! on which the tests of the loop's machinery were measured, are kept
+//! ([`m4_60_coupled_run`], [`M4_60_AIR_SEA_COUPLING_W_M2_K`]); the sea
 //! surface with the single layer of tickets M4-05 to M4-34 is shared too,
 //! for the tests of its machinery and the comparisons, and so are the sea
 //! surface and the coupled loop without the overturning ([`coastal`]) and
@@ -386,10 +390,15 @@ pub(crate) fn earth_coupled_reference() -> &'static Coupled {
 /// ticket M4-05, the stage's sea surface of tickets M4-37 to M4-48 (ticket
 /// M4-49), for the comparisons with the model without the overturning and
 /// the tests of the machinery of [`SeaSurfaceModel::new`]; without the
-/// lateral mixing of ticket M4-54 and the stable column of ticket M4-58, so
-/// that those stay bit for bit.
+/// lateral mixing of ticket M4-54 and the stable column of ticket M4-58, and
+/// with the `γ` of those tickets ([`M4_60_AIR_SEA_COUPLING_W_M2_K`], ticket
+/// M4-61), so that those stay bit for bit. The comparisons that run it with
+/// the stage's energy balance ([`earth_coastal_sea_reference`],
+/// [`earth_coastal_coupled_reference`]) differ from the stage's sea surface
+/// in `γ` too since ticket M4-61 (23.4 against 27.4 W m⁻² K⁻¹).
 pub(crate) fn coastal() -> SeaSurfaceParams {
     SeaSurfaceParams {
+        air_sea_coupling_w_m2_k: M4_60_AIR_SEA_COUPLING_W_M2_K,
         ekman_overturning: false,
         thermocline: false,
         lateral_mixing_m2_s: 0.0,
@@ -451,14 +460,86 @@ pub(crate) fn earth_coastal_coupled_reference() -> &'static Coupled {
 /// the overturning's machinery (tickets M4-20 to M4-48), whose scenarios were
 /// measured on them, and of the comparisons with the stage's warm pool;
 /// without the lateral mixing of ticket M4-54 and the stable column of
-/// ticket M4-58, so that those stay bit for bit.
+/// ticket M4-58, and with the `γ` of that ticket
+/// ([`M4_60_AIR_SEA_COUPLING_W_M2_K`], ticket M4-61), so that those stay bit
+/// for bit.
 pub(crate) fn overturning() -> SeaSurfaceParams {
     SeaSurfaceParams {
+        air_sea_coupling_w_m2_k: M4_60_AIR_SEA_COUPLING_W_M2_K,
         thermocline: false,
         lateral_mixing_m2_s: 0.0,
         stable_column: false,
         ..SeaSurfaceParams::earth()
     }
+}
+
+/// `γ` (W m⁻² K⁻¹) of the Climate stage's sea surface of tickets M4-37 to
+/// M4-60: 23.4, Barsugli & Battisti's, before ticket M4-61 made the value
+/// tuned on Earth's relief the default (27.4,
+/// [`SeaSurfaceParams::AIR_SEA_COUPLING_W_M2_K`]). The sea surfaces of the
+/// machinery tests ([`coastal`], [`overturning`], [`m4_60_sea`]) keep it.
+pub(crate) const M4_60_AIR_SEA_COUPLING_W_M2_K: f64 = 23.4;
+
+/// `A` (W/m²) of the coupled state's energy balance of tickets M4-52 to
+/// M4-60, fitted on the Earth-parameter world with the equatorial easterly
+/// and the thermocline (ticket M4-52), before ticket M4-61 made the value
+/// tuned on Earth's relief the default.
+pub(crate) const M4_60_OLR_AT_FREEZING_W_M2: f64 = 203.2;
+
+/// `D⊕` (W m⁻² K⁻¹) of the coupled state's energy balance of tickets M4-52
+/// to M4-60 (as [`M4_60_OLR_AT_FREEZING_W_M2`]).
+pub(crate) const M4_60_DIFFUSION_W_M2_K: f64 = 0.455;
+
+/// The sea surface's parameters of the Climate stage of tickets M4-58 to
+/// M4-60: [`SeaSurfaceParams::earth`] with [`M4_60_AIR_SEA_COUPLING_W_M2_K`]
+/// (ticket M4-61), for the tests of the loop's machinery measured on it.
+pub(crate) fn m4_60_sea() -> SeaSurfaceParams {
+    SeaSurfaceParams {
+        air_sea_coupling_w_m2_k: M4_60_AIR_SEA_COUPLING_W_M2_K,
+        ..SeaSurfaceParams::earth()
+    }
+}
+
+/// The coupled state's energy balance of the planet `params` of tickets
+/// M4-52 to M4-60: [`EnergyBalanceParams::for_planet_with`] of
+/// [`M4_60_OLR_AT_FREEZING_W_M2`] and [`M4_60_DIFFUSION_W_M2_K`], with the
+/// albedos and the winter inversion's share of the energy balance alone,
+/// before ticket M4-61 made the values tuned on Earth's relief the defaults
+/// ([`SeaSurfaceParams::energy_balance`]).
+pub(crate) fn m4_60_balance(params: &PlanetParams) -> EnergyBalanceParams {
+    EnergyBalanceParams::for_planet_with(params, M4_60_OLR_AT_FREEZING_W_M2, M4_60_DIFFUSION_W_M2_K)
+}
+
+/// The coupled loop of the planet `params` on `grid` (the surface
+/// `heights_m` and `sea_level_m`, from `start`, with `control`) with the
+/// sea surface's parameters `sea` (the stage's of ticket M4-60,
+/// [`m4_60_sea`], or the models without its mixing of the tests of tickets
+/// M4-56 and M4-57), the circulation of [`CirculationParams::for_planet`]
+/// and the energy balance of [`m4_60_balance`]: the Climate stage's loop of
+/// tickets M4-58 to M4-60 for `m4_60_sea`, bit for bit, on which the tests
+/// of the loop's machinery of tickets M4-51 to M4-58 were measured (ticket
+/// M4-61).
+pub(crate) fn m4_60_coupled_run(
+    params: &PlanetParams,
+    grid: &SphereGrid,
+    (heights_m, sea_level_m): (&[f64], f64),
+    start: &Temperature,
+    control: Control,
+    sea: &SeaSurfaceParams,
+) -> Coupled {
+    coupled_run_with(
+        params,
+        grid,
+        heights_m,
+        sea_level_m,
+        start,
+        control,
+        (
+            sea,
+            &CirculationParams::for_planet(params),
+            &m4_60_balance(params),
+        ),
+    )
 }
 
 /// The circulation's parameters of the planet `params` without the

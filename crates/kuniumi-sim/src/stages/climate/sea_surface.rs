@@ -342,9 +342,11 @@
 //! diffusion at the grid's scale (thousands of W m⁻² K⁻¹ a cell on 40,000
 //! cells), so fronts and coastal bands stay sharp.
 //!
-//! `γ` = 23.4 W m⁻² K⁻¹ ([`SeaSurfaceParams::AIR_SEA_COUPLING_W_M2_K`])
-//! is the coefficient of the ocean's equation of the coupled energy-balance
-//! model of J. J. Barsugli & D. S. Battisti (1998, "The basic effects of
+//! `γ` ([`SeaSurfaceParams::AIR_SEA_COUPLING_W_M2_K`]) is 27.4 W m⁻² K⁻¹
+//! since ticket M4-61, tuned on Earth's relief ("Calibration"), and was
+//! 23.4 W m⁻² K⁻¹ from ticket M4-37 to ticket M4-60: the coefficient of the
+//! ocean's equation of the coupled energy-balance model of J. J. Barsugli &
+//! D. S. Battisti (1998, "The basic effects of
 //! atmosphere–ocean thermal coupling on midlatitude variability", J. Atmos.
 //! Sci. 55, 477–493, Table 1 and Appendix A): the linearised sensible and
 //! latent heat flux per kelvin of air–sea difference, 20 W m⁻² K⁻¹, "a
@@ -352,7 +354,8 @@
 //! `4 ε_a σ T̄_a³` with `ε_a` = 0.76 and `T̄_a` = 270 K (their heat capacity
 //! of a column of air, 10⁷ J m⁻² K⁻¹, is this model's `C_air`). Not their
 //! emission from the air: in the mean state a sea that absorbs about
-//! 200 W/m² would then be `200/γ` ≈ 8 K warmer than its air. A larger
+//! 200 W/m² would then be `200/γ` ≈ 7–9 K warmer than its air (27.4 and
+//! 23.4 W m⁻² K⁻¹). A larger
 //! coefficient (the climatological restoring of R. L. Haney 1971, "Surface
 //! thermal boundary condition for ocean circulation models", J. Phys.
 //! Oceanogr. 1, 241–248, of which reanalyses give about 65–80 W m⁻² K⁻¹)
@@ -428,9 +431,11 @@
 //! sea: on corner 112 of the bounds tests (1,500 km, 1.26 m/s², 8-hour
 //! days, a 90-day year, 2,500 W/m², all ocean, 10 bar) `C_air = p c_p / g`
 //! = 8.0 × 10⁸ J m⁻² K⁻¹ is 2.6 times the mixed layer's and follows its sea
-//! in `C_air / γ` ≈ 1.1 years, so the step took the surface's drift for 3.6
-//! times the column's energy, and the coupled loop ran away (changes of 6
-//! to 28 K a year from year 2, monthly means above 2,000 K by year 26, a
+//! in `C_air / γ` ≈ 1.1 years (with the `γ` of ticket M4-35, 23.4
+//! W m⁻² K⁻¹; 0.9 years with 27.4), so the step took the surface's drift
+//! for 3.6 times the column's energy, and the coupled loop ran away
+//! (changes of 6 to 28 K a year from year 2, monthly means above 2,000 K by
+//! year 26, a
 //! temperature below 0 K in year 29), where on the column's drift it
 //! settles in 17 years and the sea surface alone in 11 (ticket M4-35; on
 //! Earth `C_air` is 3 % of the column). A month also gives the sea-level
@@ -987,7 +992,10 @@
 //! settles with them in 82 years instead of 118). Run on, 7 of the 9 settle
 //! within 300 years (118–259; corner 114 at seeds 10 and 11 not), the 100th
 //! year of the four at seeds 1 to 6 within 0.001–1.6 K RMS of the periodic
-//! state each reaches.
+//! state each reaches. With the values tuned on Earth's relief (ticket
+//! M4-61; "Calibration") 23 of the 36 are not periodic after 100 years,
+//! every value finite (corner 112 at 8 seeds, corner 113 at 4, corner 114
+//! at all but seed 3; the owner's decision, follow-up M4-67).
 //!
 //! # The friction of the grid
 //!
@@ -1303,7 +1311,41 @@
 //! the owner kept without a new fit; the frozen ocean north of 70° N swings
 //! by 34.00 K (−33.11 °C to +0.89 °C), and the sea surface alone with the
 //! winds of the energy balance gives 287.868 K, −29.229 K and 4.25 K.
-//! Provisional until ticket M4-08 calibrates on Earth's topography.
+//!
+//! Since ticket M4-61 the energy balance with currents and `γ` take the
+//! values tuned on Earth's real relief by the Earth calibration
+//! (`kuniumi calibrate`, ticket M4-08) in ticket M4-60, each within its
+//! published range or the range the owner approved with that ticket's plan
+//! (the constants' documentation): `A` = 209.5 W/m², `D⊕` = 0.475
+//! W m⁻² K⁻¹, the ice-free albedos of the ocean and the land 0.283 and 0.28,
+//! that of snow and ice 0.55, the winter inversion's share `g` = 0.7
+//! ([`SeaSurfaceParams::energy_balance`]) and `γ` = 27.4 W m⁻² K⁻¹, with the
+//! moisture's ([`super::moisture`], "Calibration"). On Earth's relief (40,000
+//! cells, seed 1) the zonal means of the annual, January and July
+//! temperature depart from the reanalysis by 2.487, 2.270 and 2.913 K
+//! (RMS over 5° bands; 4.502 K over land) and its global mean by +0.091 K,
+//! within the owner's thresholds of "broadly match" (2.5, 2.5, 3.0 and
+//! 5.0 K, 0.5 K), against 4.513, 3.693, 5.837 and 6.417 K and +1.934 K with
+//! the values before; the Antarctic plateau stays 4–12 K too warm and the
+//! northern continents' winter too cold (follow-ups M4-62 and M4-63). The
+//! energy balance alone, which only starts the coupled loop, keeps its fit
+//! to North & Coakley on the Earth-parameter world
+//! ([`EnergyBalanceParams::earth`]). On that world (seed 1, 40,000 cells)
+//! the coupled state is 286.708 K, −28.507 K and every 10° band within
+//! 2.82 K of North & Coakley's fit, 1.3 K colder than the fit's mean (the
+//! reanalysis' 1991–2020 global mean on Earth's relief, 287.35 K, is 0.6 K
+//! below the fit's 288 K); the sea surface alone with the winds of the
+//! energy balance gives 286.662 K, −28.899 K and 3.06 K. Its frozen ocean
+//! north of 70° N swings by 35.46 K (−34.35 °C to +1.11 °C). Its tropical
+//! ocean carries less heat (0.89–0.97 PW at 10–20° N, against 1.29–1.33
+//! before and the observed 1.5–2 PW), its equator is 1.3–1.6 K colder than
+//! its 5–10° (3.1–3.4 K before) and its large ocean's equator 2.77 K warmer
+//! in its western third than in its eastern (5.72 K before; observed about
+//! 5 K): neither `γ` nor the loop's start, but the tuned energy balance
+//! (with `γ` at 23.4 the contrast is 2.71 K, with the energy balance alone
+//! tuned too 2.82 K; the ticket's exploration). The tests' bounds are what
+//! the world measures with a margin (the owner's decision in ticket M4-61;
+//! follow-ups M4-55 and M4-66).
 //!
 //! # Limitations
 //!
@@ -1473,10 +1515,17 @@
 //!   unsettled loops takes corner 114) and of corners 112–127 at seeds 1 to
 //!   10 corner 112 at seed 8 and corner 114 at seeds 2 and 3; of the 864 off
 //!   the box 11 loops of corner 48 at obliquity 0° (none before, none after
-//!   300 years either); the owner accepted them. Corner 48 at obliquity 45° has
-//!   two periodic states, one with a cold equatorial band, which its loop
-//!   without relaxation reaches, and one with a warm equator, 5.7 K RMS
-//!   apart at seed 4; its accelerated loops reach one or the other. Earth's own
+//!   300 years either); the owner accepted them. With the values tuned on
+//!   Earth's relief (ticket M4-61; "Calibration") 23 of the 36 loops of
+//!   corners 112–114 at seeds 1 to 12 on 10,000 cells are not periodic
+//!   after 100 years (9 before, "The stable column"), on 1,000 cells five of
+//!   corners 112–127 at seeds 1 to 10 and 18 of the 864 (corner 48 at
+//!   obliquity 0° at 16, corner 16 at obliquity 0° at 2), every value
+//!   finite; the owner accepted them (follow-up M4-67). Corner 48 at
+//!   obliquity 45° has two periodic states, one with a cold equatorial
+//!   band, which its loop without relaxation reaches, and one with a warm
+//!   equator, 5.7 K RMS apart at seed 4; its accelerated loops reach one or
+//!   the other. Earth's own
 //!   loop with the overturning (M4-40's `A` and `D`, the stage's sea
 //!   surface since ticket M4-49) settled in 46 and 56 years on 10,000 and
 //!   40,000 cells but was not periodic after [`MAX_YEARS`] on 160,000,
@@ -1700,8 +1749,9 @@ pub struct SeaSurfaceParams {
     /// "The mixed layer"; ticket M4-12): positive, or `f64::INFINITY` for
     /// the single layer of tickets M4-05 to M4-34, one temperature per
     /// cell ([`single_layer`](Self::single_layer)).
-    /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K) = 23.4 in
-    /// [`earth`](Self::earth), the Climate stage's, since ticket M4-37.
+    /// [`AIR_SEA_COUPLING_W_M2_K`](Self::AIR_SEA_COUPLING_W_M2_K) = 27.4 in
+    /// [`earth`](Self::earth), the Climate stage's, since ticket M4-61 (23.4
+    /// since ticket M4-37).
     pub air_sea_coupling_w_m2_k: f64,
     /// Whether the surface layer carries the Ekman overturning of ticket
     /// M4-36 (module documentation, "The Ekman overturning"): its Ekman
@@ -1841,39 +1891,89 @@ impl SeaSurfaceParams {
     /// which the sea is under full ice (ticket M4-28).
     pub const FREEZING_TEMPERATURE_K: f64 = EnergyBalanceParams::SEA_WATER_FREEZING_TEMPERATURE_K;
 
-    /// Earth's `A` (W/m²) for the energy balance with currents: 203.2,
-    /// fitted with the equatorial easterly and the thermocline (module
-    /// documentation, "Calibration"; ticket M4-52; 203.0 with the Ekman
-    /// overturning alone, ticket M4-40, taken by the Climate stage in ticket
-    /// M4-49; 203.4 with the mixed layer and the coastal upwelling, ticket
-    /// M4-37; 203.0 with the single layer, fitted with the sea's ramp from
-    /// its freezing point and the winter inversion of ticket M4-28, 204.1
-    /// with the sea ice of ticket M4-11 before them, 202.8 with the zenith
-    /// angle law of the albedo before that, 202.6 with the `P₂` form); the
-    /// energy balance alone has 202.8.
-    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 203.2;
+    /// Earth's `A` (W/m²) for the energy balance with currents: 209.5,
+    /// tuned on Earth's relief within the published fits of the outgoing
+    /// longwave radiation, 202 W/m² (M. I. Budyko 1969) to 212 W/m² (R. D.
+    /// Cess 1976; North & Coakley's 203.3), so that the climate's zonal
+    /// means broadly match the observed (module documentation,
+    /// "Calibration"; ticket M4-60, the default since ticket M4-61; 203.2
+    /// fitted with the equatorial easterly and the thermocline on the
+    /// Earth-parameter world, ticket M4-52; 203.0 with the Ekman overturning
+    /// alone, ticket M4-40, taken by the Climate stage in ticket M4-49; 203.4
+    /// with the mixed layer and the coastal upwelling, ticket M4-37; 203.0
+    /// with the single layer, fitted with the sea's ramp from its freezing
+    /// point and the winter inversion of ticket M4-28, 204.1 with the sea
+    /// ice of ticket M4-11 before them, 202.8 with the zenith angle law of
+    /// the albedo before that, 202.6 with the `P₂` form); the energy balance
+    /// alone has 202.8.
+    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 209.5;
 
-    /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.455,
-    /// fitted with the equatorial easterly and the thermocline, whose warmer
-    /// equator's ocean carries less of the heat that `D` stood for (module
-    /// documentation, "Calibration"; ticket M4-52; 0.400 with the Ekman
-    /// overturning alone, ticket M4-40, taken by the Climate stage in ticket
-    /// M4-49; 0.561 with the
-    /// mixed layer and the coastal upwelling, ticket M4-37; 0.549 with the
-    /// single layer of ticket M4-28, 0.486 with the sea ice of ticket M4-11
-    /// before it, 0.502 with the zenith angle law before that, 0.508 with
-    /// the `P₂` form); the energy balance alone has 0.612.
-    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.455;
+    /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.475,
+    /// tuned on Earth's relief within 0.38–0.65, the range of the
+    /// energy-balance models (G. R. North et al. 1981; D. M. Williams &
+    /// J. F. Kasting 1997), which the coupled state's own fits 0.400–0.561
+    /// lie within (module documentation, "Calibration"; ticket M4-60, the
+    /// default since ticket M4-61; 0.455 fitted with the equatorial easterly
+    /// and the thermocline on the Earth-parameter world, whose warmer
+    /// equator's ocean carries less of the heat that `D` stood for, ticket
+    /// M4-52; 0.400 with the Ekman overturning alone, ticket M4-40, taken by
+    /// the Climate stage in ticket M4-49; 0.561 with the mixed layer and the
+    /// coastal upwelling, ticket M4-37; 0.549 with the single layer of ticket
+    /// M4-28, 0.486 with the sea ice of ticket M4-11 before it, 0.502 with
+    /// the zenith angle law before that, 0.508 with the `P₂` form); the
+    /// energy balance alone has 0.612.
+    pub const EARTH_DIFFUSION_W_M2_K: f64 = 0.475;
+
+    /// `α_ocean` of the energy balance with currents: 0.283, tuned on
+    /// Earth's relief within 0.22–0.30, the top-of-atmosphere albedo of the
+    /// ice-free ocean with its clouds (ERBE; E. F. Harrison et al. 1990,
+    /// "Seasonal variation of cloud radiative forcing derived from the Earth
+    /// Radiation Budget Experiment", J. Geophys. Res. 95, 18687–18703)
+    /// (module documentation, "Calibration"; ticket M4-60, the default since
+    /// ticket M4-61; the energy balance alone's
+    /// [`EnergyBalanceParams::OCEAN_ALBEDO`], 0.263, before).
+    pub const EARTH_OCEAN_ALBEDO: f64 = 0.283;
+
+    /// `α_land` of the energy balance with currents: 0.28, tuned on Earth's
+    /// relief within 0.25 (forests) to 0.40 (deserts), the top-of-atmosphere
+    /// albedo of snow-free land with its clouds (ERBE; Harrison et al. 1990)
+    /// (module documentation, "Calibration"; ticket M4-60, the default since
+    /// ticket M4-61; the energy balance alone's
+    /// [`EnergyBalanceParams::LAND_ALBEDO`], 0.363, before).
+    pub const EARTH_LAND_ALBEDO: f64 = 0.28;
+
+    /// `α_ice` of the energy balance with currents: 0.55, tuned on Earth's
+    /// relief within 0.50–0.65, a range without a published source approved
+    /// by the owner with ticket M4-60's plan around North et al.'s (1981)
+    /// 0.62 and the model's 0.6 (module documentation, "Calibration"; ticket
+    /// M4-60, the default since ticket M4-61; the energy balance alone's
+    /// [`EnergyBalanceParams::ICE_ALBEDO`], 0.6, before).
+    pub const EARTH_ICE_ALBEDO: f64 = 0.55;
+
+    /// `g` of the energy balance with currents, the share of the eddy
+    /// transport that a surface under snow or ice in the dark takes: 0.7,
+    /// tuned on Earth's relief within 0.3–1, a range without a published
+    /// value approved by the owner with ticket M4-60's plan (module
+    /// documentation, "Calibration"; ticket M4-60, the default since ticket
+    /// M4-61; the energy balance alone's
+    /// [`EnergyBalanceParams::INVERSION_TRANSPORT_FACTOR`], 0.5, fitted in
+    /// ticket M4-28 to the drifting stations of the central Arctic Ocean,
+    /// before).
+    pub const EARTH_INVERSION_TRANSPORT_FACTOR: f64 = 0.7;
 
     /// `γ` (W m⁻² K⁻¹) of the two layers (module documentation, "The mixed
-    /// layer"): 23.4, the coefficient of the ocean's equation `λ_so` of
-    /// J. J. Barsugli & D. S. Battisti (1998, "The basic effects of
+    /// layer"): 27.4, tuned on Earth's relief within 15–35 W m⁻² K⁻¹, a
+    /// range without a published source approved by the owner with ticket
+    /// M4-60's plan (module documentation, "Calibration"; ticket M4-60, the
+    /// default since ticket M4-61), around 23.4, the value of tickets M4-37
+    /// to M4-60: the coefficient of the ocean's equation `λ_so` of J. J.
+    /// Barsugli & D. S. Battisti (1998, "The basic effects of
     /// atmosphere–ocean thermal coupling on midlatitude variability",
-    /// J. Atmos. Sci. 55, 477–493, Table 1 and Appendix A): the linearised
+    /// J. Atmos. Sci. 55, 477–493, Table 1 and Appendix A), the linearised
     /// sensible and latent heat flux `λ` = 20 W m⁻² K⁻¹ per kelvin of
     /// air–sea difference, "a representative midlatitude value", and the
     /// longwave exchange `4 ε_a σ T̄_a³` with `ε_a` = 0.76 and `T̄_a` = 270 K.
-    pub const AIR_SEA_COUPLING_W_M2_K: f64 = 23.4;
+    pub const AIR_SEA_COUPLING_W_M2_K: f64 = 27.4;
 
     /// The parameters (the same for every planet), with the mixed layer
     /// under the air, `γ` =
@@ -1916,9 +2016,10 @@ impl SeaSurfaceParams {
     /// "The mixed layer") without the Ekman overturning, and so without the
     /// thermocline, and without the lateral mixing of ticket M4-54, for
     /// tests and comparisons. It takes the same
-    /// [`energy_balance`](Self::energy_balance), whose `A` and `D⊕` are
-    /// fitted with the mixed layer, the overturning and the thermocline
-    /// (tickets M4-37, M4-49 and M4-52).
+    /// [`energy_balance`](Self::energy_balance), whose `A`, `D⊕`, albedos
+    /// and `g` are tuned with the mixed layer, the overturning and the
+    /// thermocline (tickets M4-60 and M4-61; `A` and `D⊕` fitted with them
+    /// in tickets M4-37, M4-49 and M4-52 before).
     pub fn single_layer() -> Self {
         Self {
             air_sea_coupling_w_m2_k: f64::INFINITY,
@@ -1937,17 +2038,32 @@ impl SeaSurfaceParams {
     }
 
     /// The energy balance's parameters of the planet `params` (valid) for
-    /// the model with currents: [`EnergyBalanceParams::for_planet`] with
-    /// Earth's `A` and `D⊕` replaced by
+    /// the model with currents, the coupled state's of the Climate stage:
+    /// [`EnergyBalanceParams::for_planet`] with Earth's `A` and `D⊕`
+    /// replaced by
     /// [`EARTH_OLR_AT_FREEZING_W_M2`](Self::EARTH_OLR_AT_FREEZING_W_M2) and
     /// [`EARTH_DIFFUSION_W_M2_K`](Self::EARTH_DIFFUSION_W_M2_K), `D` scaled
-    /// with the pressure and the rotation as there.
+    /// with the pressure and the rotation as there, and the albedos of the
+    /// ocean, the land and snow and ice and the winter inversion's share
+    /// by [`EARTH_OCEAN_ALBEDO`](Self::EARTH_OCEAN_ALBEDO),
+    /// [`EARTH_LAND_ALBEDO`](Self::EARTH_LAND_ALBEDO),
+    /// [`EARTH_ICE_ALBEDO`](Self::EARTH_ICE_ALBEDO) and
+    /// [`EARTH_INVERSION_TRANSPORT_FACTOR`](Self::EARTH_INVERSION_TRANSPORT_FACTOR),
+    /// the same for every planet (tuned on Earth's relief, ticket M4-60; the
+    /// defaults since ticket M4-61, the energy balance alone's albedos and
+    /// `g` before).
     pub fn energy_balance(params: &PlanetParams) -> EnergyBalanceParams {
-        EnergyBalanceParams::for_planet_with(
-            params,
-            Self::EARTH_OLR_AT_FREEZING_W_M2,
-            Self::EARTH_DIFFUSION_W_M2_K,
-        )
+        EnergyBalanceParams {
+            ocean_albedo: Self::EARTH_OCEAN_ALBEDO,
+            land_albedo: Self::EARTH_LAND_ALBEDO,
+            ice_albedo: Self::EARTH_ICE_ALBEDO,
+            inversion_transport_factor: Self::EARTH_INVERSION_TRANSPORT_FACTOR,
+            ..EnergyBalanceParams::for_planet_with(
+                params,
+                Self::EARTH_OLR_AT_FREEZING_W_M2,
+                Self::EARTH_DIFFUSION_W_M2_K,
+            )
+        }
     }
 
     /// Whether `κ` is in `[0, 1]`, `γ` positive (infinite for the single

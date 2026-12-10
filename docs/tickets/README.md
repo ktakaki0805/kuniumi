@@ -188,7 +188,9 @@ parallel with later milestones.
 | [M4-63](M4-63-continental-winter.md) | The winter of the northern continents | M4-61 |
 | [M4-64](M4-64-rain-bands.md) | The equatorial rain band and the rain of the storm tracks | M4-61 |
 | [M4-65](M4-65-asian-monsoon.md) | The Asian monsoon | M4-61 |
-| [M4-55](M4-55-tropical-transport-ekman.md) | The tropical ocean heat transport by the Ekman transport | M4-08, M4-50 |
+| [M4-66](M4-66-warm-pool-dry-subtropics.md) | The warm pool and the dry subtropical land under the Earth-tuned climate | M4-61 |
+| [M4-67](M4-67-unsettled-loops-earth-tuned.md) | The coupled loops newly unsettled under the Earth-tuned climate | M4-61 |
+| [M4-55](M4-55-tropical-transport-ekman.md) | The tropical ocean heat transport by the Ekman transport | M4-08, M4-50, M4-61 |
 | [M4-19](M4-19-erosion-from-climate.md) | Erosion from the climate's precipitation | M4-07, M4-61 |
 
 ### M5 — Hydrology and biomes (first complete planet)

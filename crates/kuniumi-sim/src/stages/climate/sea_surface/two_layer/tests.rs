@@ -163,12 +163,14 @@ fn year_budget(model: &SeaSurfaceModel, insolation: &[Vec<f64>; MONTHS]) -> (f64
 fn the_parameters_of_the_mixed_layer() {
     // γ = λ_so of Barsugli & Battisti (1998, Table 1): their λ = 20
     // W m⁻² K⁻¹ and the longwave exchange 4 ε_a σ T̄_a³ with ε_a = 0.76 and
-    // T̄_a = 270 K, 3.39 W m⁻² K⁻¹, so 23.4 to their three figures.
+    // T̄_a = 270 K, 3.39 W m⁻² K⁻¹, so 23.4 to their three figures, the
+    // value of tickets M4-37 to M4-60; tuned on Earth's relief to 27.4
+    // within 15–35 W m⁻² K⁻¹ (ticket M4-60), the default since ticket M4-61.
     let longwave = 4.0 * 0.76 * 5.670_374_419e-8 * 270.0_f64.powi(3);
     assert!((20.0 + longwave - 23.4).abs() < 0.05, "{longwave}");
     assert_eq!(
         SeaSurfaceParams::AIR_SEA_COUPLING_W_M2_K.to_bits(),
-        23.4_f64.to_bits()
+        27.4_f64.to_bits()
     );
     // The Climate stage's sea surface has the two layers (ticket M4-37), the
     // Ekman overturning (ticket M4-49) and the thermocline (ticket M4-52);
@@ -178,7 +180,7 @@ fn the_parameters_of_the_mixed_layer() {
     // and without the lateral mixing of ticket M4-54 and the stable column of
     // ticket M4-58.
     let earth = SeaSurfaceParams::earth();
-    assert_eq!(earth.air_sea_coupling_w_m2_k.to_bits(), 23.4_f64.to_bits());
+    assert_eq!(earth.air_sea_coupling_w_m2_k.to_bits(), 27.4_f64.to_bits());
     assert!(earth.has_mixed_layer() && earth.ekman_overturning && earth.thermocline);
     let single = SeaSurfaceParams::single_layer();
     assert!(single.air_sea_coupling_w_m2_k.is_infinite() && !single.has_mixed_layer());

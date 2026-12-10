@@ -64,7 +64,8 @@ use crate::stages::climate::circulation::{Circulation, monthly_circulation};
 use crate::stages::climate::coupling::coupled_sea_surface;
 use crate::stages::climate::energy_balance::{EnergyBalanceParams, monthly_temperature};
 use crate::stages::climate::test_worlds::{
-    EarthSea, Run, earth_10k, earth_reference, earth_sea_10k, earth_sea_reference,
+    EarthSea, Run, earth_10k, earth_reference, earth_sea_10k, earth_sea_reference, m4_60_balance,
+    m4_60_sea, sea_model_of,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -160,22 +161,41 @@ fn surface_of(heights: &[f64], t: f64) -> Vec<f64> {
         .collect()
 }
 
+/// The moisture's parameters with which its hand-solved tests were designed
+/// (tickets M4-06 to M4-60): Earth's with the threshold, the gust speed, the
+/// recycling and the divergent fraction of before ticket M4-61, `r_c` 0.85,
+/// `U_g` 0.5 m/s, `β` 0.6 and `δ` 0.5, which made the defaults the values
+/// tuned on Earth's relief (`the_parameters`); their scenarios (each piece
+/// of the rows, the closed forms written with these values) stay bit for
+/// bit.
+fn designed() -> MoistureParams {
+    MoistureParams {
+        precipitation_threshold: 0.85,
+        gust_speed_m_s: 0.5,
+        recycling_fraction: 0.6,
+        divergent_fraction: 0.5,
+        ..MoistureParams::earth()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Parameters and saturation.
 
 #[test]
 fn the_parameters() {
+    // `r_c`, `U_g`, `β` and `δ` tuned on Earth's relief in ticket M4-60, the
+    // defaults since ticket M4-61 (module documentation, "Calibration"):
+    // before, `r_c` 0.85, `U_g` 0.5 m/s since ticket M4-52 (1.5 m/s since
+    // ticket M4-37, 2 m/s before), `β` 0.6 and `δ` 0.5.
     let earth = MoistureParams::earth();
-    assert_same(earth.precipitation_threshold, 0.85);
+    assert_same(earth.precipitation_threshold, 0.7);
     assert_same(earth.condensation_time_s, 4.0 * 3_600.0);
     assert_same(earth.dalton_number, 1.2e-3);
-    // `U_g` 0.5 m/s since ticket M4-52 (1.5 m/s since ticket M4-37, 2 m/s
-    // before; module documentation, "Calibration").
-    assert_same(earth.gust_speed_m_s, 0.5);
-    assert_same(earth.recycling_fraction, 0.6);
+    assert_same(earth.gust_speed_m_s, 3.75);
+    assert_same(earth.recycling_fraction, 0.59);
     assert_same(earth.convergence_efficiency, 1.0);
     assert_same(earth.orographic_efficiency, 0.75);
-    assert_same(earth.divergent_fraction, 0.5);
+    assert_same(earth.divergent_fraction, 0.15);
     assert_same(earth.lapse_rate_k_m, EnergyBalanceParams::LAPSE_RATE_K_M);
     assert_same(
         earth.surface_pressure_pa,
@@ -491,7 +511,7 @@ fn a_still_ocean_relaxes_to_its_balance() {
     // of the saturation.
     let grid = grid_10k();
     let n = grid.len();
-    let params = MoistureParams::earth();
+    let params = designed();
     let model = MoistureModel::new(&params, grid, &vec![-1_000.0; n], 0.0, YEAR_S);
     let zero = vec![0.0; n];
     let month = model.month(&zero, &zero, &vec![288.0; n]);
@@ -529,7 +549,7 @@ fn land_recycles_its_share_and_lift_rains() {
     let run = earth_10k();
     let grid = &run.world.grid;
     let n = grid.len();
-    let params = MoistureParams::earth();
+    let params = designed();
     let circulation = monthly_circulation(&PlanetParams::earth(), grid, &run.temperature);
     let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
     let model = MoistureModel::new(&params, grid, heights, run.world.sea_level_m, YEAR_S);
@@ -597,7 +617,7 @@ fn the_sweeps_solve_a_cell_exactly() {
     // 10⁻¹² of the closed form.
     let grid = grid_10k();
     let n = grid.len();
-    let params = MoistureParams::earth();
+    let params = designed();
     let heights: Vec<f64> = (0..n)
         .map(|i| if i % 3 == 0 { 100.0 } else { -1_000.0 })
         .collect();
@@ -669,7 +689,7 @@ fn the_sweeps_solve_a_limited_cell_exactly() {
     // evaporate E_max bit for bit.
     let grid = grid_10k();
     let n = grid.len();
-    let params = MoistureParams::earth();
+    let params = designed();
     let heights: Vec<f64> = (0..n)
         .map(|i| if i % 3 == 0 { 100.0 } else { -1_000.0 })
         .collect();
@@ -783,7 +803,14 @@ fn the_rows_solve_a_lifted_cell_exactly() {
     // (`SubstepRows::is_limited`) agrees; every piece of land with lift
     // occurs, limited both below and above the threshold.
     let earth = earth_moisture_10k();
-    let model = &earth.model;
+    let world = &earth.run.world;
+    let model = &MoistureModel::new(
+        &designed(),
+        &world.grid,
+        &world.field(SURFACE_HEIGHT).expect("heights").values,
+        world.sea_level_m,
+        YEAR_S,
+    );
     let n = model.len();
     let p = model.params();
     let (dt, tau, beta) = (
@@ -919,12 +946,15 @@ fn the_energy_is_the_absorbed_sunlight() {
     // month's, within 10⁻¹²; the seasons make a difference (some ocean
     // cells' months differ from their mean by more than half of it, some
     // land cells' January and July by more than a tenth), so neither rule
-    // passes for the other.
+    // passes for the other. The parameters are the coupled state's energy
+    // balance's, whose albedos the limit takes since ticket M4-61
+    // (`SeaSurfaceParams::energy_balance`; the energy balance alone's, then
+    // the same, before).
     let earth = earth_moisture_10k();
     let params = PlanetParams::earth();
     let grid = &earth.run.world.grid;
     let n = grid.len();
-    let ep = EnergyBalanceParams::for_planet(&params);
+    let ep = SeaSurfaceParams::energy_balance(&params);
     let insolation = crate::stages::climate::insolation::monthly_insolation(&params, grid);
     let zenith = crate::stages::climate::insolation::monthly_zenith_cosine(&params, grid);
     let absorbed = |k: usize, i: usize| -> f64 {
@@ -1056,7 +1086,7 @@ fn a_limited_ocean_rains_its_sunlight() {
     // the periodic state is the unlimited one, bit for bit.
     let grid = grid_10k();
     let n = grid.len();
-    let params = MoistureParams::earth();
+    let params = designed();
     let model = MoistureModel::new(&params, grid, &vec![-1_000.0; n], 0.0, YEAR_S);
     let zero = vec![0.0; n];
     let surface = vec![288.0; n];
@@ -1316,8 +1346,10 @@ fn the_energy_takes_the_albedo_it_is_given() {
     // Ticket M4-60: `evaporation_energy_with` limits the evaporation with
     // the albedo of the energy balance's parameters it is given (the coupled
     // state's in the Climate stage, which the Earth calibration overrides).
-    // With `EnergyBalanceParams::for_planet` it is `evaporation_energy_w_m2`
-    // bit for bit; with a brighter ice (0.7 for 0.6) only the cells under
+    // With `SeaSurfaceParams::energy_balance` (the coupled state's since
+    // ticket M4-61; `EnergyBalanceParams::for_planet`, then the same,
+    // before) it is `evaporation_energy_w_m2` bit for bit; with a brighter
+    // ice (0.7 for 0.55; for 0.6 before ticket M4-61) only the cells under
     // snow or ice in a sunlit month change (on the ocean, whose value is the
     // mean of its months, in any such month), each absorbing less.
     let earth = earth_moisture_10k();
@@ -1330,7 +1362,7 @@ fn the_energy_takes_the_albedo_it_is_given() {
         .expect("heights")
         .values;
     let temperature = &earth_sea_10k().temperature;
-    let p = EnergyBalanceParams::for_planet(&params);
+    let p = SeaSurfaceParams::energy_balance(&params);
     let energy = |balance: &EnergyBalanceParams| {
         evaporation_energy_with(
             &params,
@@ -1724,7 +1756,7 @@ fn hot_planets_rain_within_their_sunlight() {
         let hot = hot_planet(&params, cells);
         let grid = &hot.world.grid;
         let n = grid.len();
-        let ep = EnergyBalanceParams::for_planet(&params);
+        let ep = SeaSurfaceParams::energy_balance(&params);
         let insolation = crate::stages::climate::insolation::monthly_insolation(&params, grid);
         let zenith = crate::stages::climate::insolation::monthly_zenith_cosine(&params, grid);
         let m = &hot.moisture;
@@ -1789,6 +1821,17 @@ fn earth_is_wet_at_the_equator_and_dry_in_the_subtropics() {
     // (0.35 and 0.27; 0.13 and 0.28). The zonal means are printed. With the
     // energy limit of ticket M4-13: 4.07, 0.033 and 0.020, 0.360 and 0.213
     // on 40,000 cells; 3.89, 0.054 and 0.037, 0.107 and 0.226 on 10,000.
+    // Since the parameters tuned on Earth's relief (ticket M4-61) the rain
+    // band is broader: 2.47, 0.585 and 0.503, 1.112 and 0.718 on 40,000
+    // cells; 2.35, 0.564 and 0.548, 0.548 and 0.770 on 10,000. On Earth's
+    // relief GPCP gives 1.68 times
+    // the global mean at 10° S–10° N and 0.68 and 0.75 at 20–30° N and S
+    // (the zonal means of `kuniumi calibrate`'s report, ticket M4-61), which
+    // M4-06's bounds described no better than these: the bounds are GPCP's
+    // ratios with a margin, more than 1.5 times and less than 0.9 times; the
+    // land of 15–35°, wetter than the land's mean in the north, less than
+    // 1.3 and 0.9 times the land's mean, what it measures with a margin (the
+    // owner's decision in ticket M4-61; follow-up M4-66).
     let earth = earth_moisture_reference();
     let grid = &earth.run.world.grid;
     let a = annual_of(earth);
@@ -1822,9 +1865,9 @@ fn earth_is_wet_at_the_equator_and_dry_in_the_subtropics() {
         land_north / land,
         land_south / land
     );
-    assert!(equator > 3.0 * global);
-    assert!(north < 0.25 * global && south < 0.25 * global);
-    assert!(land_north < 0.5 * land && land_south < 0.5 * land);
+    assert!(equator > 1.5 * global);
+    assert!(north < 0.9 * global && south < 0.9 * global);
+    assert!(land_north < 1.3 * land && land_south < 0.9 * land);
 }
 
 /// Whether land cell `i` has an ocean neighbour within 60° of due west
@@ -2039,7 +2082,9 @@ fn earth_hydrological_cycle_is_calibrated() {
     // energy limit of ticket M4-13, which takes mostly the recycling of the
     // wet windward slopes and coasts: 1.003 m/yr and 23.61 kg/m², the land
     // evaporating 1.73 mm/day of its 3.59; on 10,000 cells 0.869 m/yr and
-    // 21.86 kg/m².
+    // 21.86 kg/m². Since the parameters tuned on Earth's relief (ticket
+    // M4-61): 0.925 m/yr and 26.49 kg/m², the land evaporating 1.45 mm/day
+    // of its 2.87; on 10,000 cells 0.863 m/yr and 25.37 kg/m².
     let earth = earth_moisture_reference();
     let grid = &earth.run.world.grid;
     let a = annual_of(earth);
@@ -2066,10 +2111,12 @@ fn earth_hydrological_cycle_is_calibrated() {
 #[test]
 fn earth_converges_to_a_periodic_state() {
     // Criterion 4: periodic within 3 years (prototype: the second year
-    // already within 10⁻⁸ mm/day of the third).
+    // already within 10⁻⁸ mm/day of the third); within 4 since the
+    // parameters tuned on Earth's relief (ticket M4-61: 3 years on 40,000
+    // cells, 4 on 10,000).
     let m = &earth_moisture_reference().moisture;
     println!("{} years, last change {:e} kg/m²", m.years, m.change_kg_m2);
-    assert!(m.converged && m.years <= 3);
+    assert!(m.converged && m.years <= 4);
     assert!(m.change_kg_m2 <= PERIODIC_TOLERANCE_KG_M2);
 }
 
@@ -2323,7 +2370,7 @@ fn a_calm_planet_keeps_its_land_dry() {
             }
         })
         .collect();
-    let model = MoistureModel::new(&MoistureParams::earth(), grid, &heights, 0.0, YEAR_S);
+    let model = MoistureModel::new(&designed(), grid, &heights, 0.0, YEAR_S);
     let zero = vec![0.0; n];
     let month = model.month(&zero, &zero, &surface_of(&heights, 288.0));
     let m = model.periodic_state(&months_of(&month));
@@ -2742,7 +2789,10 @@ fn the_newton_step_settles_a_seasonal_dry_planet() {
     // 5 years (prototype); 6 since the Ekman overturning and the `A` and `D`
     // of ticket M4-49 (the balance step alone still 9); 5 again since the
     // equatorial easterly, the thermocline, the `A` and `D` and the gust
-    // speed of 0.5 m/s of ticket M4-52 (the balance step alone 9). After
+    // speed of 0.5 m/s of ticket M4-52 (the balance step alone 9); 5 since
+    // the parameters tuned on Earth's relief of ticket M4-61, the climate
+    // and the moisture of the Climate stage (the balance step alone 8; the
+    // Newton step's residual 6.2 × 10⁻⁴ of the year's change). After
     // the first year, from no vapour, its
     // correction `d` leaves the true residual of the Newton step,
     // ‖r − (I − M)(r + d)‖ (areas' norm, the products by the linearised year
@@ -2799,7 +2849,7 @@ fn the_newton_step_settles_a_seasonal_dry_planet() {
     );
     assert!(stepped.converged && stepped.years == 5);
     assert!(stepped.unsettled_steps == 0 && stepped.failed_solves == 0);
-    assert!(mean.converged && mean.years == 9);
+    assert!(mean.converged && mean.years == 8);
     if cfg!(debug_assertions) {
         return;
     }
@@ -3147,7 +3197,11 @@ fn golden_fingerprint_of_earth_moisture() {
 /// months without the limit keep,
 /// `the_months_without_the_limit_are_those_of_ticket_m4_06`) after the
 /// other tests passed and the maps of out/M4-13 were viewed (3 years).
-const GOLDEN_FINGERPRINT: u64 = 0x25D9_7530_5C05_086F;
+/// Recorded again in ticket M4-61 (the values tuned on Earth's relief as
+/// the defaults of the coupled state's energy balance, `γ` and the
+/// moisture; world-breaking; was 0x25D9_7530_5C05_086F) after the other tests passed and
+/// the maps of out/M4-61/world were viewed (4 years).
+const GOLDEN_FINGERPRINT: u64 = 0xC770_9B71_A3CD_290F;
 
 #[test]
 fn the_months_without_the_limit_are_those_of_ticket_m4_06() {
@@ -3156,14 +3210,32 @@ fn the_months_without_the_limit_are_those_of_ticket_m4_06() {
     // of `golden_fingerprint_of_earth_moisture`'s world with them has the
     // fingerprint recorded before the limit (on main at e5be665, ticket
     // M4-58), although the rows, sweeps and active set method now have the
-    // limit's pieces.
+    // limit's pieces. Since ticket M4-61, whose defaults change the
+    // moisture's parameters and the sea surface's temperatures, on the
+    // inputs of then: the moisture's parameters of ticket M4-06 with the gust
+    // speed of ticket M4-52 (`designed`), the winds of the energy balance
+    // alone (unchanged) and the sea surface of the Climate stage's models of
+    // ticket M4-60 (`test_worlds::m4_60_sea` with `m4_60_balance`).
     let earth = earth_moisture_10k();
-    let model = &earth.model;
+    let run = earth.run;
+    let params = PlanetParams::earth();
+    let grid = &run.world.grid;
+    let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
+    let z = run.world.sea_level_m;
+    let sea = sea_model_of(
+        &params,
+        grid,
+        (heights, z),
+        &run.temperature,
+        (&m4_60_sea(), &m4_60_balance(&params)),
+    )
+    .periodic_state(&monthly_insolation(&params, grid));
+    let model = MoistureModel::new(&designed(), grid, heights, z, params.orbital_period_s);
     let months: [MoistureMonth; MONTHS] = core::array::from_fn(|k| {
         model.month(
             &earth.circulation.wind_east_m_s[k],
             &earth.circulation.wind_north_m_s[k],
-            &earth.surface_k[k],
+            &sea.surface_k[k],
         )
     });
     let m = model.periodic_state(&months);

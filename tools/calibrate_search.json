@@ -1,6 +1,6 @@
 {
  "ticket": "M4-60",
- "description": "The parameters of the climate's models that tools/calibrate_search.py tunes on Earth's relief (kuniumi calibrate --set), each within its range (min, max: published where the source gives one, otherwise the range the owner approved with ticket M4-60's plan, as the source says), from start (the result of ticket M4-60's earlier searches, clipped to these ranges) in steps of step; default is the model's value. The thresholds of broadly match agreed with the owner (M4-60, option 1), on 40,000 cells.",
+ "description": "The parameters of the climate's models that tools/calibrate_search.py tunes on Earth's relief (kuniumi calibrate --set), each within its range (min, max: published where the source gives one, otherwise the range the owner approved with ticket M4-60's plan, as the source says), from start (the result of ticket M4-60's earlier searches, clipped to these ranges) in steps of step; default is the model's value before ticket M4-61, which made the tuned values the defaults (the pruning sets parameters back to it, so that the search reproduces ticket M4-60's). The thresholds of broadly match agreed with the owner (M4-60, option 1), on 40,000 cells.",
  "thresholds": [
   {
    "name": "temperature annual all RMS (K)",

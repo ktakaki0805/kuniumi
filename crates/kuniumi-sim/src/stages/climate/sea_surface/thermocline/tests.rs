@@ -18,8 +18,8 @@ use crate::stages::climate::insolation::monthly_zenith_cosine;
 use crate::stages::climate::ocean::ocean_currents;
 use crate::stages::climate::test_worlds::{
     band_mean, coupled_heat_convergence, earth_10k, earth_coupled_reference,
-    earth_overturning_coupled_reference, earth_reference, large_ocean, overturning, water, within,
-    without_easterly,
+    earth_overturning_coupled_reference, earth_reference, large_ocean, m4_60_sea, overturning,
+    water, within, without_easterly,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -545,12 +545,13 @@ fn a_flat_thermocline_is_the_model_without_it() {
     // water, `κ_i = κ` and `T_ref,i = T_d`: the model of the overturning
     // without the option, bit for bit, over a year of sub-steps (Earth on
     // 10,000 cells, both layers; the stage's sea surface without the lateral
-    // mixing of ticket M4-54, as M4-49's `overturning`). With the stable
+    // mixing of ticket M4-54, as M4-49's `overturning`, and with its `γ` of
+    // ticket M4-60, `m4_60_sea`, since ticket M4-61). With the stable
     // column of ticket M4-58 on (the stage's) and off (`overturning`): no
     // upwelled water is warmer than its mixed layer, as `T_ref,i = T_fz`.
     let stage = SeaSurfaceParams {
         lateral_mixing_m2_s: 0.0,
-        ..SeaSurfaceParams::earth()
+        ..m4_60_sea()
     };
     let (balance, ocean_params, transport, stress) = earth_parts();
     let grid = &earth_10k().world.grid;
@@ -922,9 +923,19 @@ fn earth_has_a_warm_pool() {
     // the equator in some sub-steps (1.1 TW of the thermocline's water's
     // warming gone): 29.72 and 24.00 °C, 5.72 K; 3.12 and 3.38 K; 1.29,
     // 1.33, 1.29 PW and −1.37, −1.44, −1.42; 18.91 °C; 26 years, accelerated
-    // from year 22. Debug, 10,000 cells (another world, its large ocean
-    // 60° wide; the prototype's contrast +0.67 K): the loop settled, every
-    // value finite.
+    // from year 22. Since the Earth-tuned parameters of ticket M4-61 the warm
+    // pool is weaker: 28.13 and 25.37 °C, 2.77 K; 1.59 and 1.30 K; 0.89,
+    // 0.97, 0.97 PW and −0.91, −1.01, −1.04; 21.10 °C at 168° E; 20 years,
+    // never relaxed (M4-49's models with the `γ` of before: 25.55 and
+    // 25.95 °C, −0.40 K, 21 years). Observed are about 29–30 °C and
+    // 24–25 °C: the bounds are what this world measures with a margin, the
+    // western third at least 27.5 °C, the eastern at most 26 °C, the
+    // contrast at least 2 K and that of M4-49's models below 2 K,
+    // the equator at least 1 K colder than its 5–10° N and S and the
+    // transport at least 0.8 PW (the owner's decision in ticket M4-61;
+    // follow-ups M4-55 and M4-66). Debug, 10,000 cells (another world, its
+    // large ocean 60° wide; the prototype's contrast +0.67 K): the loop
+    // settled, every value finite.
     let run = earth_reference();
     let grid = &run.world.grid;
     let coupled = earth_coupled_reference();
@@ -1057,17 +1068,17 @@ fn earth_has_a_warm_pool() {
         base.sea_surface.temperature.years
     );
     assert!(t.years <= 35, "{}", t.years);
-    assert!(west - east >= 4.0, "{}", west - east);
-    assert!(west >= 273.15 + 28.0, "{west}");
-    assert!(east <= 273.15 + 25.0, "{east}");
-    assert!(north - equator >= 2.0 && south - equator >= 2.0);
+    assert!(west - east >= 2.0, "{}", west - east);
+    assert!(west >= 273.15 + 27.5, "{west}");
+    assert!(east <= 273.15 + 26.0, "{east}");
+    assert!(north - equator >= 1.0 && south - equator >= 1.0);
     for (k, f) in transport.iter().enumerate() {
         if k < 3 {
-            assert!(*f <= -1.2, "{transport:?}");
+            assert!(*f <= -0.8, "{transport:?}");
         } else {
-            assert!(*f >= 1.2, "{transport:?}");
+            assert!(*f >= 0.8, "{transport:?}");
         }
     }
     assert!(coldest.0 >= 273.15 + 15.0, "{coldest:?}");
-    assert!(west0 - east0 < 4.0, "{}", west0 - east0);
+    assert!(west0 - east0 < 2.0, "{}", west0 - east0);
 }

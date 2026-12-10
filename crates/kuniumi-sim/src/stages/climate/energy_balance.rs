@@ -193,13 +193,17 @@
 //!   supply (1 in the polar night, 0 where the sun supplies it all, and 0
 //!   where `E_i ≤ 0`), both at the start of the sub-step as its albedo, and
 //!   `g` = 0.5 the share under full cover in the dark
-//!   ([`EnergyBalanceParams::INVERSION_TRANSPORT_FACTOR`]). `g` has no
-//!   published value: it is fitted, as NMS83's `C_i` was "adjusted to
-//!   raise the amplitudes of seasonal cycles in the high latitudes", so
-//!   that the frozen polar ocean of the Earth-parameter world swings about
-//!   as much as at the drifting stations NP-7 and NP-8 of the central
-//!   Arctic Ocean, about 33 K (United States Central Intelligence Agency
-//!   1978, *Polar Regions Atlas*, p. 8: about −32 to −34 °C from December
+//!   ([`EnergyBalanceParams::INVERSION_TRANSPORT_FACTOR`]; the coupled
+//!   state's energy balance of the Climate stage takes 0.7, tuned on
+//!   Earth's relief since ticket M4-61,
+//!   [`super::sea_surface::SeaSurfaceParams::EARTH_INVERSION_TRANSPORT_FACTOR`]).
+//!   `g` has no published value: it is fitted, as NMS83's `C_i` was
+//!   "adjusted to raise the amplitudes of seasonal cycles in the high
+//!   latitudes", so that the frozen polar ocean of the Earth-parameter
+//!   world swings about as much as at the drifting stations NP-7 and NP-8
+//!   of the central Arctic Ocean, about 33 K (United States Central
+//!   Intelligence Agency 1978, *Polar Regions Atlas*, p. 8: about −32 to
+//!   −34 °C from December
 //!   to March, about 0 °C in July, the annual mean −18.2 °C). The fluxes
 //!   stay symmetric, so the diffusion moves heat without making it, and a
 //!   cell without snow or ice in the dark keeps its whole transport: a
@@ -1028,6 +1032,13 @@
 //! stations of the central Arctic Ocean (−18.2 °C, "The winter
 //! inversion" above): a change that only cools the winter cap is undone
 //! by a larger `D`.
+//!
+//! These constants are the energy balance alone's, which in the Climate
+//! stage only starts the coupled loop; since ticket M4-61 the coupled
+//! state's energy balance has its own `A`, `D⊕`, albedos and `g`, tuned on
+//! Earth's real relief against the observed climate in ticket M4-60
+//! ([`super::sea_surface::SeaSurfaceParams::energy_balance`];
+//! [`super::sea_surface`], "Calibration").
 //!
 //! # Limitations
 //!

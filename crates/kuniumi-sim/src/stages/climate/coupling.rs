@@ -666,7 +666,16 @@
 //! 10,000 cells settles within 100 years (1,470, 1,471 and 1,398 years
 //! summed; the ticket's scratch probe).
 //! Earth's loop settles in 26 years on 40,000 cells, accelerated from year
-//! 22, and in 24 on 10,000, never relaxed.
+//! 22, and in 24 on 10,000, never relaxed. With the values tuned on Earth's
+//! relief as the defaults of the coupled state's energy balance, `γ` and the
+//! moisture (ticket M4-61; [`super::sea_surface`], "Calibration") it settles
+//! in 20 years on both, never relaxed; the bounds planets at seeds 1 to 3
+//! on 1,000 cells as before (every loop but corner 112's at seed 1; 1,431,
+//! 1,310 and 1,266 years summed), while 23 of the 36 loops of corners
+//! 112–114 at seeds 1 to 12 on 10,000 cells, five of corners 112–127 at
+//! seeds 1 to 10 and 18 of the 864 off the box on 1,000 cells are not
+//! periodic after 100 years (9, 3 and 11 before), every value finite; the
+//! owner accepted them (follow-up M4-67).
 //! Off the bounds tests' box (ticket M4-38's scan of 864 planets, 1,000
 //! cells) 32 loops of the dry corner 16 (1,500 km, 8-hour days, a 90-day
 //! year, 2,500 W/m², no water, 0.1 bar) were not periodic after 100 years

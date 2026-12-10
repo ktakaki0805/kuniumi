@@ -105,7 +105,9 @@
 //! ([`ClimateParams::for_planet`]); [`climate_with`] runs the same loop with
 //! the parameters of any [`ClimateParams`], with which the Earth
 //! calibration (`kuniumi calibrate --set`) tunes them on Earth's relief
-//! (ticket M4-60).
+//! (ticket M4-60), whose tuned values are the defaults since ticket M4-61:
+//! without overrides the climate of Earth's relief broadly matches the
+//! observed zonal means within the owner's thresholds.
 //!
 //! So the climate's winds and currents follow its own temperatures. Ticket
 //! M4-07 composed the models once instead (the winds and currents of the
@@ -137,7 +139,14 @@
 //! and the gust speed fitted again ([`sea_surface`], "Calibration";
 //! [`moisture`], "Calibration"), in 25 (20 on 10,000 cells), with a warm
 //! pool in the west of the large ocean (29.2 °C, against 23.4 °C in its
-//! east; [`sea_surface`], "The thermocline").
+//! east; [`sea_surface`], "The thermocline"). Since ticket M4-61 the
+//! coupled state's energy balance, the sea surface's `γ` and the moisture
+//! take the values tuned on Earth's real relief by the Earth calibration
+//! in ticket M4-60 ([`sea_surface`] and [`moisture`], "Calibration"; the
+//! energy balance without currents keeps its own): Earth's loop settles in
+//! 20 years on 40,000 and on 10,000 cells, never relaxed, with a weaker
+//! warm pool (28.1 °C against 25.4 °C) and a tropical ocean carrying about
+//! 0.9 PW at 10–20° N (follow-ups M4-55 and M4-66).
 //!
 //! A model that does not reach its periodic state keeps the months of its
 //! last year, which may be those of a climate in transition (an ice front

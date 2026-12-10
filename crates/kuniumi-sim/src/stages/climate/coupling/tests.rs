@@ -8,7 +8,8 @@
 //!   `the_loop_needs_one_temperature_per_cell`.
 //!
 //! The relaxation of the loop (ticket M4-20): `earth_s_loop_is_never_relaxed`
-//! (since ticket M4-49 `earth_s_loop_is_accelerated_from_its_stall`),
+//! (from ticket M4-49 to ticket M4-60
+//! `earth_s_loop_is_accelerated_from_its_stall`),
 //! `an_extrapolation_is_not_taken_for_an_oscillation` and
 //! `a_loop_that_settled_is_not_undone_by_its_final_extrapolation` (ticket
 //! M4-29),
@@ -77,6 +78,17 @@
 //! and `D`), bit for bit as before with their golden values and mutants; the
 //! stage's models are covered by the bounds tests of `lib.rs`.
 //!
+//! Ticket M4-61 (the values tuned on Earth's relief in ticket M4-60 as the
+//! defaults of the coupled state's energy balance, the sea surface's `γ`
+//! and the moisture): the Earth tests on the stage's loop, measured again,
+//! with the bounds the owner decided (the generated world's values with
+//! the margins of before); the tests of the loop's machinery measured on
+//! the stage's models of tickets M4-51 to M4-58 (the accelerated loops and
+//! the slow land mode of tickets M4-56 and M4-57) on those models
+//! (`test_worlds::m4_60_coupled_run`), and those on M4-49's models with
+//! the `γ` of then (`overturning`, `coastal`), bit for bit as before with
+//! their golden values.
+//!
 //! The friction of the grid and the guards (ticket M4-45):
 //! `the_planets_left_settle_with_the_friction_of_the_grid` (criterion 1),
 //! `earth_s_loop_with_the_overturning_keeps_the_freezing_point` (criterion
@@ -110,8 +122,8 @@ use crate::stages::climate::ocean::{OceanParams, monthly_wind_stress, ocean_curr
 use crate::stages::climate::sea_surface::SeaSurfaceParams;
 use crate::stages::climate::test_worlds::{
     Run, coast_means, coastal, earth_10k, earth_coupled_10k, earth_coupled_reference,
-    earth_reference, m4_49_coupled_run, m4_49_sea_model, overturning, sea_model, water,
-    without_easterly,
+    earth_reference, m4_49_coupled_run, m4_49_sea_model, m4_60_coupled_run, m4_60_sea, overturning,
+    sea_model, water, without_easterly,
 };
 use crate::stages::crust::SURFACE_HEIGHT;
 
@@ -228,11 +240,13 @@ fn earth_reaches_its_coupled_periodic_state() {
     // M4-47 (the owner's decision) within 30
     // years again, the goal of that ticket, on both runs in release builds
     // (the 10,000-cell run is the shared one that
-    // `earth_s_loop_is_accelerated_from_its_stall` takes too; in debug
+    // `earth_s_loop_is_never_relaxed` takes too; in debug
     // builds both are that run); without the stall the 40,000-cell loop
     // takes 32 years (a mutant of the ticket's scratch probe). The slow
     // mode that the stall accelerates is described in the module
-    // documentation ("Relaxation", after "The stall").
+    // documentation ("Relaxation", after "The stall"). Since the Earth-tuned
+    // parameters of ticket M4-61 both loops settle in 20 years, never
+    // relaxed.
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     for (cells, each) in [
@@ -351,8 +365,9 @@ fn the_coupled_state_is_within_the_tolerance_of_its_fixed_point() {
     // Relaxed from the same year as the stage's loop, which it is until it
     // settles: never before the Ekman overturning (the loop of ticket
     // M4-17), and since it (ticket M4-49) from the year after the loop
-    // stalls (`earth_s_loop_is_accelerated_from_its_stall`; the owner's
-    // decision in ticket M4-49).
+    // stalls (`earth_s_loop_is_never_relaxed`; the owner's decision in
+    // ticket M4-49), which it no longer does since the Earth-tuned
+    // parameters of ticket M4-61.
     assert_eq!(
         closer.relaxed_from_year, coupled.relaxed_from_year,
         "relaxed from {:?} of {} years",
@@ -500,6 +515,20 @@ fn earth_is_calibrated_with_its_coupled_climate() {
     // states within 4 × 10⁻¹² K). Since the energy limit of the
     // evaporation of ticket M4-13, the temperatures unchanged: 0.971 m/yr
     // (0.9705), 23.65 kg/m²; on 10,000 cells 0.833 m/yr, 22.18 kg/m².
+    //
+    // Since ticket M4-61 the coupled state's energy balance, `γ` and the
+    // moisture take the values tuned on Earth's relief (ticket M4-60, the
+    // owner's thresholds met by `kuniumi calibrate`), no longer fitted on
+    // this world to North & Coakley's fit, which the energy balance alone
+    // keeps: 286.708 K, −28.507 K, 2.82 K, 0.937 m/yr (0.9366), 26.46 kg/m²;
+    // on 10,000 cells 287.283 K and −27.162 K against the energy balance
+    // alone's 288.332 K and −26.182 K, 0.872 m/yr, 25.54 kg/m². The bounds of
+    // the mean are then what this world measures with the margins of
+    // before (the owner's decision in ticket M4-61: 286.7 ± 0.3 K and
+    // −28.5 ± 0.5 K on 40,000 cells, 287.3 ± 0.5 K on 10,000, whose
+    // energy balance alone is 1.05 K warmer); the worst band, the
+    // precipitation and the precipitable water keep the targets of tickets
+    // M4-05 and M4-06, which they still meet.
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();
@@ -524,12 +553,12 @@ fn earth_is_calibrated_with_its_coupled_climate() {
     assert!(moisture.converged);
     if cfg!(debug_assertions) {
         assert!((p2 - p20).abs() <= 2.0);
-        assert!((mean - mean0).abs() <= 0.5);
+        assert!((mean - 287.3).abs() <= 0.5, "{mean}");
         assert!((0.8..=1.1).contains(&precipitation));
         assert!((20.0..=28.0).contains(&vapour));
     } else {
-        assert!((mean - 288.0).abs() <= 0.3);
-        assert!((p2 + 28.0).abs() <= 0.5);
+        assert!((mean - 286.7).abs() <= 0.3, "{mean}");
+        assert!((p2 + 28.5).abs() <= 0.5, "{p2}");
         assert!(worst <= 5.0);
         assert!((0.9..=1.1).contains(&precipitation));
         assert!((22.0..=28.0).contains(&vapour));
@@ -596,7 +625,7 @@ fn the_loop_needs_one_temperature_per_cell() {
 }
 
 #[test]
-fn earth_s_loop_is_accelerated_from_its_stall() {
+fn earth_s_loop_is_never_relaxed() {
     // Ticket M4-20: Earth's loop never oscillates, so it was the loop of
     // ticket M4-17 bit for bit (the golden fingerprints of the stage and of
     // the CLI's world, which are Earth's, did not change with the
@@ -632,14 +661,19 @@ fn earth_s_loop_is_accelerated_from_its_stall() {
     // and settles in 24 years, never relaxed (the stall stays tested there by
     // the machinery tests of ticket M4-48 on M4-49's models, without the
     // mixing).
-    let reference = if cfg!(debug_assertions) {
-        None
-    } else {
-        Some(22)
-    };
+    //
+    // Since the Earth-tuned parameters of ticket M4-61 (the coupled state's
+    // energy balance, `γ` and the moisture tuned on Earth's relief in ticket
+    // M4-60) neither loop stalls: both settle never relaxed, as before the
+    // Ekman overturning, in 20 years on 40,000 and on 10,000 cells; the
+    // stall stays tested
+    // by the machinery tests of ticket M4-48 on M4-49's models. The test
+    // takes its name of before ticket M4-49 again
+    // (`earth_s_loop_is_accelerated_from_its_stall` from ticket M4-49 to
+    // ticket M4-60).
     for (coupled, from) in [
         (earth_coupled_10k(), None),
-        (earth_coupled_reference(), reference),
+        (earth_coupled_reference(), None),
     ] {
         let t = &coupled.sea_surface.temperature;
         println!(
@@ -1498,7 +1532,7 @@ fn earth_s_coupled_loop_on_the_mixed_layer() {
     // single layer 15 and 14; with the Ekman overturning of ticket M4-49,
     // whose loop is accelerated from its stall, ticket M4-48, 28 and 22,
     // relaxed from years 11 and 12, the stall's only, as
-    // `earth_s_loop_is_accelerated_from_its_stall` checks: the owner's
+    // `earth_s_loop_is_never_relaxed` checked then: the owner's
     // decision in ticket M4-49; 56 and 46 without the stall, never relaxed,
     // ticket M4-43's implementation); the
     // air temperature that of the land on land, bit for bit, and over the
@@ -1529,7 +1563,7 @@ fn earth_s_coupled_loop_on_the_mixed_layer() {
     // 10,000 cells; 20.2 K and 12.5 K since ticket M4-49). Since the
     // equatorial easterly and the thermocline of ticket M4-52, with `A` and
     // `D` fitted again: 25 and 20 years, relaxed from years 20 and 14 (the
-    // stall's, `earth_s_loop_is_accelerated_from_its_stall`); the winds
+    // stall's, `earth_s_loop_is_never_relaxed` then); the winds
     // 6.3 × 10⁻⁵ and 4.8 × 10⁻⁵ m/s from the returned ones; the fronts −2.39,
     // −3.65, +2.46 and +5.38 K on 40,000 cells and −2.17, −3.09, +3.00 and
     // +8.24 K on 10,000; 288.023 K, −27.984 K, 4.45 K; the air up to 16.05 K
@@ -1539,18 +1573,18 @@ fn earth_s_coupled_loop_on_the_mixed_layer() {
     // m/s from the returned ones; the fronts −1.90, −3.34, +2.33 and
     // +5.23 K on 40,000 cells and −1.89, −2.90, +3.05 and +7.94 K on
     // 10,000; 288.135 K, −27.534 K, 4.70 K; the air up to 12.74 K and
-    // 12.11 K from its sea.
+    // 12.11 K from its sea. Since the Earth-tuned parameters of ticket M4-61
+    // (`γ` 27.4 W m⁻² K⁻¹ among them): 20 and 20 years, never relaxed; the
+    // winds 1.1 × 10⁻⁴ and 1.4 × 10⁻⁴ m/s from the returned ones; the
+    // fronts −1.89, −3.65, +1.67 and +3.86 K on 40,000 cells and
+    // −2.18, −3.22, +2.21 and +6.02 K on 10,000; 286.708 K, −28.507 K,
+    // 2.82 K; the air up to 11.95 K and 11.62 K from its sea.
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();
     let grid = &run.world.grid;
     assert_settled("Earth, two layers", coupled, 40);
-    let stalled = if cfg!(debug_assertions) {
-        None
-    } else {
-        Some(22)
-    };
-    assert_eq!(coupled.relaxed_from_year, stalled);
+    assert_eq!(coupled.relaxed_from_year, None);
     let t = &coupled.sea_surface.temperature;
     let ocean = &coupled.sea_surface.ocean;
     let mut apart = 0.0_f64;
@@ -1657,7 +1691,11 @@ fn golden_fingerprint_of_the_coupled_mixed_layer() {
 /// by at most 3.8 × 10⁻¹² K;
 /// world-breaking; was 0x4FA8_9DEA_70ED_8F65) after the other tests passed
 /// and the maps of out/M4-58 were viewed (24 years, as before).
-const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x585E_C2FE_05C7_82EC;
+/// Recorded again in ticket M4-61 (the values tuned on Earth's relief as
+/// the defaults of the coupled state's energy balance, `γ` and the
+/// moisture; world-breaking; was 0x585E_C2FE_05C7_82EC) after the other tests passed and
+/// the maps of out/M4-61/world were viewed (20 years).
+const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x7D74_199C_80E6_24C5;
 
 // ---------------------------------------------------------------------------
 // The sea surface's solver fallbacks (ticket M4-42).
@@ -2231,22 +2269,23 @@ fn stage_run_on(params: &PlanetParams, cells: u32, seed: u64) -> Coupled {
     coupled_sea_surface(params, &world.grid, h, world.sea_level_m, &start)
 }
 
-/// The Climate stage's sea surface without the lateral mixing of ticket
-/// M4-54 and the stable column of ticket M4-58: the stage's of tickets M4-52
-/// to M4-57, the models of the tests of the loop's machinery measured on it
-/// (tickets M4-56 and M4-57), whose planets settle otherwise with the
-/// mixing.
+/// The Climate stage's sea surface of ticket M4-60 (`test_worlds::m4_60_sea`,
+/// its `γ` of then) without the lateral mixing of ticket M4-54 and the
+/// stable column of ticket M4-58: the stage's of tickets M4-52 to M4-57,
+/// the models of the tests of the loop's machinery measured on it (tickets
+/// M4-56 and M4-57), whose planets settle otherwise with the mixing.
 fn unmixed() -> SeaSurfaceParams {
     SeaSurfaceParams {
         lateral_mixing_m2_s: 0.0,
         stable_column: false,
-        ..SeaSurfaceParams::earth()
+        ..m4_60_sea()
     }
 }
 
-/// [`stage_run_on`] with the stage's sea surface without the lateral mixing
-/// and the stable column ([`unmixed`]): the stage's loop of tickets M4-52 to
-/// M4-57, bit for bit.
+/// [`stage_run_on`] with the stage's models of tickets M4-52 to M4-57: the
+/// sea surface without the lateral mixing and the stable column
+/// ([`unmixed`]) and the coupled state's energy balance of those tickets
+/// (`test_worlds::m4_60_coupled_run`, ticket M4-61), bit for bit.
 fn unmixed_run_on(params: &PlanetParams, cells: u32, seed: u64) -> Coupled {
     let settings = Settings {
         cells,
@@ -2256,11 +2295,10 @@ fn unmixed_run_on(params: &PlanetParams, cells: u32, seed: u64) -> Coupled {
     let world = crate::generate_through_crust(params, &settings, seed).expect("a partial world");
     let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let start = monthly_temperature(params, &world.grid, h, world.sea_level_m);
-    coupled_run(
+    m4_60_coupled_run(
         params,
         &world.grid,
-        h,
-        world.sea_level_m,
+        (h, world.sea_level_m),
         &start,
         stage_control(),
         &unmixed(),
@@ -2324,12 +2362,27 @@ fn the_hot_water_worlds_settle_on_finer_grids() {
     // states (`sea_surface`, "The stable column"); corner 114 at seed 2, the
     // planet here, settles in 24 years as above. The owner accepted the
     // remainder.
-    // Release builds only (about 4 minutes); a 10,000-cell loop is about ten
+    //
+    // Ticket M4-61, with the values tuned on Earth's relief (the coupled
+    // state's energy balance, `γ` and the moisture): corners 57 and 59 settle
+    // in 14 and 12 years, never relaxed, within 174.5–454.7 and
+    // 174.5–454.7 K; corner 114 at seed 2 is not periodic after 100 years
+    // (0.21 K in its last year), and of corners
+    // 112–114 at seeds 1 to 12 on these cells 23 of the 36 loops are not
+    // (9 before; the ticket's scratch scan, `out/M4-61/scan-hot10k.tsv`):
+    // corner 112 at seeds 1–3, 6, 7 and 9–11, corner 113 at seeds 2, 3, 8
+    // and 10, and corner 114 at every seed but 3, their last changes 0.015
+    // to 7.0 K, every value finite; the others settle in 36 to 97 years.
+    // The test takes, in place of corner 114 at seed 2, the loops that
+    // settle soonest of corners 112 and 113, at seeds 4 and 7 (38 and 36
+    // years); the remainder is recorded (the owner's decision in ticket
+    // M4-61; follow-up M4-67).
+    // Release builds only (about 6 minutes); a 10,000-cell loop is about ten
     // times slower in debug builds.
     if cfg!(debug_assertions) {
         return;
     }
-    for (corner, seed, years) in [(57, 3, 40), (59, 3, 40), (114, 2, 60)] {
+    for (corner, seed, years) in [(57, 3, 40), (59, 3, 40), (112, 4, 50), (113, 7, 50)] {
         let c = stage_run_on(&bounds_corner(corner), 10_000, seed);
         let name = format!("corner {corner} at seed {seed} on 10,000 cells");
         let settled = assert_settled(&name, &c, years);
@@ -2363,7 +2416,9 @@ fn a_dry_planet_s_coupled_loop_settles() {
     // the step's damping released once accelerated (ticket M4-56) 1 is not
     // (its energy balance's own slow mode, follow-up M4-57), and this one
     // settles in 28; with the extrapolation's slow mode (ticket M4-57) every
-    // one settles, this one in the same 28 years, bit for bit.
+    // one settles, this one in the same 28 years, bit for bit. Since the
+    // Earth-tuned parameters of ticket M4-61 (the stage's loop) in 14 years,
+    // never relaxed.
     // Release builds only (a few seconds).
     if cfg!(debug_assertions) {
         return;
@@ -2429,7 +2484,11 @@ fn a_dry_planet_s_accelerated_loop_settles() {
     // and by `β` alone in 55 (the ticket's scratch probe,
     // `out/M4-56/probe/`). With the land's cells left out of the
     // acceleration (module documentation, "Relaxation") it settles in 45
-    // years (the prototype). Release builds only (a few seconds).
+    // years (the prototype). Since ticket M4-61 on the Climate stage's
+    // models of ticket M4-60 (`test_worlds::m4_60_coupled_run` with
+    // `m4_60_sea`), with which it was measured: with the Earth-tuned
+    // defaults the loop is accelerated from year 7 and settles in 41 years.
+    // Release builds only (a few seconds).
     if cfg!(debug_assertions) {
         return;
     }
@@ -2446,7 +2505,14 @@ fn a_dry_planet_s_accelerated_loop_settles() {
     let world = crate::generate_through_crust(&params, &settings, 7).expect("a partial world");
     let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
-    let c = coupled_sea_surface(&params, &world.grid, h, world.sea_level_m, &start);
+    let c = m4_60_coupled_run(
+        &params,
+        &world.grid,
+        (h, world.sea_level_m),
+        &start,
+        stage_control(),
+        &m4_60_sea(),
+    );
     let years = assert_settled("corner 16 at 90° at seed 7", &c, 60);
     let range = check_finite(&c, (100.0, 700.0));
     // The years before the acceleration are those of the loop before the
@@ -2459,14 +2525,13 @@ fn a_dry_planet_s_accelerated_loop_settles() {
         relaxation: 1.0,
         ..stage_control()
     };
-    let plain = coupled_run(
+    let plain = m4_60_coupled_run(
         &params,
         &world.grid,
-        h,
-        world.sea_level_m,
+        (h, world.sea_level_m),
         &start,
         control,
-        &SeaSurfaceParams::earth(),
+        &m4_60_sea(),
     );
     assert!(plain.sea_surface.temperature.converged);
     assert_eq!(plain.relaxed_from_year, None);
@@ -2503,7 +2568,10 @@ fn a_hot_water_world_s_accelerated_loop_settles() {
     // its equator 12 K warmer). The stage's sea surface without the lateral
     // mixing of ticket M4-54 (`unmixed`), with which this loop was measured:
     // with the mixing it settles in 8 years, never relaxed (the ticket's
-    // suite with its prototype), and no longer tests the acceleration.
+    // suite with its prototype), and no longer tests the acceleration. With
+    // the coupled state's energy balance and `γ` of then
+    // (`test_worlds::m4_60_coupled_run`, ticket M4-61; with the Earth-tuned
+    // ones the loop, accelerated from year 4, settles in 51 years).
     // Release builds only (a few seconds).
     if cfg!(debug_assertions) {
         return;
@@ -2553,8 +2621,10 @@ fn a_dry_planet_s_slow_land_mode_settles_in_the_loop() {
     // ticket M4-54 (`unmixed`), with which this loop was measured: with the
     // mixing it settles in 41 years, 4.5 × 10⁻³ K from its loop without
     // relaxation (the ticket's suite with its prototype), so the mechanism
-    // is tested on the models it was made for. Release builds only (a few
-    // seconds).
+    // is tested on the models it was made for, with the coupled state's
+    // energy balance and `γ` of then (`test_worlds::m4_60_coupled_run`,
+    // ticket M4-61; with the Earth-tuned ones the loop is accelerated from
+    // year 9 and settles in 21 years). Release builds only (a few seconds).
     if cfg!(debug_assertions) {
         return;
     }
@@ -2572,11 +2642,10 @@ fn a_dry_planet_s_slow_land_mode_settles_in_the_loop() {
     let world = crate::generate_through_crust(&params, &settings, 2).expect("a partial world");
     let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
     let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
-    let c = coupled_run(
+    let c = m4_60_coupled_run(
         &params,
         &world.grid,
-        h,
-        world.sea_level_m,
+        (h, world.sea_level_m),
         &start,
         stage_control(),
         &unmixed(),
@@ -2594,11 +2663,10 @@ fn a_dry_planet_s_slow_land_mode_settles_in_the_loop() {
         relaxation: 1.0,
         ..stage_control()
     };
-    let plain = coupled_run(
+    let plain = m4_60_coupled_run(
         &params,
         &world.grid,
-        h,
-        world.sea_level_m,
+        (h, world.sea_level_m),
         &start,
         control,
         &unmixed(),

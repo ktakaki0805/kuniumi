@@ -283,8 +283,11 @@ def main():
     print("tuned: objective %.4f, run %s" % (fx, runner.path(x)))
     for name, r in ratios(report, config["thresholds"]):
         print("  %-45s %.3f" % (name, r))
-    sets = ["--set %s=%r" % (k, x[k]) for k in keys if x[k] != next(
-        p["default"] for p in config["parameters"] if p["key"] == k)]
+    # Every parameter, so that the line reproduces the tuned run whatever
+    # the model's defaults: since ticket M4-61 they are the tuned values of
+    # ticket M4-60, and a parameter's `default` is its value before (until
+    # then only the parameters that differed from it were printed).
+    sets = ["--set %s=%r" % (k, x[k]) for k in keys]
     print(" ".join(sets))
     with open(os.path.join(args.out, "best.json"), "w", encoding="utf-8") as f:
         json.dump({"objective": fx, "values": x, "set": sets}, f, indent=1)

@@ -208,7 +208,9 @@ fn the_climate_is_earth_like() {
     // the prototype of ticket M4-17, the chain of M4-07 288.98 K) and about
     // 1 m/yr (M4-06; the prototype 0.958 m/yr on this world; 0.833 m/yr
     // since the energy limit of the evaporation of ticket M4-13, 0.908
-    // before it).
+    // before it). Since the parameters tuned on Earth's relief (ticket
+    // M4-61), no longer fitted on this world: 287.283 K and 0.872 m/yr,
+    // within the same bounds.
     let mean_k = area_mean(world, values(world, TEMPERATURE_ANNUAL), |_| true);
     let rain_m_yr =
         area_mean(world, values(world, PRECIPITATION_ANNUAL), |_| true) * SECONDS_PER_YEAR;
@@ -276,7 +278,8 @@ fn overrides_reach_their_models() {
     // state's energy balance reaches the moisture's energy limit: its
     // moisture is `monthly_moisture_with` of that energy balance over its
     // own winds and temperatures, not of the energy balance without
-    // currents (whose ice is not brighter). The energy balance without
+    // currents (whose ice is not brighter, and whose other albedos differ
+    // since ticket M4-61). The energy balance without
     // currents takes its own parameters: with its `A` lowered by 5 W/m² it
     // is `monthly_temperature_with` of them and differs from the climate's.
     // (`climate_with` of
@@ -791,35 +794,40 @@ fn golden_fingerprints_of_the_climate_stage() {
 /// `precipitation_annual` was 0x48C6_7269_B0A3_5383, the temperatures,
 /// winds and currents unchanged) after the other tests passed and the maps
 /// of out/M4-13 were viewed.
+/// Recorded again in ticket M4-61 (the values tuned on Earth's relief as the
+/// defaults of the coupled state's energy balance, `γ` and the moisture;
+/// world-breaking; every field changed, `temperature_annual` was
+/// 0x302F_58C7_33AE_EC7A) after the other tests passed and the maps of
+/// out/M4-61/world were viewed.
 const GOLDEN_FINGERPRINTS: [(&str, u64); 30] = [
-    ("temperature_annual", 0x302F_58C7_33AE_EC7A),
-    ("temperature_m01", 0x984F_CCB7_7704_5973),
-    ("temperature_m02", 0x4D64_D7C8_086B_43F4),
-    ("temperature_m03", 0x29EF_7910_89BF_68F5),
-    ("temperature_m04", 0xFFE2_19F6_87CC_7CF1),
-    ("temperature_m05", 0x93A1_CA76_D5DC_EE0E),
-    ("temperature_m06", 0x04FD_D4A1_E13F_2D49),
-    ("temperature_m07", 0xB33B_6994_A577_EC67),
-    ("temperature_m08", 0xDBE8_A65A_D671_2E0F),
-    ("temperature_m09", 0x59AF_98ED_8808_0110),
-    ("temperature_m10", 0xD50A_B807_46F6_6060),
-    ("temperature_m11", 0x7146_F432_902B_FE3F),
-    ("temperature_m12", 0x8768_7FAE_A3D3_4E06),
-    ("precipitation_annual", 0x00A9_F63C_9E0A_AC34),
-    ("precipitation_m01", 0x000F_3BA8_859F_D0DC),
-    ("precipitation_m02", 0x5C64_98C2_370D_E9F6),
-    ("precipitation_m03", 0x4A10_9012_0E0F_0A83),
-    ("precipitation_m04", 0x29F0_5C8C_4C6C_730E),
-    ("precipitation_m05", 0x598B_820E_3A21_C590),
-    ("precipitation_m06", 0x2217_BC9C_0BCE_3EB5),
-    ("precipitation_m07", 0x25FC_39EA_C2FF_1A03),
-    ("precipitation_m08", 0xD682_7F87_3315_9AB9),
-    ("precipitation_m09", 0x49AB_39D0_CBAB_3BD9),
-    ("precipitation_m10", 0x52A0_7666_82D5_650E),
-    ("precipitation_m11", 0x1736_ECFB_59E4_F4FD),
-    ("precipitation_m12", 0xF753_F4A5_B560_46A4),
-    ("wind_east", 0x59BE_3ECB_BB37_4387),
-    ("wind_north", 0xA81C_4B0F_DFB8_F4DC),
-    ("current_east", 0x6C1B_30DC_554F_128D),
-    ("current_north", 0x166B_BFA3_0BD2_FAEE),
+    ("temperature_annual", 0x49BC_44E6_895A_F3C9),
+    ("temperature_m01", 0xC980_32F3_4EF8_E9B3),
+    ("temperature_m02", 0x792B_CC04_076F_21AE),
+    ("temperature_m03", 0xB949_87AF_73D6_9E45),
+    ("temperature_m04", 0x8D31_98E3_22C8_5719),
+    ("temperature_m05", 0x6E14_7081_8B74_1DC0),
+    ("temperature_m06", 0x434F_CE94_4B7B_A91D),
+    ("temperature_m07", 0xC48B_0C45_8CE2_C14F),
+    ("temperature_m08", 0x87DD_BF45_9A5A_9F5F),
+    ("temperature_m09", 0xBEFE_D278_2281_DB2C),
+    ("temperature_m10", 0xAF58_0134_918D_7409),
+    ("temperature_m11", 0x2997_0B6B_FEBE_A5F0),
+    ("temperature_m12", 0x3AB1_5ED7_1AA4_31F5),
+    ("precipitation_annual", 0x0E49_FF8C_7FFF_1640),
+    ("precipitation_m01", 0x5539_5816_F038_5506),
+    ("precipitation_m02", 0xB7A7_6E36_16A0_B80F),
+    ("precipitation_m03", 0xB19C_7DB2_9A0F_DBCC),
+    ("precipitation_m04", 0xD418_A000_61BB_234E),
+    ("precipitation_m05", 0x349B_3F9E_7889_BD6D),
+    ("precipitation_m06", 0xE122_A8DC_8AC1_5D9C),
+    ("precipitation_m07", 0xC441_50C8_9EF2_89EA),
+    ("precipitation_m08", 0xEF72_7B0F_C856_6BCF),
+    ("precipitation_m09", 0x0474_1583_91C7_49B3),
+    ("precipitation_m10", 0xF689_6F1D_2614_8F10),
+    ("precipitation_m11", 0x0195_15F5_D567_4404),
+    ("precipitation_m12", 0xFB34_E0C7_85E2_A09C),
+    ("wind_east", 0xE697_E4C6_FA9D_1F21),
+    ("wind_north", 0xCE2A_781A_2EF9_535B),
+    ("current_east", 0xA444_BAB3_3613_E2E0),
+    ("current_north", 0x3C1C_2222_778D_8FA2),
 ];

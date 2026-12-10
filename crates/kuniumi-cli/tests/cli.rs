@@ -638,6 +638,11 @@ fn generate_writes_a_world_that_reads_back() {
 /// `precipitation_annual` was 0xF806_378C_F814_7553, the temperatures, winds and currents
 /// unchanged) after the tests of `stages::climate` passed and the maps of
 /// `out/M4-13` were looked at; the 16 others are unchanged by it.
+/// And again by ticket M4-61 (the values tuned on Earth's relief as the
+/// defaults of the coupled state's energy balance, `γ` and the moisture,
+/// world-breaking; `temperature_annual` was 0xBE85_67AD_352E_3993) after the
+/// tests of `stages::climate` passed and the maps of `out/M4-61/world` were
+/// looked at; the 16 others are unchanged by it.
 const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("cell_area", 0x3293_5063_C4BF_C82D),
     ("neighbor_count", 0xBCFA_B43E_DA1C_53F6),
@@ -652,36 +657,36 @@ const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("uplift_rate", 0x05E7_9013_D625_1ECB),
     ("trench", 0xA2D4_773C_1D13_3C93),
     ("surface_height", 0xDB1E_0D68_718E_F38C),
-    ("temperature_annual", 0xBE85_67AD_352E_3993),
-    ("temperature_m01", 0x3BCF_6C45_1273_F392),
-    ("temperature_m02", 0xBC82_A6A2_CC81_E96A),
-    ("temperature_m03", 0xD7CF_A9F2_24A5_2F4A),
-    ("temperature_m04", 0x6F08_1495_C663_6E11),
-    ("temperature_m05", 0x98BE_F378_CECE_AC7F),
-    ("temperature_m06", 0xB92C_F8B0_1B1B_5213),
-    ("temperature_m07", 0x85AB_F040_5709_0DB4),
-    ("temperature_m08", 0x3520_E459_0374_F2BB),
-    ("temperature_m09", 0x9D9D_DFC0_E000_AAD9),
-    ("temperature_m10", 0x751C_2D12_3744_E173),
-    ("temperature_m11", 0x2935_09D1_BFAC_ED19),
-    ("temperature_m12", 0xDD26_09A0_E35D_B5AF),
-    ("precipitation_annual", 0xBA9B_E5C7_8910_1464),
-    ("precipitation_m01", 0x15B6_2D57_E082_D4CE),
-    ("precipitation_m02", 0x2D59_EBAA_4AE3_C397),
-    ("precipitation_m03", 0xB67D_9CBE_4289_E57F),
-    ("precipitation_m04", 0x0467_AA06_CB75_548D),
-    ("precipitation_m05", 0xD183_A71C_2611_0BBA),
-    ("precipitation_m06", 0xE852_D02C_FD44_1730),
-    ("precipitation_m07", 0xB142_BF79_180F_DECB),
-    ("precipitation_m08", 0x88AF_A0BD_4F76_2972),
-    ("precipitation_m09", 0xF0E2_E3CF_6E15_3393),
-    ("precipitation_m10", 0xEFF3_535B_9B3B_034A),
-    ("precipitation_m11", 0x3A07_0F0F_89F2_F030),
-    ("precipitation_m12", 0x6204_7A41_3F3D_6A96),
-    ("wind_east", 0x8E79_6E6E_FA3C_A993),
-    ("wind_north", 0x1EB7_AEFB_36CD_4C95),
-    ("current_east", 0x68E1_1500_9A6B_C8A1),
-    ("current_north", 0x2B7C_99DB_4C36_8DEF),
+    ("temperature_annual", 0x25AC_916E_5130_7058),
+    ("temperature_m01", 0xA2B9_0500_A7DC_2E1A),
+    ("temperature_m02", 0xE1BA_2ED3_448F_6E74),
+    ("temperature_m03", 0xE113_5A4B_C778_45A6),
+    ("temperature_m04", 0x3686_07C4_78C9_9B79),
+    ("temperature_m05", 0x8783_3770_8FF8_268D),
+    ("temperature_m06", 0x5FBD_E90B_537C_EE9B),
+    ("temperature_m07", 0x6A4E_31EA_9B96_3A3C),
+    ("temperature_m08", 0x0E1E_53F5_61A7_48FB),
+    ("temperature_m09", 0x4BDA_0AC7_A9D6_CFA9),
+    ("temperature_m10", 0x5D3E_A960_0FEB_2AC6),
+    ("temperature_m11", 0x15A8_1EFF_B2B3_B9DA),
+    ("temperature_m12", 0x0ACD_BDF0_B9B3_D5D4),
+    ("precipitation_annual", 0xAD2B_C3F2_2800_7F30),
+    ("precipitation_m01", 0x0738_E903_9F9A_A0CC),
+    ("precipitation_m02", 0x771C_EF53_766F_64AE),
+    ("precipitation_m03", 0x50AD_8FBC_D051_21E8),
+    ("precipitation_m04", 0x3684_C6AD_57AE_74B9),
+    ("precipitation_m05", 0x48DD_9B5B_17AE_64BB),
+    ("precipitation_m06", 0x0DA9_ED9D_2A77_FD29),
+    ("precipitation_m07", 0x1177_BAB7_4905_0BC2),
+    ("precipitation_m08", 0xA4CF_C7FE_48AA_E734),
+    ("precipitation_m09", 0x58D6_D677_E291_E421),
+    ("precipitation_m10", 0xC1FF_7C35_1923_42DC),
+    ("precipitation_m11", 0x8A9F_2B2E_A67A_1AA9),
+    ("precipitation_m12", 0x4325_25C9_4C48_C1D6),
+    ("wind_east", 0x04D0_8449_F958_2A2D),
+    ("wind_north", 0x678F_80DF_E575_82EE),
+    ("current_east", 0x8559_9721_7051_FD94),
+    ("current_north", 0x6818_16BD_CD11_7717),
     ("drainage_area", 0x74B7_97DE_863F_9C2A),
     ("discharge", 0x714B_06C0_204A_48F6),
     ("depression_depth", 0x2128_8731_7CB9_00EB),
@@ -1072,6 +1077,16 @@ fn generate_reads_the_planet_file_and_the_command_line_overrides_cells() {
 
 #[test]
 fn generate_prints_the_warnings_of_the_stages() {
+    // Since the values tuned on Earth's relief are the defaults of the
+    // coupled state's energy balance, `γ` and the moisture (ticket M4-61),
+    // the planet this test took before (corner 112 at seed 8, below)
+    // settles. Of corners 112 to 127 at seeds 1 to 10 five coupled loops
+    // are not periodic after 100 years (three before; the ticket's scratch
+    // scan, which ran the stage's models with the values of before too):
+    // corner 112 at seeds 1 and 6 and corner 114 at seeds 6, 8 and 9. This
+    // test takes corner 112 (the same planet file) at seed 6: its loop
+    // changes by 0.120 K in its 100th year, while its energy balance (4
+    // years) and its moisture (4) settle.
     // Since the lateral mixing of the mixed layer (ticket M4-54) this planet
     // still warns: its loop changes by 0.620 K in its 100th year (0.683 K
     // before), while its energy balance and its moisture settle (the
@@ -1238,7 +1253,7 @@ fn generate_prints_the_warnings_of_the_stages() {
     let out = dir.to_str().expect("UTF-8 path");
     let planet = planet.to_str().expect("UTF-8 path");
     let o = kuniumi(&[
-        "generate", "--seed", "8", "--cells", "1000", "--planet", planet, "--out", out,
+        "generate", "--seed", "6", "--cells", "1000", "--planet", planet, "--out", out,
     ]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
     // The progress lines, then the warning, then the missing stage.
@@ -1292,7 +1307,7 @@ fn generate_prints_the_warnings_of_the_stages() {
     let o = kuniumi(&[
         "generate",
         "--seed",
-        "8",
+        "6",
         "--cells",
         "1000",
         "--planet",

@@ -118,7 +118,15 @@ Tune the climate's parameters on Earth's relief (ticket M4-60; the data of
 smaller steps and a margin for the 40,000-cell scores, as the ticket's last
 search ran (about 35 minutes for six rounds of up to 28 runs on 10,000
 cells, eight at a time, 0.3 GB each). Runs are cached under `--out`, so an
-interrupted search resumes. Then score any report against the thresholds:
+interrupted search resumes. Every run sets all the parameters, so the
+search reproduces ticket M4-60's whatever the defaults; since ticket M4-61
+the tuned values are the defaults, and each parameter's `default` in the
+configuration is its value before (towards which the pruning sets
+parameters back); the printed `--set` arguments, and `best.json`'s
+`set`, give every parameter, so that they reproduce the tuned run with
+any defaults (ticket M4-61; before, only those that differed from their
+`default`). Then score any report against the thresholds, such as that of
+`kuniumi calibrate` without overrides:
 
 ```sh
 cargo build --release -p kuniumi-cli

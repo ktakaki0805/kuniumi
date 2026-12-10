@@ -198,24 +198,29 @@ fn no_upwelling(n: usize) -> [Vec<f64>; MONTHS] {
 #[test]
 fn the_parameters() {
     // κ = 0.3, r_E = 1/(2 days), T_fz = −1.8 °C, ρ_w c_w = 1025 × 3990, the
-    // mixed layer's γ = 23.4 W m⁻² K⁻¹ (ticket M4-37), the Ekman overturning
-    // of ticket M4-36 with the friction of the grid of ticket M4-45 (s = 1),
-    // the Climate stage's since ticket M4-49, with the thermocline of ticket
-    // M4-41 since ticket M4-52, and the single layer of tickets M4-05 to
-    // M4-34 with the coastal upwelling, without it; the energy balance with
-    // currents is M4-02's but for A = 203.2 W/m² and D⊕ = 0.455 W m⁻² K⁻¹
-    // (fitted in ticket M4-52 on the coupled state with the equatorial
-    // easterly and the thermocline; 203.0 and 0.400 with the overturning
-    // alone, ticket M4-40, taken in ticket M4-49; 203.4 and 0.561 before,
-    // ticket M4-37), and D scales with the rotation period as there (× 4 at
-    // twice Earth's). The stable column of ticket M4-58 is the stage's, not
-    // the single layer's.
+    // mixed layer's γ = 27.4 W m⁻² K⁻¹ (tuned on Earth's relief in ticket
+    // M4-60, the default since ticket M4-61; 23.4 since ticket M4-37), the
+    // Ekman overturning of ticket M4-36 with the friction of the grid of
+    // ticket M4-45 (s = 1), the Climate stage's since ticket M4-49, with the
+    // thermocline of ticket M4-41 since ticket M4-52, and the single layer
+    // of tickets M4-05 to M4-34 with the coastal upwelling, without it; the
+    // energy balance with currents is M4-02's but for A = 209.5 W/m², D⊕ =
+    // 0.475 W m⁻² K⁻¹, the ocean's and the land's albedos 0.283 and 0.28,
+    // the ice's 0.55 and the winter inversion's share g = 0.7 (tuned on
+    // Earth's relief in ticket M4-60, the defaults since ticket M4-61; A =
+    // 203.2 and D⊕ = 0.455 fitted in ticket M4-52 on the coupled state with
+    // the equatorial easterly and the thermocline, with the energy balance
+    // alone's albedos and g; 203.0 and 0.400 with the overturning alone,
+    // ticket M4-40, taken in ticket M4-49; 203.4 and 0.561 before, ticket
+    // M4-37), and D scales with the rotation period as there (× 4 at twice
+    // Earth's). The stable column of ticket M4-58 is the stage's, not the
+    // single layer's.
     let p = SeaSurfaceParams::earth();
     assert_same(p.upwelling_contrast, 0.3);
     assert_same(p.ekman_friction_rate_per_s, 1.0 / (2.0 * 86_400.0));
     assert!((p.freezing_temperature_k - 271.35).abs() < 1e-12);
     assert_same(p.volumetric_heat_capacity_j_m3_k, 4_089_750.0);
-    assert_same(p.air_sea_coupling_w_m2_k, 23.4);
+    assert_same(p.air_sea_coupling_w_m2_k, 27.4);
     assert!(p.ekman_overturning);
     assert_same(p.ekman_layer_spacings, 1.0);
     assert!(p.thermocline);
@@ -223,16 +228,24 @@ fn the_parameters() {
     let single = SeaSurfaceParams::single_layer();
     assert!(!single.ekman_overturning && !single.has_mixed_layer() && !single.thermocline);
     assert!(!single.stable_column);
-    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 203.2);
-    assert_same(SeaSurfaceParams::EARTH_DIFFUSION_W_M2_K, 0.455);
+    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 209.5);
+    assert_same(SeaSurfaceParams::EARTH_DIFFUSION_W_M2_K, 0.475);
+    assert_same(SeaSurfaceParams::EARTH_OCEAN_ALBEDO, 0.283);
+    assert_same(SeaSurfaceParams::EARTH_LAND_ALBEDO, 0.28);
+    assert_same(SeaSurfaceParams::EARTH_ICE_ALBEDO, 0.55);
+    assert_same(SeaSurfaceParams::EARTH_INVERSION_TRANSPORT_FACTOR, 0.7);
     let earth = PlanetParams::earth();
     let alone = EnergyBalanceParams::earth();
     let with = SeaSurfaceParams::energy_balance(&earth);
     assert_eq!(
         with,
         EnergyBalanceParams {
-            olr_at_freezing_w_m2: SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2,
-            diffusion_w_m2_k: SeaSurfaceParams::EARTH_DIFFUSION_W_M2_K,
+            olr_at_freezing_w_m2: 209.5,
+            diffusion_w_m2_k: 0.475,
+            ocean_albedo: 0.283,
+            land_albedo: 0.28,
+            ice_albedo: 0.55,
+            inversion_transport_factor: 0.7,
             ..alone
         }
     );
@@ -2453,7 +2466,16 @@ fn earth_stays_calibrated() {
     // 10,000. Since the lateral mixing of the mixed layer of ticket M4-54
     // (the runs with the overturning; `A` and `D` unchanged): 287.868 K,
     // −29.229 K, 4.25 K on 40,000 cells, 288.196 K and −26.003 K against
-    // 288.332 K and −26.182 K on 10,000.
+    // 288.332 K and −26.182 K on 10,000. Since ticket M4-61, with the
+    // coupled state's energy balance and `γ` tuned on Earth's relief
+    // (ticket M4-60; `SeaSurfaceParams::energy_balance`), no longer fitted
+    // on this world to North & Coakley's fit, which the energy balance alone
+    // keeps: 286.662 K, −28.899 K, 3.06 K on 40,000 cells, 287.268 K and
+    // −27.178 K against the energy balance alone's 288.332 K and −26.182 K
+    // on 10,000; the bounds of the mean are what this world measures with
+    // the margins of before (the owner's decision in ticket M4-61: 286.7 ±
+    // 1 K on 40,000 cells, 287.3 ± 1 K on 10,000, whose energy balance
+    // alone is 1.06 K warmer), the others unchanged.
     let run = earth_reference();
     let sea = earth_sea_reference();
     let grid = &run.world.grid;
@@ -2468,10 +2490,10 @@ fn earth_stays_calibrated() {
     );
     if cfg!(debug_assertions) {
         assert!((p2 - p20).abs() <= 3.0);
-        assert!((mean - mean0).abs() <= 1.0);
+        assert!((mean - 287.3).abs() <= 1.0, "{mean}");
     } else {
         assert!((p2 + 28.0).abs() <= 4.0);
-        assert!((mean - 288.0).abs() <= 1.0);
+        assert!((mean - 286.7).abs() <= 1.0, "{mean}");
         assert!(worst <= 8.0);
     }
 }
@@ -2554,7 +2576,13 @@ fn the_frozen_polar_ocean_swings_as_observed() {
     // and −30.66 °C (land 35.68 K, the south 21.83 K). Since the lateral
     // mixing of the mixed layer of ticket M4-54: 34.00 K, −33.11 °C and
     // +0.89 °C (land 36.46 K, the south 24.21 K); on 10,000 cells 30.43 K, +0.76 °C and
-    // −29.68 °C (land 35.19 K, the south 20.87 K).
+    // −29.68 °C (land 35.19 K, the south 20.87 K). Since the Earth-tuned
+    // parameters of ticket M4-61 (the coupled state's `g` 0.7 and its ice's
+    // albedo 0.55 among them): 35.46 K, −34.35 °C and +1.11 °C (land
+    // 38.15 K, the south 30.01 K); on 10,000 cells 32.02 K, +1.04 °C and
+    // −30.98 °C (land 36.27 K, the south 26.56 K), so that the warmest month
+    // there is at most +1.5 °C, the bound of 40,000 cells since ticket M4-37
+    // (the owner's decision in ticket M4-61).
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let grid = &run.world.grid;
@@ -2575,7 +2603,7 @@ fn the_frozen_polar_ocean_swings_as_observed() {
     );
     if cfg!(debug_assertions) {
         assert!(range >= 26.0, "{range}");
-        assert!(warmest <= 274.15, "{warmest}");
+        assert!(warmest <= 274.65, "{warmest}");
         assert!(coldest <= 247.15, "{coldest}");
     } else {
         assert!((30.0..=36.0).contains(&range), "{range}");
@@ -3408,4 +3436,8 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// Newton's path;
 /// world-breaking; was 0xAC65_AA59_57D2_B111) after the other tests passed
 /// and the maps of out/M4-58 were viewed (15 years, as before).
-const GOLDEN_FINGERPRINT: u64 = 0x4D14_CF41_C172_CD3F;
+/// Recorded again in ticket M4-61 (the values tuned on Earth's relief as
+/// the defaults of the coupled state's energy balance, `γ` and the
+/// moisture; world-breaking; was 0x4D14_CF41_C172_CD3F) after the other tests passed and
+/// the maps of out/M4-61/world were viewed (14 years).
+const GOLDEN_FINGERPRINT: u64 = 0x0C44_F369_C52C_7D47;

@@ -1901,6 +1901,28 @@ section: every change after which an existing seed produces a different world
   about 1 s longer (0.55 s for the ranges). Every other map is unchanged
   byte for byte.
 
+- M4-61: the climate's parameters tuned on Earth's relief by M4-60 are the
+  defaults. The coupled state's energy balance
+  (`SeaSurfaceParams::energy_balance`) takes `A` = 209.5 W/m² and `D⊕` =
+  0.475 W m⁻² K⁻¹ (203.2 and 0.455 before) and its own albedos and winter
+  inversion's share, the new `SeaSurfaceParams::EARTH_OCEAN_ALBEDO` (0.283),
+  `EARTH_LAND_ALBEDO` (0.28), `EARTH_ICE_ALBEDO` (0.55) and
+  `EARTH_INVERSION_TRANSPORT_FACTOR` (0.7), in place of the energy balance
+  alone's (0.263, 0.363, 0.6 and 0.5); the energy balance without currents,
+  which starts the coupled loop, keeps its constants.
+  `SeaSurfaceParams::AIR_SEA_COUPLING_W_M2_K` is 27.4 W m⁻² K⁻¹ (23.4), and
+  `MoistureParams`' threshold 0.7 (0.85), gust speed 3.75 m/s (0.5),
+  recycling 0.59 (0.6) and divergent fraction 0.15 (0.5). Each constant's
+  documentation gives its range and source. `moisture::monthly_moisture`
+  and `evaporation_energy_w_m2` limit the evaporation with the albedo of
+  the coupled state's energy balance, as the Climate stage does (that of
+  `EnergyBalanceParams::for_planet`, then the same, before).
+  `kuniumi calibrate` without overrides meets every threshold of "broadly
+  match" on 40,000 cells (M4 met in `docs/roadmap.md`).
+  `tools/calibrate_search.py` prints every tuned parameter in its `--set`
+  arguments (only those that differed from their `default` before), so
+  that they reproduce the tuned run with the new defaults.
+
 ### Removed
 
 - The hand-written argument parser and usage text of the CLI (M1-09).
@@ -2056,6 +2078,20 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-61: every climate changes (the coupled state's energy balance, the
+  sea surface's `γ` and the moisture take the values tuned on Earth's
+  relief; Changed): the temperatures, winds, currents and precipitation of
+  every world's Climate stage and of the Earth calibration without
+  overrides (which gives M4-60's tuned report). The Earth-parameter world
+  of seed 1 on 40,000 cells: the coupled state's mean surface temperature
+  288.136 → 286.708 K, `P₂` −27.531 → −28.507 K, the precipitation 0.971 →
+  0.937 m/yr; its tropical ocean carries 0.89–0.97 PW at 10–20° N (1.29–1.33
+  before) and its warm pool is weaker (follow-ups M4-55 and M4-66). The
+  golden values of the Climate stage, of Earth's sea surface, of its
+  coupled mixed layer and of its moisture, and the CLI's climate fields,
+  recorded again; the tests of the loop's machinery and of the moisture's
+  hand-solved months keep their models (the stage's of M4-60, M4-06's
+  moisture) and their golden values.
 - M4-13: the precipitation changes on every planet where the energy limit
   of the evaporation binds (Changed): Earth's (the global mean 0.908 →
   0.833 m/yr on 10,000 cells, 1.097 → 0.971 on 40,000; the wet windward

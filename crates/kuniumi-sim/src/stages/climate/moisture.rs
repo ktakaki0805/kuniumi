@@ -76,9 +76,11 @@
 //!   So the divergent part of the wind carries the fraction
 //!   `δ = (q_b − q_t) ρ h / W` of the column: in the trades `q_b` ≈
 //!   15 g/kg under an inversion at 1.5 km (`ρh` ≈ 1,650 kg/m²) with `q_t` ≈
-//!   4 g/kg above it, and `W` ≈ 35 kg/m², so `δ` ≈ 0.5
-//!   ([`MoistureParams::DIVERGENT_FRACTION`], chosen with the owner in
-//!   ticket M4-06). Discretely the potential `χ` of
+//!   4 g/kg above it, and `W` ≈ 35 kg/m², so `δ` ≈ 0.5, the value chosen
+//!   with the owner in ticket M4-06 and kept until ticket M4-61, which made
+//!   0.15 the default, tuned on Earth's relief
+//!   ([`MoistureParams::DIVERGENT_FRACTION`]; "Calibration"). Discretely
+//!   the potential `χ` of
 //!   `Σ_j w_ij (χ_j − χ_i) = a_i D_i` (the weights of
 //!   [`crate::operators::Laplacian`], `χ` in s⁻¹; solved by the conjugate
 //!   gradient method with the multigrid of [`crate::multigrid`] (ticket
@@ -108,8 +110,9 @@
 //!   `W'`, so implicit; negative (dew and frost) where the air holds more
 //!   than the sea surface's saturation, which the threshold below keeps
 //!   rare.
-//! - **Recycling over land**: `E = β P` of the same step, `β` = 0.6, the
-//!   share of the land's precipitation that evaporates over the land: 0.59
+//! - **Recycling over land**: `E = β P` of the same step, `β` = 0.59 (0.6
+//!   until ticket M4-61; "Calibration"), the share of the land's
+//!   precipitation that evaporates over the land: 0.59
 //!   (T. Oki & S. Kanae 2006, "Global hydrological cycles and world water
 //!   resources", Science 313, 1068–1072) to 0.65 (K. E. Trenberth et al.
 //!   2007, "Estimates of the global water budget and its annual cycle using
@@ -117,12 +120,14 @@
 //!   row loses `(1 − β) P`.
 //! - **Precipitation**:
 //!   `P = (W − r_c W_s)⁺/τ_c + ε_c W (−δ D)⁺ + ε_o (W/H_w)(v·∇z)⁺`.
-//!   - The saturation excess: the column relaxes to `r_c` = 0.85 of
-//!     saturation, the threshold of the energy–moisture balance atmosphere
-//!     of the UVic model (A. J. Weaver et al. 2001, "The UVic Earth System
-//!     Climate Model: model description, climatology, and applications to
-//!     past, present and future climates", Atmosphere-Ocean 39, 361–428:
-//!     precipitation where the relative humidity exceeds 85 %), in `τ_c` =
+//!   - The saturation excess: the column relaxes to `r_c` = 0.7 of
+//!     saturation since ticket M4-61 ("Calibration"; Frierson's 2007
+//!     reference relative humidity), 0.85 before, the threshold of the
+//!     energy–moisture balance atmosphere of the UVic model (A. J. Weaver
+//!     et al. 2001, "The UVic Earth System Climate Model: model
+//!     description, climatology, and applications to past, present and
+//!     future climates", Atmosphere-Ocean 39, 361–428: precipitation where
+//!     the relative humidity exceeds 85 %), in `τ_c` =
 //!     4 hours, the relaxation time of the large-scale condensation of
 //!     SPEEDY (F. Molteni 2003, "Atmospheric simulations using a GCM with
 //!     simplified physical parametrizations. I: model climatology and
@@ -180,9 +185,12 @@
 //!
 //! - The energy `G` (W/m²; [`evaporation_energy_w_m2`]) is the sunlight
 //!   the cell absorbs, `S = Q (1 − α)`, with the month's mean insolation
-//!   and the energy balance's albedo at the month's zenith angle and mean
-//!   surface temperature (its snow and ice at that temperature, not at
-//!   each sub-step's): on the ocean the annual mean, since the mixed layer
+//!   and the albedo of the coupled state's energy balance
+//!   ([`super::sea_surface::SeaSurfaceParams::energy_balance`], whose
+//!   albedos are tuned on Earth's relief since ticket M4-61; the energy
+//!   balance alone's, then the same, before) at the month's zenith angle
+//!   and mean surface temperature (its snow and ice at that temperature,
+//!   not at each sub-step's): on the ocean the annual mean, since the mixed layer
 //!   stores the season's heat; on land the month's, since its heat
 //!   capacity is the air column's, which forgets its start within weeks
 //!   ([`super::energy_balance`], ticket M4-51).
@@ -489,10 +497,38 @@
 //!
 //! # Calibration
 //!
-//! The gust speed `U_g` is provisional
-//! ([`MoistureParams::GUST_SPEED_M_S`]; 2 m/s, chosen with the owner in
-//! ticket M4-06, until ticket M4-37, 1.5 m/s until ticket M4-52, 0.5 m/s
-//! since): on the 40,000-cell
+//! Since ticket M4-61 the threshold `r_c`, the gust speed `U_g`, the
+//! recycling `β` and the divergent fraction `δ` take the values tuned on
+//! Earth's real relief by the Earth calibration (`kuniumi calibrate`,
+//! ticket M4-08) in ticket M4-60, with the coupled state's energy balance
+//! and the sea surface's `γ` ([`super::sea_surface`], "Calibration"), each
+//! within its published range or the range the owner approved with that
+//! ticket's plan: `r_c` 0.7 (0.7–0.9), `U_g` 3.75 m/s (0–4), `β` 0.59
+//! (0.59–0.65) and `δ` 0.15 (0.15–1), three of them at the ends of their
+//! ranges, the zonal profile of the rain asking for more than they can
+//! give (follow-up M4-64); `ε_c`, `ε_o`, `τ_c` and `C_E` stay. On Earth's
+//! relief (40,000 cells, seed 1) the zonal means of the annual, January
+//! and July precipitation depart from GPCP's by 1.106, 0.985 and
+//! 1.183 mm/day (RMS over 5° bands; 1.101 over land) and its global mean
+//! is 1.7 % below GPCP's (2.644 against 2.691 mm/day), within the owner's
+//! thresholds (1.5 mm/day, 1.2 over land, 10 %), against 2.506, 2.942,
+//! 3.239 and 1.805 mm/day and +2.7 % with the values before; the
+//! equatorial bands (2.5° S to 2.5° N) remain about 2 mm/day too wet and
+//! the storm tracks 1–2 mm/day too dry. On the Earth-parameter world of
+//! seed 1 (40,000 cells) the coupled state rains 0.937 m/yr with
+//! 26.46 kg/m² of precipitable water, still within the targets of ticket
+//! M4-06 (1.0 ± 0.1 m/yr, 25 ± 3 kg/m²), and its rain band is broader:
+//! 10° S–10° N receives 2.47 times the global mean with the sea surface
+//! alone's temperatures (4.07 before; GPCP 1.68 on Earth's relief) and
+//! 20–30° N and S 0.585 and 0.503 times (0.03 and 0.02 before; GPCP 0.68
+//! and 0.75), while the land of 15–35° N receives 1.112 times the land's
+//! mean (0.36 before; follow-up M4-66).
+//!
+//! Before ticket M4-61 the parameters were those of ticket M4-06 (`r_c`
+//! 0.85, `β` 0.6, `δ` 0.5) and the gust speed `U_g` was fitted on the
+//! Earth-parameter world (2 m/s, chosen with the owner in ticket M4-06,
+//! until ticket M4-37, 1.5 m/s until ticket M4-52, 0.5 m/s until ticket
+//! M4-61): on the 40,000-cell
 //! Earth-parameter world of seed 1 2 m/s gave a
 //! global mean precipitation close to GPCP's, about 2.7 mm/day or 1.0 m/yr
 //! (R. F.
@@ -522,12 +558,10 @@
 //! at 0). The energy limit (ticket M4-13) takes from it the evaporation
 //! that the cells' sunlight does not pay for, mostly the recycling of the
 //! wet windward slopes and coasts: the coupled state rains 0.971 m/yr with
-//! 23.6 kg/m², still within the targets, so `U_g` was kept. These are
-//! values of the generated world, not of Earth; ticket
-//! M4-08 calibrates on Earth's topography. Every planet takes the
-//! same parameters: the planet enters through its temperatures, winds,
-//! radius, surface pressure (the boiling point) and the energy balance's
-//! lapse rate.
+//! 23.6 kg/m², still within the targets, so `U_g` was kept. Every planet
+//! takes the same parameters: the planet enters through its temperatures,
+//! winds, radius, surface pressure (the boiling point) and the energy
+//! balance's lapse rate.
 //!
 //! # Limitations
 //!
@@ -535,11 +569,14 @@
 //!   the column's, so evaporation in the dry subtropics is high, and there
 //!   is no boundary layer apart from the free troposphere beyond `δ`.
 //! - The circulation's thermal equator moves only about 7° over the year
-//!   (ticket M4-03), so the annual-mean rain band is narrow and intense
-//!   (about 11 mm/day over 10° S–10° N against Earth's zonal-mean peak of
-//!   about 6 mm/day) and the subtropics receive almost nothing (about
-//!   0.1 mm/day at 20–30° against Earth's 1–2): no monsoon rains far from
-//!   the equator, no subtropical fronts or tropical cyclones.
+//!   (ticket M4-03), so the annual-mean rain band stays on the equator
+//!   (Earth's at 5–10° N in July) and is too wet there: with the
+//!   parameters of ticket M4-06 about 11 mm/day over 10° S–10° N against
+//!   Earth's zonal-mean peak of about 6 mm/day and about 0.1 mm/day at
+//!   20–30° against Earth's 1–2; since the values tuned on Earth's relief
+//!   (ticket M4-61), which spread the rain, about 2 mm/day too wet on the
+//!   equator of Earth's relief: no monsoon rains far from the equator, no
+//!   subtropical fronts or tropical cyclones (follow-ups M4-64, M4-65).
 //! - Recycling is a fixed fraction, limited by the month's sunlight (ticket
 //!   M4-13) but not by soil water (ticket M5-01 computes
 //!   evapotranspiration). No eddy diffusion of vapour: the
@@ -552,8 +589,8 @@
 //!   Earth-parameter world the wettest cells, slopes at 1–3.7 km under an
 //!   upslope wind of 0.05–0.14 m/s, receive up to 73 mm/day in the year
 //!   (96 without the orographic term, which rains part of the vapour
-//!   further upwind; Earth's wettest places about 32). `ε_o` and `U_g` are
-//!   provisional.
+//!   further upwind; Earth's wettest places about 32; with the parameters
+//!   of ticket M4-06). `ε_o` is provisional.
 //! - The latent heat is bounded, not exchanged: the energy limit takes no
 //!   heat from the energy balance, whose temperatures carry the latent heat
 //!   only through `A`, `B`, `D` and `γ`, fitted to Earth. A hot planet
@@ -581,6 +618,7 @@ use kuniumi_world::PlanetParams;
 use super::circulation::Circulation;
 use super::energy_balance::{EnergyBalanceParams, SUBSTEPS_PER_MONTH, Temperature};
 use super::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
+use super::sea_surface::SeaSurfaceParams;
 use crate::multigrid::{self, Multigrid};
 use crate::operators::{self as ops, Gradient, Laplacian, Solve};
 use crate::sparse::{SparseMatrix, bicgstab_gauss_seidel, downwind_order};
@@ -782,8 +820,15 @@ pub struct MoistureParams {
 }
 
 impl MoistureParams {
-    /// `r_c`: 0.85, the threshold of the UVic model (Weaver et al. 2001).
-    pub const PRECIPITATION_THRESHOLD: f64 = 0.85;
+    /// `r_c`: 0.7, tuned on Earth's relief within the published thresholds
+    /// of the relative humidity above which the excess rains, 0.7 (D. M. W.
+    /// Frierson 2007, "The dynamics of idealized convection schemes and
+    /// their effect on the zonally averaged tropical circulation", J. Atmos.
+    /// Sci. 64, 1959–1976) to 0.9 (Molteni 2003), at its lower end (module
+    /// documentation, "Calibration"; ticket M4-60, the default since ticket
+    /// M4-61; 0.85, the threshold of the UVic model, Weaver et al. 2001,
+    /// before).
+    pub const PRECIPITATION_THRESHOLD: f64 = 0.7;
 
     /// `τ_c`: 4 hours, SPEEDY's large-scale condensation (Molteni 2003).
     pub const CONDENSATION_TIME_S: f64 = 14_400.0;
@@ -792,13 +837,24 @@ impl MoistureParams {
     /// al. 1996).
     pub const DALTON_NUMBER: f64 = 1.2e-3;
 
-    /// `U_g`: 0.5 m/s, provisional (module documentation, "Calibration";
-    /// ticket M4-52; 1.5 m/s since ticket M4-37, 2 m/s before).
-    pub const GUST_SPEED_M_S: f64 = 0.5;
+    /// `U_g`: 3.75 m/s, tuned on Earth's relief within 0–4 m/s, a range
+    /// without a published source approved by the owner with ticket M4-60's
+    /// plan: convective gusts of about 1 m/s (J. S. Godfrey & A. C. M.
+    /// Beljaars 1991, "On the turbulent fluxes of buoyancy, heat and
+    /// moisture at the air-sea interface at low wind speeds", J. Geophys.
+    /// Res. 96, 22043–22048) and the sub-monthly winds that a monthly-mean
+    /// wind leaves out (module documentation, "Calibration"; ticket M4-60,
+    /// the default since ticket M4-61; 0.5 m/s since ticket M4-52, 1.5 m/s
+    /// since ticket M4-37, 2 m/s before, each fitted on the Earth-parameter
+    /// world).
+    pub const GUST_SPEED_M_S: f64 = 3.75;
 
-    /// `β`: 0.6, the land's evaporation over its precipitation (Oki &
-    /// Kanae 2006, Trenberth et al. 2007).
-    pub const RECYCLING_FRACTION: f64 = 0.6;
+    /// `β`: 0.59, the land's evaporation over its precipitation, tuned on
+    /// Earth's relief within the observed 0.59 (Oki & Kanae 2006) to 0.65
+    /// (Trenberth et al. 2007), at its lower end (module documentation,
+    /// "Calibration"; ticket M4-60, the default since ticket M4-61; 0.6
+    /// before).
+    pub const RECYCLING_FRACTION: f64 = 0.59;
 
     /// `ε_c`: 1, all of it (Kuo 1974 with no moistening share).
     pub const CONVERGENCE_EFFICIENCY: f64 = 1.0;
@@ -806,10 +862,14 @@ impl MoistureParams {
     /// `ε_o`: 0.75, about `Γ_m/γ` of Smith & Barstad (2004); provisional.
     pub const OROGRAPHIC_EFFICIENCY: f64 = 0.75;
 
-    /// `δ`: 0.5, the gross moisture stratification of the trade-wind
-    /// boundary layer (module documentation, "The divergent part");
-    /// provisional.
-    pub const DIVERGENT_FRACTION: f64 = 0.5;
+    /// `δ`: 0.15, tuned on Earth's relief within 0.15–1, a range without a
+    /// published value approved by the owner with ticket M4-60's plan, at
+    /// its lower end: the model's estimate of the gross moisture
+    /// stratification is 0.5 in the trade-wind boundary layer and less
+    /// under a moister free troposphere (module documentation, "The
+    /// divergent part" and "Calibration"; ticket M4-60, the default since
+    /// ticket M4-61; 0.5 before).
+    pub const DIVERGENT_FRACTION: f64 = 0.15;
 
     /// Earth's parameters: [`for_planet`](Self::for_planet) of
     /// [`PlanetParams::earth`].
@@ -2394,7 +2454,8 @@ fn nonlinear_sweep(matrix: &SparseMatrix, rows: &SubstepRows, x: &mut [f64]) {
 /// (ticket M4-03) and the surface temperatures of `temperature` (the
 /// periodic state of the sea surface with currents, ticket M4-05, or of
 /// the energy balance, ticket M4-02), each cell's evaporation limited by
-/// the sunlight it absorbs at those temperatures
+/// the sunlight it absorbs at those temperatures under the albedo of the
+/// coupled state's energy balance, the Climate stage's
 /// ([`evaporation_energy_w_m2`], [`MoistureModel::month_limited`]; ticket
 /// M4-13); run to its periodic state ([`MoistureModel::periodic_state`]).
 ///
@@ -2413,7 +2474,7 @@ pub fn monthly_moisture(
         params,
         (
             &MoistureParams::for_planet(params),
-            &EnergyBalanceParams::for_planet(params),
+            &SeaSurfaceParams::energy_balance(params),
         ),
         grid,
         heights_m,
@@ -2426,7 +2487,7 @@ pub fn monthly_moisture(
 /// [`monthly_moisture`] with the moisture's parameters `moisture` and the
 /// energy balance's `balance`, whose albedo limits the evaporation
 /// ([`evaporation_energy_with`]), in place of [`MoistureParams::for_planet`]
-/// and [`EnergyBalanceParams::for_planet`] (`models`; the Earth
+/// and [`SeaSurfaceParams::energy_balance`] (`models`; the Earth
 /// calibration's overrides, ticket M4-60); the insolation, the zenith
 /// angles and the year of the planet `params`.
 ///
@@ -2465,8 +2526,10 @@ pub fn monthly_moisture_with(
 /// The energy `G` (W/m²) that limits the evaporation of each cell of
 /// `grid` in each month (module documentation, "The energy limit"): the
 /// sunlight it absorbs, `S = Q (1 − α)`, with the month's mean insolation
-/// `Q` ([`monthly_insolation`]) and the energy balance's albedo `α`
-/// ([`EnergyBalanceParams::albedo`] of [`EnergyBalanceParams::for_planet`])
+/// `Q` ([`monthly_insolation`]) and the albedo `α` of the coupled state's
+/// energy balance ([`EnergyBalanceParams::albedo`] of
+/// [`SeaSurfaceParams::energy_balance`], the Climate stage's; of
+/// [`EnergyBalanceParams::for_planet`], then the same, before ticket M4-61)
 /// at the month's insolation-weighted cosine of the zenith angle
 /// ([`monthly_zenith_cosine`]) and the month's mean surface temperature of
 /// `temperature`; on the ocean (a height `heights_m` at most `sea_level_m`)
@@ -2485,7 +2548,7 @@ pub fn evaporation_energy_w_m2(
 ) -> [Vec<f64>; MONTHS] {
     evaporation_energy_with(
         params,
-        &EnergyBalanceParams::for_planet(params),
+        &SeaSurfaceParams::energy_balance(params),
         grid,
         heights_m,
         sea_level_m,
@@ -2494,7 +2557,7 @@ pub fn evaporation_energy_w_m2(
 }
 
 /// [`evaporation_energy_w_m2`] with the albedo of the energy balance's
-/// parameters `balance` in place of [`EnergyBalanceParams::for_planet`]'s
+/// parameters `balance` in place of [`SeaSurfaceParams::energy_balance`]'s
 /// (ticket M4-60); the insolation and zenith angles of the planet `params`.
 ///
 /// # Panics

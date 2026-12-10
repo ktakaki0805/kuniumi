@@ -863,6 +863,18 @@ fn earth_s_ocean_carries_heat_through_the_tropics() {
     // coupled 1.09, 1.16, 1.12 and −1.37, −1.45, −1.45,
     // with the energy balance's winds 0.85, 0.98, 0.96 and −1.06, −1.23,
     // −1.25 on 10,000.
+    // Since the Earth-tuned parameters of ticket M4-61 the ocean carries
+    // less through the tropics: coupled 0.89, 0.97, 0.97 PW and −0.91,
+    // −1.01, −1.04 (without the overturning, with the `γ` of before, 0.19,
+    // 0.29, 0.38), with the energy balance's winds 0.83, 0.95, 0.92 and
+    // −0.76, −0.94, −0.98 on 40,000 cells; coupled 0.77, 0.85, 0.87 and
+    // −0.97, −1.07, −1.13, with the energy balance's winds 0.76, 0.89, 0.88
+    // and −0.97, −1.14, −1.17 on 10,000. The observed 1.5–2 PW at 10–20° N
+    // (Trenberth & Caron 2001) is not met: the bounds are what the worlds
+    // measure with a margin, 0.8 PW coupled and 0.7 PW with the energy
+    // balance's winds on 40,000 cells, 0.7 and 0.6 PW on 10,000 (the
+    // owner's decision in ticket M4-61; 1.2 and 0.8, 1.0 and 0.6 before;
+    // follow-up M4-55).
     let run = earth_reference();
     let grid = &run.world.grid;
     let sea = earth_sea_reference();
@@ -897,9 +909,9 @@ fn earth_s_ocean_carries_heat_through_the_tropics() {
     println!("coupled loop, overturning: {}", line(&coupled));
     println!("coupled loop, without: {}", line(&coupled_base));
     let (bound_alone, bound_coupled) = if cfg!(debug_assertions) {
-        (0.6, 1.0)
+        (0.6, 0.7)
     } else {
-        (0.8, 1.2)
+        (0.7, 0.8)
     };
     for lat in [10.0, 15.0, 20.0] {
         assert!(at(&alone, lat) >= bound_alone, "{lat}");
@@ -947,7 +959,14 @@ fn earth_s_equator_is_cold_in_the_coupled_loop() {
     // 160° E under easterlies of 2.6 m/s in the west to 4.4 m/s at 150° E; on
     // 10,000 cells 165° E to 135° W, 24.13 °C, 1.90 and 4.22 K colder
     // (without the overturning 32.51 °C), so that the bound there is 1.5 K (the owner's
-    // decision).
+    // decision). Since the Earth-tuned parameters of ticket M4-61 the cold
+    // band is shallower still: on 40,000 cells 26.76 °C, 1.58 and 1.29 K
+    // colder (without the overturning, with the `γ` of before, 30.66 °C),
+    // from 28.6 °C at 55° E to 24.6 °C at 160° E under easterlies of 3.1 to
+    // 3.7 m/s; on 10,000 cells 165° E to 135° W, 24.85 °C, 1.95 and 1.73 K
+    // colder (without the overturning 30.48 °C); the bound on 40,000 cells is
+    // 1 K, what it measures with a margin (the owner's decision in ticket
+    // M4-61; follow-up M4-55), and 1.5 K on 10,000 as before.
     let run = earth_reference();
     let grid = &run.world.grid;
     let coupled = earth_coupled_reference();
@@ -1002,10 +1021,11 @@ fn earth_s_equator_is_cold_in_the_coupled_loop() {
         lon += 5.0;
     }
     println!("along the equator: {}", profile.join(", "));
-    // M4-36's 2 K; 1.5 K on the debug builds' 10,000 cells since the
-    // lateral mixing of ticket M4-54 (the owner's decision), which leaves
-    // their equator 1.90 K below its 5–10° N (2.37 K before).
-    let least = if cfg!(debug_assertions) { 1.5 } else { 2.0 };
+    // M4-36's 2 K until ticket M4-61, 1 K since (above); 1.5 K on the debug
+    // builds' 10,000 cells since the lateral mixing of ticket M4-54 (the
+    // owner's decision), which leaves their equator 1.90 K below its 5–10° N
+    // (2.37 K before).
+    let least = if cfg!(debug_assertions) { 1.5 } else { 1.0 };
     assert!(north - equator >= least, "{}", north - equator);
     assert!(south - equator >= least, "{}", south - equator);
     assert!(e0 > n0 - 2.0 && e0 > s0 - 2.0);
@@ -1065,6 +1085,14 @@ fn the_overturning_carries_heat_on_other_worlds() {
     // relaxed, 2.52, 2.43, 2.26 and 2.05, 1.98, 1.85 PW, 233.4 Sv, 25.99 °C,
     // 4.91 and 2.58 K; seed 18 in 21, never relaxed, 2.18, 2.14, 1.94 and
     // 2.55, 2.43, 2.22 PW, 268.7 Sv, 25.90 °C, 2.48 and 4.85 K.
+    // Since the Earth-tuned parameters of ticket M4-61 every world carries
+    // less: seed 7 in 17 years, never relaxed, 1.11, 1.21, 1.19 and 0.77,
+    // 0.81, 0.78 PW, 99.9 Sv, 26.74 °C, 1.63 and 1.14 K; seed 14 in 19,
+    // 1.87, 1.80, 1.71 and 1.51, 1.48, 1.43 PW, 180.2 Sv, 26.18 °C, 2.56 and
+    // 2.01 K; seed 18 in 17, 1.52, 1.48, 1.39 and 1.68, 1.64, 1.57 PW,
+    // 203.9 Sv, 24.77 °C, 1.89 and 2.72 K; the lower bound of the transport
+    // is 0.6 PW, what they measure with a margin (the owner's decision in
+    // ticket M4-61; 0.8 PW before; follow-up M4-55).
     // The transport is that of the deep ocean's heat returned by area (the
     // parent module's documentation, "Limitations"): with it returned where
     // the water rises the world of seed 1 carries 0.02–0.06 PW and has no
@@ -1122,8 +1150,8 @@ fn the_overturning_carries_heat_on_other_worlds() {
         );
         for lat in [10.0, 15.0, 20.0] {
             let (n, s) = (at(&transports, lat), -at(&transports, -lat));
-            assert!((0.8..=2.9).contains(&n), "seed {seed}, {lat}° N: {n} PW");
-            assert!((0.8..=2.9).contains(&s), "seed {seed}, {lat}° S: {s} PW");
+            assert!((0.6..=2.9).contains(&n), "seed {seed}, {lat}° N: {n} PW");
+            assert!((0.6..=2.9).contains(&s), "seed {seed}, {lat}° S: {s} PW");
         }
         assert!(
             (293.15..=304.15).contains(&equator),

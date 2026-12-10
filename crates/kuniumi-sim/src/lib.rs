@@ -786,6 +786,27 @@ mod tests {
     /// of corners 112–127 at seeds 1 to 10 three loops are not periodic after
     /// 100 years (corner 112 at seeds 1 and 8, corner 114 at seed 8), and off
     /// the box the same 11 of the 864 planets as before.
+    ///
+    /// The values tuned on Earth's relief as the defaults of the coupled
+    /// state's energy balance, the sea surface's `γ` and the moisture
+    /// (ticket M4-61) keep every list empty: the bounds tests at seed 3 in
+    /// release and debug builds, and a scratch scan of the stage's models of
+    /// the 135 planets at seeds 1 to 3 (which ran the models of before too,
+    /// with ticket M4-58's sums of years and unsettled loop) in which every
+    /// energy balance and every moisture settles, every value finite, and every
+    /// coupled loop but corner 112's at seed 1, as before (0.69 K in its
+    /// 100th year; 1.74 K before), the coupled loops in 1,431, 1,310 and
+    /// 1,266 years summed (1,427, 1,312 and 1,292), Earth's in 14, 14 and 14
+    /// (16, 15 and 19). Of corners 112–127 at seeds 4 to 10 four loops are
+    /// not periodic after 100 years (two before): corner 112 at seed 6 and
+    /// corner 114 at seeds 6, 8 and 9 (corner 112 at seed 8 settles), and
+    /// off the box 18 of the 864 planets of ticket M4-38's scan (11 before,
+    /// all of them still): corner 48 at obliquity 0° at e = 0.0167 and 0.3
+    /// at every seed (seeds 2 and 6 at e = 0.0167 and 2, 5 and 6 at e = 0.3
+    /// newly) and corner 16 at obliquity 0° at seed 8 with e = 0.3 (58 K in
+    /// its last year) and at seed 3 with e = 0.6 (1.07 K), newly; every
+    /// value finite (`out/M4-61/scan-*.tsv`). The owner accepted the newly
+    /// unsettled loops (follow-up M4-67).
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's
