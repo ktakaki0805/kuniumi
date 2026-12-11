@@ -204,10 +204,13 @@ fn the_parameters() {
     // ticket M4-45 (s = 1), the Climate stage's since ticket M4-49, with the
     // thermocline of ticket M4-41 since ticket M4-52, and the single layer
     // of tickets M4-05 to M4-34 with the coastal upwelling, without it; the
-    // energy balance with currents is M4-02's but for A = 209.5 W/m², D⊕ =
+    // energy balance with currents is M4-02's but for A = 208.25 W/m² (209.5
+    // in ticket M4-60, tuned again with the ice sheets in ticket M4-62), D⊕ =
     // 0.475 W m⁻² K⁻¹, the ocean's and the land's albedos 0.283 and 0.28,
     // the ice's 0.55 and the winter inversion's share g = 0.7 (tuned on
-    // Earth's relief in ticket M4-60, the defaults since ticket M4-61; A =
+    // Earth's relief in ticket M4-60, the defaults since ticket M4-61), and
+    // its ice sheets' albedo 0.72 and inversion 4.5 K/km (ticket M4-62; the
+    // energy balance alone's ice sheets take the ice's albedo and none); A =
     // 203.2 and D⊕ = 0.455 fitted in ticket M4-52 on the coupled state with
     // the equatorial easterly and the thermocline, with the energy balance
     // alone's albedos and g; 203.0 and 0.400 with the overturning alone,
@@ -228,24 +231,28 @@ fn the_parameters() {
     let single = SeaSurfaceParams::single_layer();
     assert!(!single.ekman_overturning && !single.has_mixed_layer() && !single.thermocline);
     assert!(!single.stable_column);
-    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 209.5);
+    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 208.25);
     assert_same(SeaSurfaceParams::EARTH_DIFFUSION_W_M2_K, 0.475);
     assert_same(SeaSurfaceParams::EARTH_OCEAN_ALBEDO, 0.283);
     assert_same(SeaSurfaceParams::EARTH_LAND_ALBEDO, 0.28);
     assert_same(SeaSurfaceParams::EARTH_ICE_ALBEDO, 0.55);
     assert_same(SeaSurfaceParams::EARTH_INVERSION_TRANSPORT_FACTOR, 0.7);
+    assert_same(SeaSurfaceParams::EARTH_ICE_SHEET_ALBEDO, 0.72);
+    assert_same(SeaSurfaceParams::EARTH_ICE_SHEET_INVERSION_K_M, 4.5e-3);
     let earth = PlanetParams::earth();
     let alone = EnergyBalanceParams::earth();
     let with = SeaSurfaceParams::energy_balance(&earth);
     assert_eq!(
         with,
         EnergyBalanceParams {
-            olr_at_freezing_w_m2: 209.5,
+            olr_at_freezing_w_m2: 208.25,
             diffusion_w_m2_k: 0.475,
             ocean_albedo: 0.283,
             land_albedo: 0.28,
             ice_albedo: 0.55,
             inversion_transport_factor: 0.7,
+            ice_sheet_albedo: 0.72,
+            ice_sheet_inversion_k_m: 4.5e-3,
             ..alone
         }
     );
@@ -3440,4 +3447,9 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// the defaults of the coupled state's energy balance, `γ` and the
 /// moisture; world-breaking; was 0x4D14_CF41_C172_CD3F) after the other tests passed and
 /// the maps of out/M4-61/world were viewed (14 years).
-const GOLDEN_FINGERPRINT: u64 = 0x0C44_F369_C52C_7D47;
+/// Recorded again in ticket M4-62 (the coupled state's ice sheets, their inversion capped at
+/// 25 K, and its `A` of 208.25 W/m²,
+/// the sea surface alone with the ice sheets of its start; world-breaking;
+/// was 0x0C44_F369_C52C_7D47) after the other tests passed and the maps of
+/// out/M4-62/world were viewed (14 years).
+const GOLDEN_FINGERPRINT: u64 = 0x8EF6_4FC9_7799_141A;

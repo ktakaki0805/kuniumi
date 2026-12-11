@@ -28,7 +28,7 @@ tools/.venv/bin/pip install -r tools/requirements.txt
 | `zenith_albedo_reference.py` | The insolation-weighted cosine of the zenith angle by day (quadrature over the hour angle) and by month (time integrals with Kepler's equation, the orbit of `insolation_reference.py`), the constants `b` and `μ_r` of the zenith angle law of the albedo from the moments of North & Coakley's `P₂` form on Earth's obliquity, the bands of both and the values at obliquity 90° (mpmath), quoted in the tests and the documentation of `kuniumi_sim::stages::climate::insolation` and `energy_balance` | M4-10 |
 | `font8x8_table.py` | The glyph tables of the viewer's bitmap font (`crates/kuniumi-viewer/src/font.rs`) from font8x8 (downloaded at a pinned commit, SHA-256 checked), and the hash of the whole table that its test quotes; standard library only | MV-06 |
 | `earth_data.py` | Downloads Earth's reference data (ETOPO 2022, the NCEP/NCAR Reanalysis 1 2 m air temperature and the GPCP v2.3 precipitation, D-16) into `data/earth/` (git-ignored, SHA-256 checked), converts it into the `.kraster` files of `kuniumi calibrate` and prints the observations' global and zonal means and ETOPO's land fraction from the source files (h5py, numpy) | M4-08 |
-| `calibrate_search.py` | Tunes the climate's parameters on Earth's relief: a pattern search over the `--set` overrides of `kuniumi calibrate`, each parameter within its range in `calibrate_search.json` (published where a source gives one, otherwise approved by the owner with M4-60's plan), towards the thresholds of "broadly match" agreed with the owner (the same file); prints the tuned values, their scores against the thresholds and the `--set` arguments; standard library only | M4-60 |
+| `calibrate_search.py` | Tunes the climate's parameters on Earth's relief: a pattern search over the `--set` overrides of `kuniumi calibrate`, each parameter within its range in `calibrate_search.json` (published where a source gives one, otherwise approved by the owner with the plan of M4-60 or M4-62), towards the thresholds of "broadly match" agreed with the owner (the same file), over all of them or those of `--keys`; prints the tuned values, their scores against the thresholds and the `--set` arguments; standard library only | M4-60, M4-62 |
 
 Regenerate and compare with the committed file:
 
@@ -135,4 +135,20 @@ mise exec -- python tools/calibrate_search.py --config tools/calibrate_search.js
     --rounds 6 --jobs 8
 mise exec -- python tools/calibrate_search.py --config tools/calibrate_search.json \
     --score out/M4-60/40k-tuned/report.txt
+```
+
+Ticket M4-62 added the ice sheets' albedo and inversion to the model and
+to the configuration, and tuned them with `A` alone: `--keys` restricts the
+search to those parameters, the others not set and so at the model's
+defaults (about 15 minutes for 35 runs on 10,000 cells, six at a time;
+its `A` of 208.5 W/m² became 208.25 in the defaults, which scores the same
+on 40,000 cells and keeps the bounds tests' hot water worlds settled, as
+the ticket's Result records). Ticket M4-60's search above ran on the model before the
+ice sheets, and reproduces that ticket's result at its commit; on the
+model since, its runs have the ice sheets.
+
+```sh
+mise exec -- python tools/calibrate_search.py --config tools/calibrate_search.json \
+    --data data/earth --out out/M4-62/search --margin 0.95 --rounds 6 --jobs 6 \
+    --keys sea_surface_balance.olr_at_freezing_w_m2,sea_surface_balance.ice_sheet_albedo,sea_surface_balance.ice_sheet_inversion_k_m
 ```

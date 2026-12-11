@@ -1922,6 +1922,36 @@ section: every change after which an existing seed produces a different world
   `tools/calibrate_search.py` prints every tuned parameter in its `--set`
   arguments (only those that differed from their `default` before), so
   that they reproduce the tuned run with the new defaults.
+- M4-62: ice sheets in the coupled state's energy balance. Land whose
+  warmest month leaves it under snow is an ice sheet, its share the snow
+  cover of that month (`EnergyBalanceParams::ice_sheet_share`), which the
+  coupled loop sets each year from the year before's monthly means
+  (`EnergyBalance::ice_sheet_shares`, `set_ice_sheets`). Under snow it
+  takes the albedo `α_sheet` (the new `ice_sheet_albedo`;
+  `SeaSurfaceParams::EARTH_ICE_SHEET_ALBEDO` 0.72) in place of the zonal
+  snow and sea ice's `α_ice` (`snow_albedo`, `albedo_with_ice_sheet`), and
+  in the dark its reported surface temperature lies `min(k z, 25 K) s f w`
+  below the column's (`ice_sheet_inversion_k_m`,
+  `EARTH_ICE_SHEET_INVERSION_K_M` 4.5 K/km,
+  `EnergyBalanceParams::ICE_SHEET_INVERSION_MAX_K` 25 K; `ice_sheet_inversion_k`,
+  `EnergyBalance::month_surface_temperature_k`), the energy balance and
+  the snow and the moisture keeping `T − Γ z`. The coupled state's `A`
+  (`EARTH_OLR_AT_FREEZING_W_M2`) is 208.25 W/m² (209.5), tuned with them;
+  the energy balance alone has no ice sheets (`α_sheet = α_ice`, `k = 0`).
+  The moisture's energy limit takes the ice sheets' albedo.
+  `kuniumi calibrate`: the `--set` keys
+  `sea_surface_balance.ice_sheet_albedo` and
+  `sea_surface_balance.ice_sheet_inversion_k_m` (41 keys), and the January
+  and July zonal means in `report.txt` (`zonal_january`, `zonal_july`);
+  `tools/calibrate_search.py --keys` tunes a subset of the configuration,
+  which gains the two parameters. On Earth's relief (40,000 cells) the
+  Antarctic bands from 67.5° S to 87.5° S are within −1.0 to +3.6 K of the
+  reanalysis in the annual mean (+4.4 to +11.8 K before) and −3.4 to
+  +3.1 K in July (+4.1 to +12.1 K); the temperature's RMS 1.525 / 1.839 /
+  2.118 K (annual, January, July; 2.487 / 2.270 / 2.913 before), 2.775 K
+  over land (4.502), the global mean +0.118 K (+0.091); Greenland's ice
+  sheet 7–14 K too cold above 1.5 km (3–4 K before; follow-up M4-63), the
+  observed budget a new draft (M4-68).
 
 ### Removed
 
@@ -2078,6 +2108,18 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-62: every climate changes (the coupled state's `A` 208.25 W/m², and
+  its ice sheets wherever land keeps its snow the whole year; Changed):
+  the temperatures, winds, currents and precipitation of every world's
+  Climate stage and of the Earth calibration. The Earth-parameter world of
+  seed 1 on 40,000 cells: the coupled state's mean surface temperature
+  286.708 → 287.185 K, `P₂` −28.507 → −28.295 K, the precipitation
+  0.937 → 0.965 m/yr. The golden values of the Climate stage, of Earth's
+  sea surface, of its coupled mixed layer and of its moisture, and the
+  CLI's climate fields, recorded again; the generated world's calibration
+  bounds follow its measured values with the margins of before, and the
+  finer-grid test of the hot water worlds and the CLI's warnings test take
+  other planets (corner 113 at seed 4, corner 112 at seed 8).
 - M4-61: every climate changes (the coupled state's energy balance, the
   sea surface's `γ` and the moisture take the values tuned on Earth's
   relief; Changed): the temperatures, winds, currents and precipitation of

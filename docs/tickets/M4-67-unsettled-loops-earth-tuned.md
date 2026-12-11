@@ -40,6 +40,18 @@ four (two before): newly corner 112 at seed 6 and corner 114 at seeds 6
 and 9 (`out/M4-61/scan-offbox.tsv`, `scan-cli.tsv`, with the models of
 before in `scan-*-m4_60.tsv`).
 
+Since M4-62 (the coupled state's ice sheets and its `A` of 208.25 W/m²;
+its Result and `out/M4-62/scan-*.tsv`): on 10,000 cells 23 of the 36
+loops are not periodic after 100 years, as before (corner 112 at seeds 2,
+3, 5, 6 and 8–11, corner 113 at seeds 2, 6 and 12, corner 114 at every
+seed), and the finer-grid test takes corner 113 at seed 4 in place of
+seed 7; of corners 112–127 at seeds 1 to 10 on 1,000 cells two (corner
+112 at seeds 1 and 8); of M4-38's 864 planets 18, as before, corner 16 at
+obliquity 0° and e = 0.0167 at seeds 5 and 8 newly (7.6 and 13.2 K in
+their last year; the ice sheets of its poles at seed 5, `A` too at seed
+8) and corner 16 at 0° at seed 3 with e = 0.6 and corner 48 at 0° at seed
+1 with e = 0.0167 newly settled.
+
 In:
 - The mechanism (as M4-59 measured it before: the equatorial band against
   the extratropics, several periodic states) under the tuned parameters,

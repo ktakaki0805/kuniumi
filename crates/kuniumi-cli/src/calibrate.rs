@@ -107,7 +107,7 @@ pub struct CalibrateArgs {
 /// rate (`sea_surface_balance.lapse_rate_k_m`) leaves the moisture's own
 /// (`MoistureParams::lapse_rate_k_m`, not a key) and the energy balance
 /// without currents' as they are.
-pub const OVERRIDE_KEYS: [&str; 39] = [
+pub const OVERRIDE_KEYS: [&str; 41] = [
     "energy_balance.olr_at_freezing_w_m2",
     "energy_balance.diffusion_w_m2_k",
     "sea_surface_balance.olr_at_freezing_w_m2",
@@ -123,6 +123,8 @@ pub const OVERRIDE_KEYS: [&str; 39] = [
     "sea_surface_balance.frozen_temperature_k",
     "sea_surface_balance.lapse_rate_k_m",
     "sea_surface_balance.inversion_transport_factor",
+    "sea_surface_balance.ice_sheet_albedo",
+    "sea_surface_balance.ice_sheet_inversion_k_m",
     "sea_surface.upwelling_contrast",
     "sea_surface.ekman_friction_rate_per_s",
     "sea_surface.air_sea_coupling_w_m2_k",
@@ -176,6 +178,8 @@ fn parameter<'a>(models: &'a mut ClimateParams, key: &str) -> Option<&'a mut f64
                 "frozen_temperature_k" => &mut b.frozen_temperature_k,
                 "lapse_rate_k_m" => &mut b.lapse_rate_k_m,
                 "inversion_transport_factor" => &mut b.inversion_transport_factor,
+                "ice_sheet_albedo" => &mut b.ice_sheet_albedo,
+                "ice_sheet_inversion_k_m" => &mut b.ice_sheet_inversion_k_m,
                 _ => return None,
             })
         }
@@ -1042,35 +1046,53 @@ fn write_report(report: &Report<'_>) -> String {
         }
     }
 
-    let _ = writeln!(
-        t,
-        "\n# Annual zonal means over all cells, from the south: the band's centre\n\
-         # (degrees), the temperature of the model and the observation (K), the\n\
-         # precipitation of the model and the observation (mm/day)."
-    );
     let zone = |values: &[f64]| zonal_means(grid, &bands, values, &all);
-    let (tm, to) = (
-        zone(&report.temperature.model_annual),
-        zone(&report.temperature.observed_annual),
-    );
-    let (pm, po) = (
-        zone(&report.precipitation.model_annual),
-        zone(&report.precipitation.observed_annual),
-    );
-    for b in 0..BANDS {
-        let cell = |z: Option<ZonalMean>, k: f64| match z {
-            Some(z) => format!("{:.3}", k * z.mean),
-            None => "none".into(),
+    for period in Period::ALL {
+        if period == Period::Annual {
+            let _ = writeln!(
+                t,
+                "\n# Annual zonal means over all cells, from the south: the band's centre\n\
+                 # (degrees), the temperature of the model and the observation (K), the\n\
+                 # precipitation of the model and the observation (mm/day)."
+            );
+        } else {
+            let _ = writeln!(
+                t,
+                "\n# The zonal means of {} (ticket M4-62), as the annual ones above.",
+                if period == Period::January {
+                    "January"
+                } else {
+                    "July"
+                }
+            );
+        }
+        let key = match period {
+            Period::Annual => "zonal".to_owned(),
+            _ => format!("zonal_{}", period.name()),
         };
-        let _ = writeln!(
-            t,
-            "zonal = {:.1} {} {} {} {}",
-            band_centre_deg(b),
-            cell(tm[b], 1.0),
-            cell(to[b], 1.0),
-            cell(pm[b], MM_DAY_PER_M_S),
-            cell(po[b], MM_DAY_PER_M_S)
+        let (tm, to) = (
+            zone(&report.temperature.model(period)),
+            zone(&report.temperature.observed(period)),
         );
+        let (pm, po) = (
+            zone(&report.precipitation.model(period)),
+            zone(&report.precipitation.observed(period)),
+        );
+        for b in 0..BANDS {
+            let cell = |z: Option<ZonalMean>, k: f64| match z {
+                Some(z) => format!("{:.3}", k * z.mean),
+                None => "none".into(),
+            };
+            let _ = writeln!(
+                t,
+                "{key} = {:.1} {} {} {} {}",
+                band_centre_deg(b),
+                cell(tm[b], 1.0),
+                cell(to[b], 1.0),
+                cell(pm[b], MM_DAY_PER_M_S),
+                cell(po[b], MM_DAY_PER_M_S)
+            );
+        }
     }
 
     let _ = writeln!(

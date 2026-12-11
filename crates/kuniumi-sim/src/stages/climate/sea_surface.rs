@@ -1347,6 +1347,31 @@
 //! the world measures with a margin (the owner's decision in ticket M4-61;
 //! follow-ups M4-55 and M4-66).
 //!
+//! Since ticket M4-62 the coupled state's energy balance has ice sheets,
+//! land under snow the whole year ([`super::energy_balance`], "Ice
+//! sheets"), with their own albedo under snow, 0.72
+//! ([`SeaSurfaceParams::EARTH_ICE_SHEET_ALBEDO`]), and surface inversion in
+//! the dark, 4.5 K/km
+//! ([`SeaSurfaceParams::EARTH_ICE_SHEET_INVERSION_K_M`]), tuned on Earth's
+//! relief with `A`, now 208.25 W/m², by the search over those three
+//! (`tools/calibrate_search.py --keys`; the search's `A` of 208.5 scores the
+//! same on 40,000 cells but leaves two hot water worlds of the bounds tests
+//! unsettled). On Earth's relief the Antarctic bands from 67.5° S to
+//! 87.5° S lie within −1.0 to +3.6 K of the reanalysis in the annual mean
+//! (+4.4 to +11.8 K before) and −3.4 to +3.1 K in July (+4.1 to +12.1 K),
+//! and the zonal temperature's RMS is 1.525, 1.839 and 2.118 K (annual,
+//! January, July), 2.775 K over land, the global mean +0.118 K; Greenland's
+//! ice sheet is 7–14 K too cold above 1.5 km (3–4 K before; follow-up
+//! M4-63). On the Earth-parameter world (seed 1, 40,000 cells) the coupled
+//! state is 287.185 K, −28.295 K and every 10° band within 2.61 K of North
+//! & Coakley's fit (286.708 K, −28.507 K and 2.82 K before), 0.965 m/yr and
+//! 27.39 kg/m²; the sea surface alone with the winds of the energy balance
+//! gives 287.044 K, −28.849 K and 3.10 K. Its frozen ocean north of 70° N
+//! swings by 34.35 K (−33.22 °C to +1.13 °C), its tropical ocean carries
+//! 0.92–1.00 PW at 10–20° N, its equator is 1.65 and 1.45 K colder than its
+//! 5–10° N and S, and its large ocean's equator 2.81 K warmer in its western
+//! third than in its eastern; the tests' bounds follow, as in ticket M4-61.
+//!
 //! # Limitations
 //!
 //! - With the single layer the atmosphere's diffusion acts on the sea
@@ -1891,12 +1916,16 @@ impl SeaSurfaceParams {
     /// which the sea is under full ice (ticket M4-28).
     pub const FREEZING_TEMPERATURE_K: f64 = EnergyBalanceParams::SEA_WATER_FREEZING_TEMPERATURE_K;
 
-    /// Earth's `A` (W/m²) for the energy balance with currents: 209.5,
+    /// Earth's `A` (W/m²) for the energy balance with currents: 208.25,
     /// tuned on Earth's relief within the published fits of the outgoing
     /// longwave radiation, 202 W/m² (M. I. Budyko 1969) to 212 W/m² (R. D.
     /// Cess 1976; North & Coakley's 203.3), so that the climate's zonal
     /// means broadly match the observed (module documentation,
-    /// "Calibration"; ticket M4-60, the default since ticket M4-61; 203.2
+    /// "Calibration"; with the ice sheets in ticket M4-62, whose brighter
+    /// snow cooled the planet: the search's 208.5 scores the same on 40,000
+    /// cells but leaves two hot water worlds of the bounds tests unsettled,
+    /// corner 112 at seed 3 and corner 114 at seed 2; 209.5 in ticket M4-60,
+    /// the default since ticket M4-61; 203.2
     /// fitted with the equatorial easterly and the thermocline on the
     /// Earth-parameter world, ticket M4-52; 203.0 with the Ekman overturning
     /// alone, ticket M4-40, taken by the Climate stage in ticket M4-49; 203.4
@@ -1906,7 +1935,7 @@ impl SeaSurfaceParams {
     /// ice of ticket M4-11 before them, 202.8 with the zenith angle law of
     /// the albedo before that, 202.6 with the `P₂` form); the energy balance
     /// alone has 202.8.
-    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 209.5;
+    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 208.25;
 
     /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.475,
     /// tuned on Earth's relief within 0.38–0.65, the range of the
@@ -1960,6 +1989,34 @@ impl SeaSurfaceParams {
     /// ticket M4-28 to the drifting stations of the central Arctic Ocean,
     /// before).
     pub const EARTH_INVERSION_TRANSPORT_FACTOR: f64 = 0.7;
+
+    /// `α_sheet` of the energy balance with currents, the albedo under snow
+    /// of an ice sheet (land under snow the whole year;
+    /// [`super::energy_balance`], "Ice sheets"; ticket M4-62): 0.72, tuned
+    /// on Earth's relief with `A` and `k` within 0.65–0.75, a range approved
+    /// by the owner with ticket M4-62's plan around the top-of-atmosphere
+    /// albedos of about 0.64–0.72 over the East Antarctic plateau at solar
+    /// zenith angles of 55–85° (modelled and from CERES; A. Radkevich &
+    /// S. Kato, NASA Technical Reports Server 20160007460), the plateau's
+    /// surface of dry snow under a thin, dry and mostly clear atmosphere,
+    /// against the 0.55 of `α_ice`, the zonal snow and sea ice (module
+    /// documentation, "Calibration"); `α_ice` before.
+    pub const EARTH_ICE_SHEET_ALBEDO: f64 = 0.72;
+
+    /// `k` (K/m) of the energy balance with currents, the strength of an
+    /// ice sheet's surface inversion in the dark per metre of its height
+    /// ([`super::energy_balance`], "Ice sheets"; ticket M4-62): 4.5 K/km,
+    /// tuned on Earth's relief with `A` and `α_sheet` within 0–7.5 K/km, a
+    /// range approved by the owner with ticket M4-62's plan: over the
+    /// Antarctic ice sheet the winter inversion generally exceeds 20 K on
+    /// the plateau and weakens towards the coast (J. Phillpot & J. W.
+    /// Zillman 1970, "The surface temperature inversion over the Antarctic
+    /// continent", J. Geophys. Res. 75, 4161–4169), above 25 K in the
+    /// interior (W. M. Connolley 1996, "The Antarctic temperature
+    /// inversion", Int. J. Climatol. 16, 1333–1342), about 7.5 K/km over the
+    /// 3.3 km of the plateau (module documentation, "Calibration"); none
+    /// before.
+    pub const EARTH_ICE_SHEET_INVERSION_K_M: f64 = 4.5e-3;
 
     /// `γ` (W m⁻² K⁻¹) of the two layers (module documentation, "The mixed
     /// layer"): 27.4, tuned on Earth's relief within 15–35 W m⁻² K⁻¹, a
@@ -2051,13 +2108,18 @@ impl SeaSurfaceParams {
     /// [`EARTH_INVERSION_TRANSPORT_FACTOR`](Self::EARTH_INVERSION_TRANSPORT_FACTOR),
     /// the same for every planet (tuned on Earth's relief, ticket M4-60; the
     /// defaults since ticket M4-61, the energy balance alone's albedos and
-    /// `g` before).
+    /// `g` before), and its ice sheets' albedo and inversion by
+    /// [`EARTH_ICE_SHEET_ALBEDO`](Self::EARTH_ICE_SHEET_ALBEDO) and
+    /// [`EARTH_ICE_SHEET_INVERSION_K_M`](Self::EARTH_ICE_SHEET_INVERSION_K_M)
+    /// (tuned on Earth's relief with `A`, ticket M4-62; none before).
     pub fn energy_balance(params: &PlanetParams) -> EnergyBalanceParams {
         EnergyBalanceParams {
             ocean_albedo: Self::EARTH_OCEAN_ALBEDO,
             land_albedo: Self::EARTH_LAND_ALBEDO,
             ice_albedo: Self::EARTH_ICE_ALBEDO,
             inversion_transport_factor: Self::EARTH_INVERSION_TRANSPORT_FACTOR,
+            ice_sheet_albedo: Self::EARTH_ICE_SHEET_ALBEDO,
+            ice_sheet_inversion_k_m: Self::EARTH_ICE_SHEET_INVERSION_K_M,
             ..EnergyBalanceParams::for_planet_with(
                 params,
                 Self::EARTH_OLR_AT_FREEZING_W_M2,
@@ -4536,8 +4598,9 @@ impl Seasons for SeaSurfaceModel {
         }
     }
 
-    fn surface_k(&self, sea_level_k: &[f64]) -> Vec<f64> {
-        self.balance.surface_temperature_k(sea_level_k)
+    fn surface_k(&self, month: usize, sea_level_k: &[f64], insolation_w_m2: &[f64]) -> Vec<f64> {
+        self.balance
+            .month_surface_temperature_k(month, sea_level_k, insolation_w_m2)
     }
 
     fn partial_years(
@@ -4643,7 +4706,9 @@ pub struct SeaSurface {
 /// [`SeaSurfaceParams::earth`] ([`SeaSurfaceModel::from_stress_with_waters`]
 /// with the waters of [`standalone_waters_k`]: the deep water at `T_fz` and,
 /// since ticket M4-52, the thermocline's water of the warmest water of
-/// `temperature`);
+/// `temperature`), its energy balance with the ice sheets of `temperature`
+/// ([`EnergyBalance::ice_sheet_shares`]; [`super::energy_balance`], "Ice
+/// sheets"; ticket M4-62), as the coupled loop's first year takes them;
 /// run to its periodic state ([`SeaSurfaceModel::periodic_state`]).
 ///
 /// # Panics
@@ -4659,7 +4724,7 @@ pub fn monthly_sea_surface_temperature(
     temperature: &Temperature,
     currents: &OceanCurrents,
 ) -> SeaSurface {
-    let balance = EnergyBalance::new(
+    let mut balance = EnergyBalance::new(
         &SeaSurfaceParams::energy_balance(params),
         grid,
         heights_m,
@@ -4667,6 +4732,7 @@ pub fn monthly_sea_surface_temperature(
         params.orbital_period_s,
         &monthly_zenith_cosine(params, grid),
     );
+    balance.set_ice_sheets(balance.ice_sheet_shares(&temperature.sea_level_k));
     let ocean = balance.ocean().to_vec();
     let ocean_params = OceanParams::for_planet(params);
     let sea = SeaSurfaceParams::earth();

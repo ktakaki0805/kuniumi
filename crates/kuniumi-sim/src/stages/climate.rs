@@ -93,7 +93,8 @@
 //!    accelerated (ticket M4-44); until then the two differences are the
 //!    same;
 //! 3. the moisture of the coupled winds over the coupled sea surface's
-//!    surface temperatures, its evaporation limited by the sunlight that
+//!    surface temperatures of the column (without the ice sheets' surface
+//!    inversion, ticket M4-62), its evaporation limited by the sunlight that
 //!    the coupled state absorbs (ticket M4-13),
 //!    [`moisture::monthly_moisture`] (from no vapour,
 //!    each year followed by a Newton–Krylov step of the year map, ticket

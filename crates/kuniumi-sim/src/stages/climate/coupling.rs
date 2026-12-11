@@ -41,10 +41,14 @@
 //!    [`SeaSurfaceModel::from_stress_with_waters`], whose
 //!    thermocline follows the year's annual-mean zonal stress and whose
 //!    thermocline water is made of the year's deep water and the warmest
-//!    water of `start`, [`super::sea_surface`], "The thermocline"): twelve
+//!    water of `start`, [`super::sea_surface`], "The thermocline"), its
+//!    energy balance with the ice sheets of the monthly means of year
+//!    `y − 1`, of `start` for `y` = 1 ([`EnergyBalance::ice_sheet_shares`],
+//!    [`super::energy_balance`], "Ice sheets"; ticket M4-62): twelve
 //!    months from the state at the end of year `y − 1`, or from the sea
 //!    surface's warm start for `y` = 1, so that the first year is the first
-//!    year of the sea surface of ticket M4-07, bit for bit;
+//!    year of the sea surface of ticket M4-07, bit for bit, where `start`
+//!    has no ice sheet;
 //! 4. the loop stops when no monthly mean sea-level temperature has
 //!    changed by more than [`PERIODIC_TOLERANCE_K`] (10⁻³ K, the models'
 //!    own tolerance) from year `y − 1` and none differs by more than it
@@ -1089,7 +1093,7 @@ pub(crate) fn coupled_run_with(
     control: Control,
     (sea, circulation, balance): (&SeaSurfaceParams, &CirculationParams, &EnergyBalanceParams),
 ) -> Coupled {
-    let balance = EnergyBalance::new(
+    let mut balance = EnergyBalance::new(
         balance,
         grid,
         heights_m,
@@ -1174,6 +1178,11 @@ pub(crate) fn coupled_run_with(
         let circulation = circulation_model.monthly(drive);
         let currents =
             ocean_model.currents(&annual_wind_stress(&ocean_params, &circulation, drive));
+        // The ice sheets of the year before's monthly means, of `start`'s in
+        // the first year (`energy_balance`, "Ice sheets"; ticket M4-62).
+        balance.set_ice_sheets(
+            balance.ice_sheet_shares(previous.as_ref().unwrap_or(&start.sea_level_k)),
+        );
         let stress = monthly_wind_stress(&ocean_params, &circulation, drive);
         let model = match warmest_water_k {
             None => SeaSurfaceModel::from_stress_with_deep_water(
@@ -1256,7 +1265,7 @@ pub(crate) fn coupled_run_with(
                       air_temperature_k,
                       ocean,
                       upwelling_m3_s| {
-            let surface_k = core::array::from_fn(|k| model.surface_k(&means[k]));
+            let surface_k = core::array::from_fn(|k| model.surface_k(k, &means[k], &insolation[k]));
             Coupled {
                 circulation,
                 currents,

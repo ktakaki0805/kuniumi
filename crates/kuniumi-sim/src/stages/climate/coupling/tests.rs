@@ -529,6 +529,15 @@ fn earth_is_calibrated_with_its_coupled_climate() {
     // energy balance alone is 1.05 K warmer); the worst band, the
     // precipitation and the precipitable water keep the targets of tickets
     // M4-05 and M4-06, which they still meet.
+    //
+    // Since the ice sheets and the coupled state's `A` of 208.25 W/m²
+    // (209.5 before; ticket M4-62): 287.185 K, −28.295 K, 2.61 K,
+    // 0.965 m/yr (0.9650), 27.39 kg/m²; on 10,000 cells 288.033 K and
+    // −26.635 K against the energy balance alone's 288.332 K and
+    // −26.182 K, 0.905 m/yr, 26.64 kg/m². The bounds of the mean are again
+    // what this world measures with the margins of before (as in ticket
+    // M4-61): 287.2 ± 0.3 K and −28.3 ± 0.5 K on 40,000 cells,
+    // 288.0 ± 0.5 K on 10,000.
     let run = earth_reference();
     let coupled = earth_coupled_reference();
     let params = PlanetParams::earth();
@@ -553,12 +562,12 @@ fn earth_is_calibrated_with_its_coupled_climate() {
     assert!(moisture.converged);
     if cfg!(debug_assertions) {
         assert!((p2 - p20).abs() <= 2.0);
-        assert!((mean - 287.3).abs() <= 0.5, "{mean}");
+        assert!((mean - 288.0).abs() <= 0.5, "{mean}");
         assert!((0.8..=1.1).contains(&precipitation));
         assert!((20.0..=28.0).contains(&vapour));
     } else {
-        assert!((mean - 286.7).abs() <= 0.3, "{mean}");
-        assert!((p2 + 28.5).abs() <= 0.5, "{p2}");
+        assert!((mean - 287.2).abs() <= 0.3, "{mean}");
+        assert!((p2 + 28.3).abs() <= 0.5, "{p2}");
         assert!(worst <= 5.0);
         assert!((0.9..=1.1).contains(&precipitation));
         assert!((22.0..=28.0).contains(&vapour));
@@ -1695,7 +1704,11 @@ fn golden_fingerprint_of_the_coupled_mixed_layer() {
 /// the defaults of the coupled state's energy balance, `γ` and the
 /// moisture; world-breaking; was 0x585E_C2FE_05C7_82EC) after the other tests passed and
 /// the maps of out/M4-61/world were viewed (20 years).
-const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0x7D74_199C_80E6_24C5;
+/// Recorded again in ticket M4-62 (the coupled state's ice sheets, their inversion capped at
+/// 25 K, and its `A` of 208.25 W/m²;
+/// world-breaking; was 0x7D74_199C_80E6_24C5) after the other tests passed
+/// and the maps of out/M4-62/world were viewed (20 years).
+const MIXED_LAYER_GOLDEN_FINGERPRINT: u64 = 0xBF3F_7FBA_72B3_8C8F;
 
 // ---------------------------------------------------------------------------
 // The sea surface's solver fallbacks (ticket M4-42).
@@ -2377,12 +2390,20 @@ fn the_hot_water_worlds_settle_on_finer_grids() {
     // settle soonest of corners 112 and 113, at seeds 4 and 7 (38 and 36
     // years); the remainder is recorded (the owner's decision in ticket
     // M4-61; follow-up M4-67).
+    // Since the ice sheets and the coupled state's `A` of 208.25 W/m²
+    // (ticket M4-62; its scratch scan, `out/M4-62/scan-hot10k.tsv`) corner
+    // 113 at seed 7 settles in 64 years, and of the 36 loops 23 are not
+    // periodic after 100 years, as before (corner 112 at seeds 2, 3, 5, 6
+    // and 8–11, corner 113 at seeds 2, 6 and 12, corner 114 at every seed;
+    // their last changes 0.0010 to 11.3 K, every value finite), the others
+    // settling in 33 to 100 years; the test takes corner 113 at seed 4 (33
+    // years) in its place, corner 112 at seed 4 settling in 35.
     // Release builds only (about 6 minutes); a 10,000-cell loop is about ten
     // times slower in debug builds.
     if cfg!(debug_assertions) {
         return;
     }
-    for (corner, seed, years) in [(57, 3, 40), (59, 3, 40), (112, 4, 50), (113, 7, 50)] {
+    for (corner, seed, years) in [(57, 3, 40), (59, 3, 40), (112, 4, 50), (113, 4, 50)] {
         let c = stage_run_on(&bounds_corner(corner), 10_000, seed);
         let name = format!("corner {corner} at seed {seed} on 10,000 cells");
         let settled = assert_settled(&name, &c, years);
@@ -2683,4 +2704,65 @@ fn a_dry_planet_s_slow_land_mode_settles_in_the_loop() {
         c.relaxed_from_year, plain.sea_surface.temperature.years
     );
     assert!(difference <= 1e-3, "{difference:e}");
+}
+
+// ---------------------------------------------------------------------------
+// The ice sheets' inversion on a cold planet (ticket M4-62).
+
+#[test]
+fn a_cold_planet_s_ice_sheets_stay_within_the_inversion_s_cap() {
+    // Ticket M4-62, review round 1 (R1-1): corner 8 of the bounds tests
+    // (1,500 km, 8-hour days, a 10-year orbit, 400 W/m², no water,
+    // 0.1 bar) at seed 3 on 1,000 cells, its crust's mountains up to
+    // 13.6 km, with the top of `k`'s approved range, 7.5 K/km: the Climate
+    // stage's models run (without the cap the reported surface fell below
+    // 0 K and the moisture panicked; at 4.5 K/km a 61 K inversion left
+    // 24 K), every reported surface lies at most `ΔT_max` = 25 K below the
+    // column's `T − Γ z`, and the coldest stays above 50 K (the floor 173.5
+    // − 6.5 × 13.6 − 25 ≈ 60 K, the dark share being 0 where the emission
+    // `A + B (T − T₀)` is not positive).
+    let params = bounds_corner(8);
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
+    let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let mut models = crate::stages::climate::ClimateParams::for_planet(&params);
+    models.sea_surface_balance.ice_sheet_inversion_k_m = 7.5e-3;
+    let c = crate::stages::climate::climate_with(
+        &params,
+        &models,
+        &world.grid,
+        h,
+        world.sea_level_m,
+        &mut |_| {},
+    );
+    let t = &c.sea_surface.temperature;
+    let lapse = models.sea_surface_balance.lapse_rate_k_m;
+    let (mut coldest, mut deepest) = (f64::INFINITY, 0.0_f64);
+    for k in 0..MONTHS {
+        for (i, &height) in h.iter().enumerate() {
+            let z = if height > world.sea_level_m {
+                height - world.sea_level_m
+            } else {
+                0.0
+            };
+            let inversion = t.sea_level_k[k][i] - lapse * z - t.surface_k[k][i];
+            assert!(
+                (-1e-9..=EnergyBalanceParams::ICE_SHEET_INVERSION_MAX_K + 1e-9)
+                    .contains(&inversion),
+                "month {k}, cell {i}: {inversion} K"
+            );
+            deepest = deepest.max(inversion);
+            coldest = coldest.min(t.surface_k[k][i]);
+        }
+    }
+    println!(
+        "the deepest inversion {deepest:.2} K, the coldest surface {coldest:.2} K, highest {:.0} m",
+        h.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b)) - world.sea_level_m
+    );
+    assert!(deepest > 20.0, "{deepest} K");
+    assert!(coldest > 50.0, "{coldest} K");
 }

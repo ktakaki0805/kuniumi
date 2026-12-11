@@ -949,7 +949,10 @@ fn the_energy_is_the_absorbed_sunlight() {
     // passes for the other. The parameters are the coupled state's energy
     // balance's, whose albedos the limit takes since ticket M4-61
     // (`SeaSurfaceParams::energy_balance`; the energy balance alone's, then
-    // the same, before).
+    // the same, before). Since ticket M4-62 a land cell's snow takes the
+    // albedo of its ice sheet, α_ice + s (α_sheet − α_ice), its share s the
+    // snow cover of its warmest month's surface temperature (some cells of
+    // this world have one).
     let earth = earth_moisture_10k();
     let params = PlanetParams::earth();
     let grid = &earth.run.world.grid;
@@ -957,18 +960,37 @@ fn the_energy_is_the_absorbed_sunlight() {
     let ep = SeaSurfaceParams::energy_balance(&params);
     let insolation = crate::stages::climate::insolation::monthly_insolation(&params, grid);
     let zenith = crate::stages::climate::insolation::monthly_zenith_cosine(&params, grid);
+    let cover = |ocean: bool, t: f64| {
+        let end = if ocean {
+            ep.sea_water_freezing_temperature_k
+        } else {
+            ep.frozen_temperature_k
+        };
+        ((ep.melting_temperature_k - t) / (ep.melting_temperature_k - end)).clamp(0.0, 1.0)
+    };
+    let share = |i: usize| -> f64 {
+        if earth.model.ocean()[i] {
+            return 0.0;
+        }
+        let warmest = (0..MONTHS)
+            .map(|k| earth.surface_k[k][i])
+            .fold(f64::NEG_INFINITY, f64::max);
+        cover(false, warmest)
+    };
     let absorbed = |k: usize, i: usize| -> f64 {
         let ocean = earth.model.ocean()[i];
         let t = earth.surface_k[k][i];
-        let (base, end) = if ocean {
-            (ep.ocean_albedo, ep.sea_water_freezing_temperature_k)
+        let base = if ocean {
+            ep.ocean_albedo
         } else {
-            (ep.land_albedo, ep.frozen_temperature_k)
+            ep.land_albedo
         };
         let free = base + ep.albedo_zenith_slope * (ep.reference_zenith_cosine - zenith[k][i]);
-        let f = ((ep.melting_temperature_k - t) / (ep.melting_temperature_k - end)).clamp(0.0, 1.0);
-        insolation[k][i] * (1.0 - ((1.0 - f) * free + f * ep.ice_albedo))
+        let f = cover(ocean, t);
+        let snow = ep.ice_albedo + share(i) * (ep.ice_sheet_albedo - ep.ice_albedo);
+        insolation[k][i] * (1.0 - ((1.0 - f) * free + f * snow))
     };
+    let sheets = (0..n).filter(|&i| share(i) > 0.0).count();
     let (mut seasonal_ocean, mut seasonal_land) = (0, 0);
     for i in 0..n {
         let months: Vec<f64> = (0..MONTHS).map(|k| absorbed(k, i)).collect();
@@ -994,8 +1016,12 @@ fn the_energy_is_the_absorbed_sunlight() {
             seasonal_land += usize::from((january - july).abs() > 0.1 * january.max(july));
         }
     }
-    println!("{seasonal_ocean} seasonal ocean cells, {seasonal_land} seasonal land cells");
+    println!(
+        "{seasonal_ocean} seasonal ocean cells, {seasonal_land} seasonal land cells, \
+         {sheets} with an ice sheet"
+    );
     assert!(seasonal_ocean > 1_000 && seasonal_land > 1_000);
+    assert!(sheets > 0);
 }
 
 #[test]
@@ -1321,11 +1347,18 @@ fn earth_moisture(run: &'static Run, sea: &EarthSea) -> EarthMoisture {
         run.world.sea_level_m,
         &sea.temperature,
     );
+    // The column's surface, `T − Γ z`, which the moisture takes since ticket
+    // M4-62 (the reported surface less the ice sheets' inversion).
+    let surface_k: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+        sea.model
+            .balance()
+            .surface_temperature_k(&sea.temperature.sea_level_k[k])
+    });
     let months: [MoistureMonth; MONTHS] = core::array::from_fn(|k| {
         model.month_limited(
             &circulation.wind_east_m_s[k],
             &circulation.wind_north_m_s[k],
-            &sea.temperature.surface_k[k],
+            &surface_k[k],
             &energy[k],
         )
     });
@@ -1335,7 +1368,7 @@ fn earth_moisture(run: &'static Run, sea: &EarthSea) -> EarthMoisture {
         model,
         months,
         energy,
-        surface_k: sea.temperature.surface_k.clone(),
+        surface_k,
         circulation,
         moisture,
     }
@@ -1349,9 +1382,12 @@ fn the_energy_takes_the_albedo_it_is_given() {
     // With `SeaSurfaceParams::energy_balance` (the coupled state's since
     // ticket M4-61; `EnergyBalanceParams::for_planet`, then the same,
     // before) it is `evaporation_energy_w_m2` bit for bit; with a brighter
-    // ice (0.7 for 0.55; for 0.6 before ticket M4-61) only the cells under
-    // snow or ice in a sunlit month change (on the ocean, whose value is the
-    // mean of its months, in any such month), each absorbing less.
+    // ice (0.7 for 0.55; for 0.6 before ticket M4-61; and the ice sheets'
+    // 0.8 for 0.72 since ticket M4-62) only the cells under snow or ice in
+    // a sunlit month change (on the ocean, whose value is the mean of its
+    // months, in any such month), each absorbing less; with a brighter ice
+    // sheet alone (0.8) only the land cells with an ice sheet (their
+    // warmest month under snow) under snow in a sunlit month.
     let earth = earth_moisture_10k();
     let params = PlanetParams::earth();
     let grid = &earth.run.world.grid;
@@ -1381,6 +1417,7 @@ fn the_energy_takes_the_albedo_it_is_given() {
     }
     let bright = energy(&EnergyBalanceParams {
         ice_albedo: 0.7,
+        ice_sheet_albedo: 0.8,
         ..p
     });
     let insolation = crate::stages::climate::insolation::monthly_insolation(&params, grid);
@@ -1406,6 +1443,29 @@ fn the_energy_takes_the_albedo_it_is_given() {
     }
     println!("{changed} of {} cell-months under ice", grid.len() * MONTHS);
     assert!(changed > grid.len() && changed < grid.len() * MONTHS / 2);
+    let sheets = energy(&EnergyBalanceParams {
+        ice_sheet_albedo: 0.8,
+        ..p
+    });
+    let sheet = |i: usize| {
+        let warmest = (0..MONTHS)
+            .map(|k| earth.surface_k[k][i])
+            .fold(f64::NEG_INFINITY, f64::max);
+        p.ice_sheet_share(ocean[i], warmest) > 0.0
+    };
+    let mut changed = 0;
+    for (k, (month, before)) in sheets.iter().zip(&earth.energy).enumerate() {
+        for (i, (&g, &g0)) in month.iter().zip(before).enumerate() {
+            if sheet(i) && iced(k, i) {
+                assert!(g < g0, "ice sheet {i}, month {k}");
+                changed += 1;
+            } else {
+                assert_eq!(g.to_bits(), g0.to_bits(), "cell {i}, month {k}");
+            }
+        }
+    }
+    println!("{changed} sunlit cell-months on an ice sheet");
+    assert!(changed > 0);
 }
 
 /// The moisture of the 10,000-cell run, once.
@@ -3201,7 +3261,12 @@ fn golden_fingerprint_of_earth_moisture() {
 /// the defaults of the coupled state's energy balance, `γ` and the
 /// moisture; world-breaking; was 0x25D9_7530_5C05_086F) after the other tests passed and
 /// the maps of out/M4-61/world were viewed (4 years).
-const GOLDEN_FINGERPRINT: u64 = 0xC770_9B71_A3CD_290F;
+/// Recorded again in ticket M4-62 (the coupled state's ice sheets, their inversion capped at
+/// 25 K, and its `A` of 208.25 W/m²,
+/// whose albedo limits the evaporation; world-breaking; was
+/// 0xC770_9B71_A3CD_290F) after the other tests passed and the maps of
+/// out/M4-62/world were viewed (4 years).
+const GOLDEN_FINGERPRINT: u64 = 0xF146_73B9_65F0_D16E;
 
 #[test]
 fn the_months_without_the_limit_are_those_of_ticket_m4_06() {

@@ -190,7 +190,12 @@
 //!   albedos are tuned on Earth's relief since ticket M4-61; the energy
 //!   balance alone's, then the same, before) at the month's zenith angle
 //!   and mean surface temperature (its snow and ice at that temperature,
-//!   not at each sub-step's): on the ocean the annual mean, since the mixed layer
+//!   not at each sub-step's, and since ticket M4-62 the albedo of an ice
+//!   sheet where the warmest month leaves the land under snow,
+//!   [`super::energy_balance`], "Ice sheets"; the surface temperature of the
+//!   column, without the ice sheets' surface inversion, which lowers only
+//!   the reported 2 m air, here as for the vapour's saturation): on the
+//!   ocean the annual mean, since the mixed layer
 //!   stores the season's heat; on land the month's, since its heat
 //!   capacity is the air column's, which forgets its start within weeks
 //!   ([`super::energy_balance`], ticket M4-51).
@@ -2451,9 +2456,11 @@ fn nonlinear_sweep(matrix: &SparseMatrix, rows: &SubstepRows, x: &mut [f64]) {
 /// The monthly moisture of the planet `params` on `grid`: the surface
 /// `heights_m` (m, one per cell, on the datum of `sea_level_m`),
 /// [`MoistureParams::for_planet`], the surface winds of `circulation`
-/// (ticket M4-03) and the surface temperatures of `temperature` (the
-/// periodic state of the sea surface with currents, ticket M4-05, or of
-/// the energy balance, ticket M4-02), each cell's evaporation limited by
+/// (ticket M4-03) and the surface temperatures of the column of
+/// `temperature` (its sea-level temperatures less `Γ z`, without the ice
+/// sheets' surface inversion, ticket M4-62; the periodic state of the sea
+/// surface with currents, ticket M4-05, or of the energy balance, ticket
+/// M4-02), each cell's evaporation limited by
 /// the sunlight it absorbs at those temperatures under the albedo of the
 /// coupled state's energy balance, the Climate stage's
 /// ([`evaporation_energy_w_m2`], [`MoistureModel::month_limited`]; ticket
@@ -2512,15 +2519,49 @@ pub fn monthly_moisture_with(
     );
     let energy =
         evaporation_energy_with(params, balance, grid, heights_m, sea_level_m, temperature);
+    let surface_k = column_surface_k(balance, heights_m, sea_level_m, temperature);
     let months: [MoistureMonth; MONTHS] = core::array::from_fn(|k| {
         model.month_limited(
             &circulation.wind_east_m_s[k],
             &circulation.wind_north_m_s[k],
-            &temperature.surface_k[k],
+            &surface_k[k],
             &energy[k],
         )
     });
     model.periodic_state(&months)
+}
+
+/// The monthly surface temperature of the column (K) of each cell of
+/// `temperature`: its sea-level temperature less `Γ z` of the energy
+/// balance's parameters `balance`, with `z` the height of land above
+/// `sea_level_m` (0 at sea), as
+/// [`super::energy_balance::EnergyBalance::surface_temperature_k`] gives
+/// it, bit for bit. It is `temperature`'s surface temperature but
+/// for the surface inversion of the ice sheets, which lowers only the
+/// reported 2 m air below the column (ticket M4-62;
+/// [`super::energy_balance`], "Ice sheets"): the moisture's vapour, snow
+/// and ice sheets are the column's.
+fn column_surface_k(
+    balance: &EnergyBalanceParams,
+    heights_m: &[f64],
+    sea_level_m: f64,
+    temperature: &Temperature,
+) -> [Vec<f64>; MONTHS] {
+    let lapse = balance.lapse_rate_k_m;
+    core::array::from_fn(|k| {
+        temperature.sea_level_k[k]
+            .iter()
+            .zip(heights_m)
+            .map(|(&t, &h)| {
+                let z = if h <= sea_level_m {
+                    0.0
+                } else {
+                    h - sea_level_m
+                };
+                t - lapse * z
+            })
+            .collect()
+    })
 }
 
 /// The energy `G` (W/m²) that limits the evaporation of each cell of
@@ -2532,8 +2573,14 @@ pub fn monthly_moisture_with(
 /// [`EnergyBalanceParams::for_planet`], then the same, before ticket M4-61)
 /// at the month's insolation-weighted cosine of the zenith angle
 /// ([`monthly_zenith_cosine`]) and the month's mean surface temperature of
-/// `temperature`; on the ocean (a height `heights_m` at most `sea_level_m`)
-/// the mean of the twelve months in month order, on land the month's.
+/// the column of `temperature` (its sea-level temperature less `Γ z`, as
+/// the energy balance takes it: without the ice sheets' surface inversion,
+/// ticket M4-62), with the albedo of an ice sheet under snow
+/// ([`EnergyBalanceParams::albedo_with_ice_sheet`]; ticket M4-62) where its
+/// warmest month's surface temperature leaves the cell under snow the whole
+/// year ([`EnergyBalanceParams::ice_sheet_share`]); on the ocean (a height
+/// `heights_m` at most `sea_level_m`) the mean of the twelve months in month
+/// order, on land the month's.
 ///
 /// # Panics
 ///
@@ -2573,25 +2620,39 @@ pub fn evaporation_energy_with(
 ) -> [Vec<f64>; MONTHS] {
     let n = grid.len();
     assert!(
-        heights_m.len() == n && temperature.surface_k.iter().all(|t| t.len() == n),
+        heights_m.len() == n
+            && temperature.surface_k.iter().all(|t| t.len() == n)
+            && temperature.sea_level_k.iter().all(|t| t.len() == n),
         "the energy of the evaporation needs one height and one temperature per cell"
     );
+    // The column's surface, the one this function reads (ticket M4-62).
+    let surface = column_surface_k(balance, heights_m, sea_level_m, temperature);
     assert!(
-        temperature
-            .surface_k
-            .iter()
-            .flatten()
-            .all(|&t| t > 0.0 && t.is_finite()),
+        surface.iter().flatten().all(|&t| t > 0.0 && t.is_finite()),
         "the energy of the evaporation needs positive finite temperatures"
     );
     let p = balance;
     let insolation = monthly_insolation(params, grid);
     let zenith = monthly_zenith_cosine(params, grid);
     let ocean: Vec<bool> = heights_m.iter().map(|&h| h <= sea_level_m).collect();
+    // The ice sheets of the year (ticket M4-62): the share of each cell from
+    // its warmest monthly surface temperature, none at sea.
+    let ice_sheet: Vec<f64> = (0..n)
+        .map(|i| {
+            let mut warmest = surface[0][i];
+            for month in &surface[1..] {
+                if month[i] > warmest {
+                    warmest = month[i];
+                }
+            }
+            p.ice_sheet_share(ocean[i], warmest)
+        })
+        .collect();
     let mut energy: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
         (0..n)
             .map(|i| {
-                let albedo = p.albedo(ocean[i], zenith[k][i], temperature.surface_k[k][i]);
+                let albedo =
+                    p.albedo_with_ice_sheet(ocean[i], zenith[k][i], surface[k][i], ice_sheet[i]);
                 insolation[k][i] * (1.0 - albedo)
             })
             .collect()

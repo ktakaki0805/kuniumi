@@ -25,6 +25,12 @@ interiors by diffusion only, without the westerlies' advection of the
 oceans' air; the winter inversion cuts the transport further under snow
 in the dark.
 
+Since M4-62 the ice sheets (land under snow the whole year) take their own
+albedo and surface inversion, which brought the Antarctic plateau within a
+few kelvin and cooled Greenland's ice sheet further: 7–14 K too cold above
+1.5 km in the annual mean, 13–19 K in January (3–4 and 6–8 K before;
+M4-62's Result), a part of the northern cold this ticket takes.
+
 In:
 - The cause on Earth's relief (the interiors' winter energy budget in the
   model against the observed) and a documented change (for example the

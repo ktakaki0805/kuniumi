@@ -209,6 +209,10 @@ fn the_parameters_scale_with_the_planet() {
         EnergyBalanceParams::EARTH_DIFFUSION_W_M2_K,
         "D",
     );
+    // The energy balance alone has no ice sheet of its own (ticket M4-62):
+    // its ice sheets take the snow's albedo and no inversion.
+    assert_same(earth.ice_sheet_albedo, earth.ice_albedo, "α_sheet");
+    assert_eq!(earth.ice_sheet_inversion_k_m.to_bits(), 0.0_f64.to_bits());
     // p c_p / g = 101,325 × 1004 / 9.80665 = 10,373,603.63 J m⁻² K⁻¹; the
     // ocean adds 1025 × 3990 × 75 = 306,731,250.
     assert_near(
@@ -500,6 +504,394 @@ fn snow_follows_the_surface_temperature() {
         1e-12,
         "ocean at 272.25 K",
     );
+}
+
+// ---------------------------------------------------------------------------
+// Ice sheets (ticket M4-62).
+
+/// The coupled state's energy balance of Earth with an ice sheet's albedo
+/// of 0.7 and an inversion of 5 K/km, and the octahedron with land at
+/// 2,000, 3,000, 500 and 1,000 m and two ocean cells, at a sea level of
+/// 0 m.
+fn ice_sheet_octahedron() -> (EnergyBalanceParams, EnergyBalance) {
+    let p = EnergyBalanceParams {
+        ice_sheet_albedo: 0.7,
+        ice_sheet_inversion_k_m: 5e-3,
+        ..crate::stages::climate::sea_surface::SeaSurfaceParams::energy_balance(
+            &PlanetParams::earth(),
+        )
+    };
+    let grid = SphereGrid::octahedron();
+    let heights = [2000.0, -10.0, 3000.0, 500.0, 1000.0, -5.0];
+    let model = EnergyBalance::new(&p, &grid, &heights, 0.0, 3.0e7, &reference_zenith(6));
+    (p, model)
+}
+
+#[test]
+fn an_ice_sheet_is_the_snow_cover_of_its_warmest_month() {
+    // Hand values: each cell's monthly sea-level temperature peaks in July
+    // (2 K a month on either side) at 270, 250, 290, 280, 275.65 and 250
+    // K. Its warmest surface is 270 − 13 = 257 K at 2,000 m (at most
+    // T_f = 263.15 K: a whole ice sheet), 290 − 19.5 = 270.5 K at 3,000 m
+    // ((273.15 − 270.5) / 10 = 0.265 of one), 280 − 3.25 = 276.75 K at
+    // 500 m (none, above T_m) and 275.65 − 6.5 = 269.15 K at 1,000 m
+    // (0.4); the ocean has none, however cold.
+    let (p, model) = ice_sheet_octahedron();
+    let warmest = [270.0, 250.0, 290.0, 280.0, 275.65, 250.0];
+    let months: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+        let away = (k as f64 - 6.0).abs();
+        warmest.iter().map(|t| t - 2.0 * away).collect()
+    });
+    let shares = model.ice_sheet_shares(&months);
+    assert_same(shares[0], 1.0, "2,000 m");
+    assert_near(shares[2], 0.265, 1e-12, "3,000 m");
+    assert_near(shares[4], 0.4, 1e-12, "1,000 m");
+    for i in [1, 3, 5] {
+        assert_eq!(shares[i].to_bits(), 0.0_f64.to_bits(), "cell {i}");
+    }
+    // The parameters' own: the land's snow ramp of the warmest surface, none
+    // at sea.
+    assert_same(p.ice_sheet_share(false, 263.15), 1.0, "at T_f");
+    assert_near(p.ice_sheet_share(false, 268.15), 0.5, 1e-12, "half way");
+    assert_eq!(
+        p.ice_sheet_share(false, 273.15).to_bits(),
+        0.0_f64.to_bits()
+    );
+    assert_eq!(p.ice_sheet_share(true, 200.0).to_bits(), 0.0_f64.to_bits());
+    // A new model has none.
+    assert!(
+        model
+            .ice_sheets()
+            .iter()
+            .all(|&s| s.to_bits() == 0.0_f64.to_bits())
+    );
+}
+
+#[test]
+fn an_ice_sheet_brightens_its_snow_only() {
+    // Hand values with α_ice = 0.55 and α_sheet = 0.7: under full snow an
+    // ice sheet takes 0.7, half of one 0.55 + 0.5 × 0.15 = 0.625, a land
+    // cell without one α_ice exactly; half covered by snow (268.15 K at its
+    // surface) a whole ice sheet takes (f_free + 0.7) / 2; snow-free, the
+    // free albedo exactly; the frozen sea α_ice exactly.
+    let (p, mut model) = ice_sheet_octahedron();
+    assert_same(p.ice_albedo, 0.55, "α_ice");
+    model.set_ice_sheets(vec![1.0, 0.0, 0.5, 0.0, 1.0, 0.0]);
+    assert_same(model.ice_sheets()[2], 0.5, "kept");
+    let mu = EnergyBalanceParams::REFERENCE_ZENITH_COSINE;
+    // Surfaces 250 K at 2,000 m, 250 K at 3,000 m, 250 K at 500 m, 268.15 K
+    // at 1,000 m; the seas at 260 and 300 K.
+    let sea = [263.0, 260.0, 269.5, 253.25, 274.65, 300.0];
+    let albedos = model.albedos(0, &sea);
+    assert_near(albedos[0], 0.7, 1e-15, "a whole ice sheet");
+    assert_near(albedos[2], 0.625, 1e-15, "half an ice sheet");
+    assert_same(albedos[3], 0.55, "no ice sheet");
+    assert_same(albedos[1], 0.55, "the frozen sea");
+    assert_same(albedos[5], p.free_albedo(true, mu), "the open sea");
+    assert_near(
+        albedos[4],
+        0.5 * (p.free_albedo(false, mu) + 0.7),
+        1e-12,
+        "half under snow",
+    );
+    let warm = [300.0; 6];
+    assert_same(
+        model.albedos(0, &warm)[0],
+        p.free_albedo(false, mu),
+        "no snow",
+    );
+    // The parameters' albedo with a share, and the sub-step's sunlight.
+    for i in 0..6 {
+        let surface = model.surface_temperature_k(&sea)[i];
+        let ocean = model.ocean()[i];
+        let share = model.ice_sheets()[i];
+        assert_same(
+            p.albedo_with_ice_sheet(ocean, mu, surface, share),
+            albedos[i],
+            "the parameters' albedo",
+        );
+        let (_, absorbed) = model.cell_sunlight(0, i, sea[i], 300.0);
+        assert_same(absorbed, 300.0 * (1.0 - albedos[i]), "the sunlight");
+    }
+    // The warm start's annual sunlight: what full snow takes, with the
+    // ice sheet's albedo.
+    let (free, lost) = model.annual_sunlight_w_m2(&every_month(vec![300.0; 6]));
+    assert_near(
+        lost[0],
+        300.0 * (0.7 - p.free_albedo(false, mu)),
+        1e-12,
+        "lost",
+    );
+    assert_near(
+        lost[3],
+        300.0 * (0.55 - p.free_albedo(false, mu)),
+        1e-12,
+        "lost without",
+    );
+    assert_near(
+        free[0],
+        300.0 * (1.0 - p.free_albedo(false, mu)),
+        1e-12,
+        "free",
+    );
+}
+
+#[test]
+fn the_step_s_sunlight_takes_the_ice_sheets_albedo() {
+    // The balance step's annual sunlight (`annual_absorbed_w_m2`) under
+    // 300 W/m² all year, every sub-step under full snow (the cells far
+    // below T_f, the seas below T_fz) and no shift: Q (1 − α) with the snow
+    // albedo of each cell's ice sheet, α_ice + s (α_sheet − α_ice) with
+    // α_ice = 0.55 and α_sheet = 0.7: 300 × 0.3 = 90 W/m² on a whole ice
+    // sheet, 300 × 0.375 = 112.5 on half of one, 300 × 0.45 = 135 without,
+    // on land and at sea.
+    let (_, mut model) = ice_sheet_octahedron();
+    model.set_ice_sheets(vec![1.0, 0.0, 0.5, 0.0, 0.0, 0.0]);
+    let cold = vec![240.0; 6];
+    let substeps = vec![cold.clone(); YEAR_SUBSTEPS];
+    let absorbed =
+        model.annual_absorbed_w_m2(&substeps, &cold, &[0.0; 6], &every_month(vec![300.0; 6]));
+    assert_near(absorbed[0], 90.0, 1e-9, "a whole ice sheet");
+    assert_near(absorbed[2], 112.5, 1e-9, "half of one");
+    for i in [1, 3, 4, 5] {
+        assert_near(absorbed[i], 135.0, 1e-9, "without one");
+    }
+}
+
+#[test]
+#[should_panic(expected = "an ice sheet needs land")]
+fn an_ice_sheet_needs_land() {
+    let (_, mut model) = ice_sheet_octahedron();
+    model.set_ice_sheets(vec![0.0, 0.5, 0.0, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+#[should_panic(expected = "a share of an ice sheet in [0, 1]")]
+fn an_ice_sheet_needs_a_share_in_the_unit_interval() {
+    let (_, mut model) = ice_sheet_octahedron();
+    model.set_ice_sheets(vec![1.5, 0.0, 0.0, 0.0, 0.0, 0.0]);
+}
+
+#[test]
+fn an_ice_sheet_s_inversion_lowers_only_its_reported_surface() {
+    // Hand values with k = 5 K/km, A = 208.25 W/m², B = 2.09 W m⁻² K⁻¹:
+    // cell 0, a whole ice sheet at 2,000 m in the dark (no sunlight, w = 1)
+    // under full snow, is 5e-3 × 2000 = 10 K below `T − Γ z`; cell 4, half
+    // an ice sheet at 1,000 m under full snow, emitting
+    // E = 208.25 + 2.09 (262 − 273.15) = 184.9465 W/m² and absorbing
+    // 92.47325 W/m² (w = 0.5), 5e-3 × 1000 × 0.5 × 0.5 = 1.25 K below; cell
+    // 2, a whole ice sheet in the sun (S ≥ E, w = 0), and cell 3, no ice
+    // sheet, keep `T − Γ z` bit for bit, as do the seas.
+    let (p, mut model) = ice_sheet_octahedron();
+    assert_same(p.olr_at_freezing_w_m2, 208.25, "A");
+    model.set_ice_sheets(vec![1.0, 0.0, 1.0, 0.0, 0.5, 0.0]);
+    let sea = [263.0, 260.0, 269.5, 253.25, 262.0, 300.0];
+    let surface = model.surface_temperature_k(&sea);
+    // The insolation that gives cell 4 its absorbed 92.47325 W/m² under
+    // the ice sheet's albedo 0.625 (full snow, half an ice sheet), and cell
+    // 2 more than its emission.
+    let insolation = [0.0, 0.0, 1000.0, 0.0, 92.47325 / 0.375, 0.0];
+    let reported = model.month_surface_temperature_k(0, &sea, &insolation);
+    assert_near(reported[0], surface[0] - 10.0, 1e-12, "dark, whole");
+    assert_near(reported[4], surface[4] - 1.25, 1e-9, "half dark, half");
+    for i in [1, 2, 3, 5] {
+        assert_same(reported[i], surface[i], "untouched");
+    }
+    // Without the inversion's strength, the surface bit for bit.
+    let mut plain = EnergyBalance::new(
+        &EnergyBalanceParams {
+            ice_sheet_inversion_k_m: 0.0,
+            ..p
+        },
+        &SphereGrid::octahedron(),
+        &[2000.0, -10.0, 3000.0, 500.0, 1000.0, -5.0],
+        0.0,
+        3.0e7,
+        &reference_zenith(6),
+    );
+    plain.set_ice_sheets(vec![1.0, 0.0, 1.0, 0.0, 0.5, 0.0]);
+    let reported = plain.month_surface_temperature_k(0, &sea, &insolation);
+    for i in 0..6 {
+        assert_same(reported[i], surface[i], "k = 0");
+    }
+}
+
+#[test]
+fn an_ice_sheet_s_inversion_is_at_most_25_k() {
+    // The inversion `min(k z, ΔT_max) s f w` with ΔT_max = 25 K (ticket
+    // M4-62, review round 1): with k = 7.5 K/km a whole ice sheet in the
+    // dark at 5,000 m is 25 K below `T − Γ z` (37.5 K without the cap), at
+    // 3,000 m 22.5 K, under it; by hand, 10,000 m with half an ice sheet
+    // half in the dark, 25 × 0.5 × 0.5 = 6.25 K, and at 2,000 m with
+    // k = 5 K/km 10 × 0.5 × 0.5 = 2.5 K, as without the cap.
+    let p = EnergyBalanceParams {
+        ice_sheet_albedo: 0.7,
+        ice_sheet_inversion_k_m: 7.5e-3,
+        ..crate::stages::climate::sea_surface::SeaSurfaceParams::energy_balance(
+            &PlanetParams::earth(),
+        )
+    };
+    assert_same(
+        EnergyBalanceParams::ICE_SHEET_INVERSION_MAX_K,
+        25.0,
+        "ΔT_max",
+    );
+    assert_same(
+        p.ice_sheet_inversion_k(5000.0, 1.0, 1.0, 0.0, 150.0),
+        25.0,
+        "capped",
+    );
+    assert_near(
+        p.ice_sheet_inversion_k(3000.0, 1.0, 1.0, 0.0, 150.0),
+        22.5,
+        1e-12,
+        "under the cap",
+    );
+    assert_near(
+        p.ice_sheet_inversion_k(10_000.0, 0.5, 1.0, 75.0, 150.0),
+        6.25,
+        1e-12,
+        "half, half",
+    );
+    let q = EnergyBalanceParams {
+        ice_sheet_inversion_k_m: 5e-3,
+        ..p
+    };
+    assert_near(
+        q.ice_sheet_inversion_k(2000.0, 0.5, 1.0, 75.0, 150.0),
+        2.5,
+        1e-12,
+        "k = 5 K/km",
+    );
+    let grid = SphereGrid::octahedron();
+    let heights = [5000.0, -10.0, 3000.0, 500.0, 1000.0, -5.0];
+    let mut model = EnergyBalance::new(&p, &grid, &heights, 0.0, 3.0e7, &reference_zenith(6));
+    model.set_ice_sheets(vec![1.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
+    let sea = [280.0, 260.0, 260.0, 260.0, 260.0, 300.0];
+    let surface = model.surface_temperature_k(&sea);
+    let reported = model.month_surface_temperature_k(0, &sea, &[0.0; 6]);
+    assert_near(reported[0], surface[0] - 25.0, 1e-12, "5,000 m");
+    assert_near(reported[2], surface[2] - 22.5, 1e-12, "3,000 m");
+}
+
+#[test]
+fn without_an_ice_sheet_the_balance_is_as_before() {
+    // A year of Earth's world of 2,000 cells: with an ice sheet's albedo
+    // and inversion but no ice sheet set, and with an ice sheet everywhere
+    // on land but its albedo the snow's and no inversion, the months and
+    // their reported surfaces are those of the model without them, bit
+    // for bit.
+    let (world, _, insolation) = earth_2k();
+    let params = PlanetParams::earth();
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let base = crate::stages::climate::sea_surface::SeaSurfaceParams::energy_balance(&params);
+    let build = |p: &EnergyBalanceParams| {
+        EnergyBalance::new(
+            p,
+            &world.grid,
+            heights,
+            world.sea_level_m,
+            params.orbital_period_s,
+            &monthly_zenith_cosine(&params, &world.grid),
+        )
+    };
+    let year = |model: &EnergyBalance| {
+        let mut t = model.warm_start(&insolation);
+        let months: Vec<(Vec<f64>, Vec<f64>)> = (0..MONTHS)
+            .map(|k| {
+                let mean = model.month(k, &mut t, &insolation[k]);
+                let surface = model.month_surface_temperature_k(k, &mean, &insolation[k]);
+                (mean, surface)
+            })
+            .collect();
+        months
+    };
+    let reference = year(&build(&EnergyBalanceParams {
+        ice_sheet_albedo: base.ice_albedo,
+        ice_sheet_inversion_k_m: 0.0,
+        ..base
+    }));
+    let unset = year(&build(&EnergyBalanceParams {
+        ice_sheet_albedo: 0.7,
+        ice_sheet_inversion_k_m: 5e-3,
+        ..base
+    }));
+    let mut everywhere = build(&EnergyBalanceParams {
+        ice_sheet_albedo: base.ice_albedo,
+        ice_sheet_inversion_k_m: 0.0,
+        ..base
+    });
+    let land: Vec<f64> = everywhere
+        .ocean()
+        .iter()
+        .map(|&o| if o { 0.0 } else { 1.0 })
+        .collect();
+    everywhere.set_ice_sheets(land);
+    let everywhere = year(&everywhere);
+    for (k, ((r, u), e)) in reference.iter().zip(&unset).zip(&everywhere).enumerate() {
+        for i in 0..r.0.len() {
+            assert_same(u.0[i], r.0[i], &format!("unset, month {k}, cell {i}"));
+            assert_same(
+                u.1[i],
+                r.1[i],
+                &format!("unset surface, month {k}, cell {i}"),
+            );
+            assert_same(e.0[i], r.0[i], &format!("everywhere, month {k}, cell {i}"));
+            assert_same(
+                e.1[i],
+                r.1[i],
+                &format!("everywhere surface, month {k}, cell {i}"),
+            );
+        }
+    }
+}
+
+#[test]
+fn energy_is_conserved_under_ice_sheets() {
+    // A year of sub-steps on Earth's world of 2,000 cells with an ice sheet
+    // on every land cell (albedo 0.7, inversion 5 K/km): the heat stored is
+    // the sunlight absorbed less the radiation emitted, to within
+    // 10⁻⁵ W/m², as without them (`energy_is_conserved_in_every_substep`);
+    // the ice sheets take more sunlight away than snow alone.
+    let (world, _, insolation) = earth_2k();
+    let params = PlanetParams::earth();
+    let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let p = EnergyBalanceParams {
+        ice_sheet_albedo: 0.7,
+        ice_sheet_inversion_k_m: 5e-3,
+        ..crate::stages::climate::sea_surface::SeaSurfaceParams::energy_balance(&params)
+    };
+    let mut model = EnergyBalance::new(
+        &p,
+        &world.grid,
+        heights,
+        world.sea_level_m,
+        params.orbital_period_s,
+        &monthly_zenith_cosine(&params, &world.grid),
+    );
+    let snow_only = model.clone();
+    let land: Vec<f64> = model
+        .ocean()
+        .iter()
+        .map(|&o| if o { 0.0 } else { 1.0 })
+        .collect();
+    model.set_ice_sheets(land);
+    let mut t = model.warm_start(&insolation);
+    let (mut worst, mut brighter) = (0.0_f64, 0);
+    for (k, month) in insolation.iter().enumerate() {
+        for _ in 0..SUBSTEPS_PER_MONTH {
+            let sheets = model.albedos(k, &t);
+            let snow = snow_only.albedos(k, &t);
+            brighter += sheets.iter().zip(&snow).filter(|(a, b)| a > b).count();
+            let budget = model.substep(k, &mut t, month);
+            assert!(budget.solve.converged() && budget.settled, "{budget:?}");
+            let imbalance = budget.storage_w_m2 - (budget.absorbed_w_m2 - budget.emitted_w_m2);
+            worst = worst.max(imbalance.abs());
+        }
+    }
+    println!("largest imbalance {worst:.2e} W/m²; {brighter} brighter cell-steps");
+    assert!(worst <= 1e-5, "{worst}");
+    assert!(brighter > 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -2722,7 +3114,7 @@ impl Seasons for Turning {
     ) {
     }
 
-    fn surface_k(&self, sea_level_k: &[f64]) -> Vec<f64> {
+    fn surface_k(&self, _month: usize, sea_level_k: &[f64], _insolation_w_m2: &[f64]) -> Vec<f64> {
         sea_level_k.to_vec()
     }
 }

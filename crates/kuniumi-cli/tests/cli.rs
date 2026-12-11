@@ -643,6 +643,11 @@ fn generate_writes_a_world_that_reads_back() {
 /// world-breaking; `temperature_annual` was 0xBE85_67AD_352E_3993) after the
 /// tests of `stages::climate` passed and the maps of `out/M4-61/world` were
 /// looked at; the 16 others are unchanged by it.
+/// And again by ticket M4-62 (the coupled state's ice sheets, their
+/// inversion capped at 25 K, and its `A` of 208.25 W/m², world-breaking; `temperature_annual` was
+/// 0x25AC_916E_5130_7058) after the tests of `stages::climate` passed
+/// and the maps of `out/M4-62/world` were looked at; the 16 others are
+/// unchanged by it.
 const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("cell_area", 0x3293_5063_C4BF_C82D),
     ("neighbor_count", 0xBCFA_B43E_DA1C_53F6),
@@ -657,36 +662,36 @@ const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("uplift_rate", 0x05E7_9013_D625_1ECB),
     ("trench", 0xA2D4_773C_1D13_3C93),
     ("surface_height", 0xDB1E_0D68_718E_F38C),
-    ("temperature_annual", 0x25AC_916E_5130_7058),
-    ("temperature_m01", 0xA2B9_0500_A7DC_2E1A),
-    ("temperature_m02", 0xE1BA_2ED3_448F_6E74),
-    ("temperature_m03", 0xE113_5A4B_C778_45A6),
-    ("temperature_m04", 0x3686_07C4_78C9_9B79),
-    ("temperature_m05", 0x8783_3770_8FF8_268D),
-    ("temperature_m06", 0x5FBD_E90B_537C_EE9B),
-    ("temperature_m07", 0x6A4E_31EA_9B96_3A3C),
-    ("temperature_m08", 0x0E1E_53F5_61A7_48FB),
-    ("temperature_m09", 0x4BDA_0AC7_A9D6_CFA9),
-    ("temperature_m10", 0x5D3E_A960_0FEB_2AC6),
-    ("temperature_m11", 0x15A8_1EFF_B2B3_B9DA),
-    ("temperature_m12", 0x0ACD_BDF0_B9B3_D5D4),
-    ("precipitation_annual", 0xAD2B_C3F2_2800_7F30),
-    ("precipitation_m01", 0x0738_E903_9F9A_A0CC),
-    ("precipitation_m02", 0x771C_EF53_766F_64AE),
-    ("precipitation_m03", 0x50AD_8FBC_D051_21E8),
-    ("precipitation_m04", 0x3684_C6AD_57AE_74B9),
-    ("precipitation_m05", 0x48DD_9B5B_17AE_64BB),
-    ("precipitation_m06", 0x0DA9_ED9D_2A77_FD29),
-    ("precipitation_m07", 0x1177_BAB7_4905_0BC2),
-    ("precipitation_m08", 0xA4CF_C7FE_48AA_E734),
-    ("precipitation_m09", 0x58D6_D677_E291_E421),
-    ("precipitation_m10", 0xC1FF_7C35_1923_42DC),
-    ("precipitation_m11", 0x8A9F_2B2E_A67A_1AA9),
-    ("precipitation_m12", 0x4325_25C9_4C48_C1D6),
-    ("wind_east", 0x04D0_8449_F958_2A2D),
-    ("wind_north", 0x678F_80DF_E575_82EE),
-    ("current_east", 0x8559_9721_7051_FD94),
-    ("current_north", 0x6818_16BD_CD11_7717),
+    ("temperature_annual", 0x3E44_67B9_4B85_30DE),
+    ("temperature_m01", 0x6308_F266_F8A4_F715),
+    ("temperature_m02", 0x57D2_162B_A10A_5949),
+    ("temperature_m03", 0xC08E_479F_3B3B_FE7D),
+    ("temperature_m04", 0x01A6_FDC6_1EC4_4050),
+    ("temperature_m05", 0x78C7_7EA7_1BD9_0367),
+    ("temperature_m06", 0x3B0E_B98B_7C89_270A),
+    ("temperature_m07", 0x7994_7DFD_62C1_DA22),
+    ("temperature_m08", 0x0C20_43CC_DDD7_BB4B),
+    ("temperature_m09", 0x436D_FEB9_AC96_6460),
+    ("temperature_m10", 0xCC86_A6F6_331E_B5A7),
+    ("temperature_m11", 0x5D7C_548A_82C8_EC76),
+    ("temperature_m12", 0x052B_B0FA_033F_F476),
+    ("precipitation_annual", 0x54D6_4000_D5CF_5D4F),
+    ("precipitation_m01", 0x9D7F_2501_D1B2_7F41),
+    ("precipitation_m02", 0x8387_62E3_6373_3EED),
+    ("precipitation_m03", 0x044F_F3C0_15E9_2D25),
+    ("precipitation_m04", 0x5E76_C1B2_AB18_8D01),
+    ("precipitation_m05", 0x1F20_63F5_4228_04AD),
+    ("precipitation_m06", 0x7962_1757_FB0A_39B9),
+    ("precipitation_m07", 0xC752_8992_95E0_2AB1),
+    ("precipitation_m08", 0xF1F0_FC0F_149C_D4AE),
+    ("precipitation_m09", 0x36E2_8BA2_A8E9_57E2),
+    ("precipitation_m10", 0x5CEC_D6DE_660A_5C58),
+    ("precipitation_m11", 0x09AC_55D7_A0FA_4971),
+    ("precipitation_m12", 0x50B2_E911_B539_40FF),
+    ("wind_east", 0x49FA_CF69_8C0B_7DEE),
+    ("wind_north", 0xF275_F69F_710F_0F82),
+    ("current_east", 0x1615_2355_2777_A530),
+    ("current_north", 0x23E1_8CA3_75BA_C4D9),
     ("drainage_area", 0x74B7_97DE_863F_9C2A),
     ("discharge", 0x714B_06C0_204A_48F6),
     ("depression_depth", 0x2128_8731_7CB9_00EB),
@@ -1077,6 +1082,14 @@ fn generate_reads_the_planet_file_and_the_command_line_overrides_cells() {
 
 #[test]
 fn generate_prints_the_warnings_of_the_stages() {
+    // Since the ice sheets and the coupled state's `A` of 208.25 W/m² of
+    // ticket M4-62 the planet this test took before (corner 112 at seed 6,
+    // below) settles. Of corners 112 to 127 at seeds 1 to 10 two coupled
+    // loops are not periodic after 100 years (five before; the ticket's
+    // scratch scan, which ran the stage's models of before too): corner 112
+    // at seeds 1 and 8. This test takes corner 112 at seed 8 again: its loop
+    // changes by 1.09 K in its 100th year, while its energy balance (4
+    // years) and its moisture (4) settle.
     // Since the values tuned on Earth's relief are the defaults of the
     // coupled state's energy balance, `γ` and the moisture (ticket M4-61),
     // the planet this test took before (corner 112 at seed 8, below)
@@ -1253,7 +1266,7 @@ fn generate_prints_the_warnings_of_the_stages() {
     let out = dir.to_str().expect("UTF-8 path");
     let planet = planet.to_str().expect("UTF-8 path");
     let o = kuniumi(&[
-        "generate", "--seed", "6", "--cells", "1000", "--planet", planet, "--out", out,
+        "generate", "--seed", "8", "--cells", "1000", "--planet", planet, "--out", out,
     ]);
     assert_eq!(o.status.code(), Some(2), "{o:?}");
     // The progress lines, then the warning, then the missing stage.
@@ -1307,7 +1320,7 @@ fn generate_prints_the_warnings_of_the_stages() {
     let o = kuniumi(&[
         "generate",
         "--seed",
-        "6",
+        "8",
         "--cells",
         "1000",
         "--planet",
@@ -1564,10 +1577,13 @@ fn calibrate_writes_the_report_and_its_images() {
             }
         }
     }
-    assert_eq!(
-        text.lines().filter(|l| l.starts_with("zonal = ")).count(),
-        36
-    );
+    for key in ["zonal = ", "zonal_january = ", "zonal_july = "] {
+        assert_eq!(
+            text.lines().filter(|l| l.starts_with(key)).count(),
+            36,
+            "{key}"
+        );
+    }
     let maps = [
         "relief.png",
         "temperature_annual_model.png",

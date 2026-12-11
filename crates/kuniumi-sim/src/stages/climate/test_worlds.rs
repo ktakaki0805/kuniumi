@@ -170,7 +170,7 @@ pub(crate) fn sea_model_of(
 ) -> SeaSurfaceModel {
     let circulation = monthly_circulation(params, grid, temperature);
     let currents = ocean_currents(params, grid, heights, sea_level, &circulation, temperature);
-    let balance = EnergyBalance::new(
+    let mut balance = EnergyBalance::new(
         balance,
         grid,
         heights,
@@ -178,6 +178,9 @@ pub(crate) fn sea_model_of(
         params.orbital_period_s,
         &monthly_zenith_cosine(params, grid),
     );
+    // The ice sheets of `temperature`, as the sea surface alone and the
+    // coupled loop's first year take them (ticket M4-62).
+    balance.set_ice_sheets(balance.ice_sheet_shares(&temperature.sea_level_k));
     let ocean_params = OceanParams::for_planet(params);
     let stress = monthly_wind_stress(&ocean_params, &circulation, &temperature.sea_level_k);
     let waters = standalone_waters_k(sea, balance.ocean(), &temperature.sea_level_k);
@@ -242,7 +245,7 @@ pub(crate) fn sea_model_deep(
 ) -> SeaSurfaceModel {
     let circulation = monthly_circulation(params, grid, temperature);
     let currents = ocean_currents(params, grid, heights, sea_level, &circulation, temperature);
-    let balance = EnergyBalance::new(
+    let mut balance = EnergyBalance::new(
         &SeaSurfaceParams::energy_balance(params),
         grid,
         heights,
@@ -250,6 +253,7 @@ pub(crate) fn sea_model_deep(
         params.orbital_period_s,
         &monthly_zenith_cosine(params, grid),
     );
+    balance.set_ice_sheets(balance.ice_sheet_shares(&temperature.sea_level_k));
     let ocean_params = OceanParams::for_planet(params);
     let stress = monthly_wind_stress(&ocean_params, &circulation, &temperature.sea_level_k);
     SeaSurfaceModel::from_stress_with_deep_water(
@@ -276,7 +280,7 @@ pub(crate) fn sea_model_waters(
 ) -> SeaSurfaceModel {
     let circulation = monthly_circulation(params, grid, temperature);
     let currents = ocean_currents(params, grid, heights, sea_level, &circulation, temperature);
-    let balance = EnergyBalance::new(
+    let mut balance = EnergyBalance::new(
         &SeaSurfaceParams::energy_balance(params),
         grid,
         heights,
@@ -284,6 +288,7 @@ pub(crate) fn sea_model_waters(
         params.orbital_period_s,
         &monthly_zenith_cosine(params, grid),
     );
+    balance.set_ice_sheets(balance.ice_sheet_shares(&temperature.sea_level_k));
     let ocean_params = OceanParams::for_planet(params);
     let stress = monthly_wind_stress(&ocean_params, &circulation, &temperature.sea_level_k);
     SeaSurfaceModel::from_stress_with_waters(
@@ -646,7 +651,7 @@ pub(crate) fn coupled_heat_convergence(
     let params = PlanetParams::earth();
     let grid = &run.world.grid;
     let heights = &run.world.field(SURFACE_HEIGHT).expect("heights").values;
-    let balance = EnergyBalance::new(
+    let mut balance = EnergyBalance::new(
         &SeaSurfaceParams::energy_balance(&params),
         grid,
         heights,
@@ -654,6 +659,8 @@ pub(crate) fn coupled_heat_convergence(
         params.orbital_period_s,
         &monthly_zenith_cosine(&params, grid),
     );
+    // The ice sheets of the state's monthly means (ticket M4-62).
+    balance.set_ice_sheets(balance.ice_sheet_shares(&coupled.sea_surface.temperature.sea_level_k));
     let deep = coupled.deep_water_k;
     let thermocline_water = if sea.thermocline {
         let warmest =

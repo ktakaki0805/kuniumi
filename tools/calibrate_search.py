@@ -23,8 +23,10 @@ The search:
    ratio at most 1 are set back together, in the order of their objectives,
    each kept only if the combination stays within both.
 
-A search may start from another's result (`--start` its best.json, with
-`--step-scale` for smaller first steps), and `--margin` (below 1) adds to
+A search may tune only some of the configuration's parameters (`--keys`,
+ticket M4-62: the others are not set and keep the model's defaults), start
+from another's result (`--start` its best.json, with `--step-scale` for
+smaller first steps), and `--margin` (below 1) adds to
 the objective 100 times the squared excess of each ratio over it, so that a
 search on 10,000 cells leaves room for the scores on 40,000 cells, which
 differ by a few hundredths of a ratio. The configuration's start values are
@@ -259,9 +261,20 @@ def main():
                    help="penalise every ratio above this (below 1, so that a "
                    "search on 10,000 cells leaves room for 40,000)")
     a.add_argument("--score", help="print the ratios of this report and stop")
+    a.add_argument("--keys", help="tune only these parameters of the "
+                   "configuration (comma-separated keys); the others are not "
+                   "set and keep the model's defaults")
     args = a.parse_args()
     with open(args.config, encoding="utf-8") as f:
         config = json.load(f)
+    if args.keys:
+        wanted = args.keys.split(",")
+        known = [p["key"] for p in config["parameters"]]
+        unknown = [k for k in wanted if k not in known]
+        if unknown:
+            print("unknown keys: %s" % ", ".join(unknown), file=sys.stderr)
+            return 2
+        config["parameters"] = [p for p in config["parameters"] if p["key"] in wanted]
     if args.margin is not None:
         for t in config["thresholds"]:
             t["margin"] = args.margin

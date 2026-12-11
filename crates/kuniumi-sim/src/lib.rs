@@ -807,6 +807,25 @@ mod tests {
     /// its last year) and at seed 3 with e = 0.6 (1.07 K), newly; every
     /// value finite (`out/M4-61/scan-*.tsv`). The owner accepted the newly
     /// unsettled loops (follow-up M4-67).
+    ///
+    /// The ice sheets of the coupled state and its `A` of 208.25 W/m²
+    /// (ticket M4-62) keep every list empty: the bounds tests at seed 3 in
+    /// release and debug builds, and a scratch scan of the stage's models of
+    /// the 135 planets at seeds 1 to 3 in which every energy balance and
+    /// every moisture settles, every value finite, and every coupled loop
+    /// but corner 112's at seed 1, as before (0.37 K in its 100th year;
+    /// 0.69 K before), the coupled loops in 1,434, 1,348 and 1,269 years
+    /// summed (1,431, 1,310 and 1,266), Earth's in 14, 15 and 13 (14, 14
+    /// and 14). The search's `A` of 208.5 W/m² left corner 112 at seed 3 and
+    /// corner 114 at seed 2 unsettled too, and 208.75 corner 114 at seed 1.
+    /// Of corners 112–127 at seeds 1 to 10 two loops are not periodic after
+    /// 100 years (five before): corner 112 at seeds 1 and 8; off the box 18
+    /// of the 864 planets of ticket M4-38's scan, as before, corner 16 at
+    /// obliquity 0° and e = 0.0167 at seeds 5 and 8 newly (7.6 and 13.2 K
+    /// in their last year; the ice sheets of its poles at seed 5, the `A`
+    /// too at seed 8) and corner 16 at 0° at seed 3 with e = 0.6 and corner
+    /// 48 at 0° at seed 1 with e = 0.0167 newly settled; every value finite
+    /// (`out/M4-62/scan-*.tsv`; follow-up M4-67).
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

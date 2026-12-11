@@ -185,6 +185,7 @@ parallel with later milestones.
 | [M4-60](M4-60-earth-tuned-climate.md) | Climate calibrated on Earth's topography | M4-08 |
 | [M4-61](M4-61-earth-tuned-climate-default.md) | The Earth-tuned climate as the default | M4-60 |
 | [M4-62](M4-62-antarctic-plateau.md) | The cold of the Antarctic plateau | M4-61 |
+| [M4-68](M4-68-observed-toa-budget.md) | The observed top-of-atmosphere budget in the Earth calibration | M4-62 |
 | [M4-63](M4-63-continental-winter.md) | The winter of the northern continents | M4-61 |
 | [M4-64](M4-64-rain-bands.md) | The equatorial rain band and the rain of the storm tracks | M4-61 |
 | [M4-65](M4-65-asian-monsoon.md) | The Asian monsoon | M4-61 |

@@ -216,6 +216,68 @@
 //!   fitted again, the sea's ramp alone made the cap swing by 29.1 K, by
 //!   25.7 K after; the shares cut the transport only where the inversion
 //!   is, and keep their effect.
+//! - **Ice sheets** (ticket M4-62). Land that keeps its snow the whole
+//!   year is an ice sheet: a cell's share `s` of one is the snow cover of
+//!   its warmest monthly-mean surface temperature of the year,
+//!   `s = f(max_k T_s,k)` ([`EnergyBalanceParams::ice_sheet_share`]), 1
+//!   where even the warmest month stays at or below `T_f`, NCC81's edge of
+//!   permanent ice, 0 where it reaches `T_m`, and none at sea. Two things
+//!   set it apart from the seasonal snow and the sea ice that `α_ice`
+//!   stands for, the zonal albedo of snow and ice with their clouds. Its
+//!   albedo under snow is `α_ice + s (α_sheet − α_ice)`
+//!   ([`EnergyBalanceParams::snow_albedo`]): the dry snow of a high plateau
+//!   under a thin, dry and mostly clear atmosphere is brighter at the top
+//!   of the atmosphere (about 0.64–0.72 over the East Antarctic plateau at
+//!   solar zenith angles of 55–85°, modelled and from CERES;
+//!   [`super::sea_surface::SeaSurfaceParams::EARTH_ICE_SHEET_ALBEDO`]). And
+//!   in the dark its surface lies below the column's air by the inversion
+//!   `min(k z, ΔT_max) s f w`
+//!   ([`EnergyBalanceParams::ice_sheet_inversion_k`]), with `z`
+//!   its height above the sea, `f` its snow cover and `w` the dark share of
+//!   "The winter inversion" above: the winter inversion over the Antarctic
+//!   ice sheet exceeds 20 K on the plateau and weakens towards the coast,
+//!   down whose slopes the cold air drains (J. Phillpot & J. W. Zillman
+//!   1970, "The surface temperature inversion over the Antarctic
+//!   continent", J. Geophys. Res. 75, 4161–4169), above 25 K in the
+//!   interior (W. M. Connolley 1996, "The Antarctic temperature
+//!   inversion", Int. J. Climatol. 16, 1333–1342), which bounds it at
+//!   `ΔT_max` = 25 K ([`EnergyBalanceParams::ICE_SHEET_INVERSION_MAX_K`]; the
+//!   owner's choice in the ticket's review: on the 13.6 km mountains of a
+//!   cold planet of the bounds tests `k z` alone left a surface of 24 K at
+//!   4.5 K/km and none above 0 K at 6.5 K/km, 60 K with the cap; on
+//!   Earth's relief of 40,000 cells the largest inversion is about 18 K, in
+//!   Antarctica, and the largest `k z` of land with an ice sheet 24.5 K, on
+//!   a cell of the Karakoram with a share of 0.28, under the cap, which the
+//!   Himalaya's higher cells of finer grids would reach). The inversion lowers
+//!   only the surface temperature that the model reports
+//!   ([`EnergyBalance::month_surface_temperature_k`], with the snow cover,
+//!   the absorbed sunlight and the emission of the month's means): the
+//!   column's energy, its snow and the shares take `T − Γ z`, the emission
+//!   `A + B (T − T₀)` being the column's above the inversion. The coupled
+//!   loop ([`super::coupling`]) gives its energy balance each year the
+//!   shares of the year before ([`EnergyBalance::ice_sheet_shares`],
+//!   [`EnergyBalance::set_ice_sheets`]), so that its periodic state has its
+//!   own, and the sea surface alone
+//!   ([`super::sea_surface::monthly_sea_surface_temperature`]) those of its
+//!   input temperature, as the loop's first year; the energy balance alone
+//!   has none, its parameters `α_sheet = α_ice` and `k = 0`
+//!   ([`EnergyBalanceParams::for_planet`]). Without an ice sheet, or with
+//!   `α_sheet = α_ice` and `k = 0`, the model is that of before, bit for
+//!   bit. On Earth's relief the Antarctic plateau was 10–12 K too warm in
+//!   the annual zonal means from 77.5° S to 87.5° S (ticket M4-62, 40,000
+//!   cells): in its summer 5–7 K at every height, the sunlight absorbed
+//!   under `α_ice` (a transport cut to a third left it), and in its winter
+//!   5 K at 1 km rising to 16 K at 3.7 km, the missing surface inversion.
+//!   With the ice sheets (`α_sheet` = 0.72, `k` = 4.5 K/km, tuned on that
+//!   relief with the coupled state's `A`, 208.25 W/m²;
+//!   [`super::sea_surface`], "Calibration") the five bands from 67.5° S to
+//!   87.5° S lie within −1.0 to +3.6 K of the reanalysis in the annual mean
+//!   (+4.4 to +11.8 K before) and −3.4 to +3.1 K in July (+4.1 to +12.1 K),
+//!   the ice sheet above 1.5 km within ±2 K at every height in the annual
+//!   mean and its summer 1.5–6 K too cold; the ice shelves, which melt out
+//!   in the model's summer and so are no ice sheets, stay about 8 K too
+//!   warm, and Greenland's ice sheet, 3–4 K too cold before with the
+//!   northern land's winter, is 7–14 K too cold above 1.5 km.
 //! - **Diffusion.** `D` stands for the heat carried by the atmosphere's
 //!   eddies and by the ocean; the model with the ocean's currents
 //!   ([`super::sea_surface`], ticket M4-05) carries the ocean's share itself
@@ -1079,6 +1141,14 @@
 //!   no layer of its own under the atmosphere, and NCC81's emission
 //!   `A + B (T − T₀)`, a fit to the surface temperature, is emitted at the
 //!   surface temperature under the inversion too.
+//! - The ice sheets (ticket M4-62) are those of the climate alone: land is
+//!   one by the snow of its warmest month, without the design's mass
+//!   balance of snowfall and melt (氷床), a thickness or a height of its
+//!   own, so an ice shelf whose summer the model melts is none, and the
+//!   ice sheets of another climate come and go with its summers. Their
+//!   inversion is a fixed `k` per metre of height up to 25 K, a linear
+//!   stand-in for an inversion that the katabatic drainage of the slopes
+//!   weakens and the plateau's calm strengthens.
 //! - `D` does not depend on latitude, so the tropics are not as flat as
 //!   the Hadley cells make them (NCC81 p. 97); the ocean's heat transport
 //!   is part of `D` (the model with currents of ticket M4-05 carries it
@@ -1357,6 +1427,18 @@ pub struct EnergyBalanceParams {
     /// [`INVERSION_TRANSPORT_FACTOR`](Self::INVERSION_TRANSPORT_FACTOR)
     /// (module documentation, "The winter inversion").
     pub inversion_transport_factor: f64,
+    /// `α_sheet`, the albedo under snow of an ice sheet, land under snow
+    /// the whole year (module documentation, "Ice sheets"); `α_ice` for the
+    /// energy balance alone, which has none, and
+    /// [`SeaSurfaceParams::EARTH_ICE_SHEET_ALBEDO`](super::sea_surface::SeaSurfaceParams::EARTH_ICE_SHEET_ALBEDO)
+    /// for the coupled state's.
+    pub ice_sheet_albedo: f64,
+    /// `k`, the strength of an ice sheet's surface inversion in the dark
+    /// per metre of its height above the sea (K/m, not negative; module
+    /// documentation, "Ice sheets"): 0 for the energy balance alone and
+    /// [`SeaSurfaceParams::EARTH_ICE_SHEET_INVERSION_K_M`](super::sea_surface::SeaSurfaceParams::EARTH_ICE_SHEET_INVERSION_K_M)
+    /// for the coupled state's.
+    pub ice_sheet_inversion_k_m: f64,
 }
 
 impl EnergyBalanceParams {
@@ -1432,6 +1514,20 @@ impl EnergyBalanceParams {
     /// `Γ` (K/m): 6.5 K/km.
     pub const LAPSE_RATE_K_M: f64 = 6.5e-3;
 
+    /// `ΔT_max` (K): 25 K, the largest surface inversion of an ice sheet
+    /// (module documentation, "Ice sheets"; ticket M4-62, the owner's choice
+    /// in its review): the winter inversion over the Antarctic plateau
+    /// averages above 25 K in the interior (W. M. Connolley 1996, "The
+    /// Antarctic temperature inversion", Int. J. Climatol. 16, 1333–1342)
+    /// and generally exceeds 20 K (J. Phillpot & J. W. Zillman 1970, "The
+    /// surface temperature inversion over the Antarctic continent", J.
+    /// Geophys. Res. 75, 4161–4169). It bounds `k z` on the high mountains
+    /// of cold planets, where it would leave a surface of a few kelvins;
+    /// on Earth's relief of 40,000 cells the largest inversion is about
+    /// 18 K (Antarctica) and the largest `k z` of an ice sheet 24.5 K (the
+    /// Karakoram), under it.
+    pub const ICE_SHEET_INVERSION_MAX_K: f64 = 25.0;
+
     /// `L_ice` (J/m²): 3.79 × 10⁸, the latent heat of 1.24 m of sea ice,
     /// which over the ramp of 10 K of ticket M4-11 gave Earth's ocean the
     /// heat capacity `C_air + L_ice / 10 K` = 4.83 × 10⁷ J m⁻² K⁻¹, the
@@ -1452,7 +1548,9 @@ impl EnergyBalanceParams {
     /// column of air `p c_p / g` from its surface pressure and gravity, and
     /// `D = D⊕ (p / p⊕) (P / P⊕)²` from its surface pressure and rotation
     /// period (`Ω⊕ / Ω = P / P⊕`; module documentation, "Diffusion"). For
-    /// Earth the ratios are exactly 1.
+    /// Earth the ratios are exactly 1. Its ice sheets take the albedo of
+    /// snow and ice and no inversion (`α_sheet = α_ice`, `k = 0`; module
+    /// documentation, "Ice sheets"), as the energy balance alone has none.
     pub fn for_planet(params: &PlanetParams) -> Self {
         Self::for_planet_with(
             params,
@@ -1495,6 +1593,8 @@ impl EnergyBalanceParams {
             sea_ice_latent_heat_j_m2: Self::SEA_ICE_LATENT_HEAT_J_M2,
             sea_water_freezing_temperature_k: Self::SEA_WATER_FREEZING_TEMPERATURE_K,
             inversion_transport_factor: Self::INVERSION_TRANSPORT_FACTOR,
+            ice_sheet_albedo: Self::ICE_ALBEDO,
+            ice_sheet_inversion_k_m: 0.0,
         }
     }
 
@@ -1510,10 +1610,11 @@ impl EnergyBalanceParams {
 
     /// Whether the parameters are in range (ticket M4-60, for the Earth
     /// calibration's overrides): `A`, `Γ`'s and the temperatures finite;
-    /// `B`, the heat capacities positive; `D`, `Γ` and `L_ice` not
-    /// negative; every albedo, the ice-free ones at any mean cosine of the
-    /// zenith angle in `[0, 1]` (`α + b (μ_r − μ̄)`), within `[0, 1]`, with
-    /// `μ_r` too; `T_f` and `T_fz` below `T_m`; `g` in `(0, 1]`; and the
+    /// `B`, the heat capacities positive; `D`, `Γ`, `L_ice` and the ice
+    /// sheet's inversion `k` (ticket M4-62) not negative; every albedo, the
+    /// ice-free ones at any mean cosine of the zenith angle in `[0, 1]`
+    /// (`α + b (μ_r − μ̄)`), within `[0, 1]`, with `μ_r` too, and the ice
+    /// sheet's; `T_f` and `T_fz` below `T_m`; `g` in `(0, 1]`; and the
     /// ramp's heat capacity at most the open ocean's, as
     /// [`EnergyBalance::new`] needs. Every comparison is written so that NaN
     /// fails.
@@ -1540,6 +1641,8 @@ impl EnergyBalanceParams {
             && free(self.ocean_albedo)
             && free(self.land_albedo)
             && unit(self.ice_albedo)
+            && unit(self.ice_sheet_albedo)
+            && non_negative(self.ice_sheet_inversion_k_m)
             && finite(melting)
             && finite(self.frozen_temperature_k)
             && self.frozen_temperature_k < melting
@@ -1644,6 +1747,41 @@ impl EnergyBalanceParams {
         (1.0 - f) * self.free_albedo(ocean, zenith_cosine) + f * self.ice_albedo
     }
 
+    /// The share of an ice sheet of a cell whose warmest monthly-mean
+    /// surface temperature of the year is `T_w` (K; module documentation,
+    /// "Ice sheets"; ticket M4-62): none at sea; on land the snow cover
+    /// [`ice_fraction`](Self::ice_fraction) of `T_w`, 1 where even the
+    /// warmest month stays at or below `T_f`, 0 where it reaches `T_m`.
+    pub fn ice_sheet_share(&self, ocean: bool, warmest_surface_k: f64) -> f64 {
+        if ocean {
+            0.0
+        } else {
+            self.ice_fraction(false, warmest_surface_k)
+        }
+    }
+
+    /// The albedo under full snow or ice of a cell with the share `s` of an
+    /// ice sheet (module documentation, "Ice sheets"):
+    /// `α_ice + s (α_sheet − α_ice)`, exactly `α_ice` where `s` is 0 or the
+    /// two albedos are the same.
+    pub fn snow_albedo(&self, ice_sheet_share: f64) -> f64 {
+        self.ice_albedo + ice_sheet_share * (self.ice_sheet_albedo - self.ice_albedo)
+    }
+
+    /// [`albedo`](Self::albedo) of a cell with the share `s` of an ice
+    /// sheet: `(1 − f) α_free + f` [`snow_albedo`](Self::snow_albedo), the
+    /// same bit for bit where `s` is 0.
+    pub fn albedo_with_ice_sheet(
+        &self,
+        ocean: bool,
+        zenith_cosine: f64,
+        surface_temperature_k: f64,
+        ice_sheet_share: f64,
+    ) -> f64 {
+        let f = self.ice_fraction(ocean, surface_temperature_k);
+        (1.0 - f) * self.free_albedo(ocean, zenith_cosine) + f * self.snow_albedo(ice_sheet_share)
+    }
+
     /// The share `g_i` of the atmosphere's eddy heat transport that a cell
     /// takes (module documentation, "The winter inversion"):
     /// `1 − (1 − g) f w`, with `f` its cover of snow or ice (`cover`, in
@@ -1653,12 +1791,46 @@ impl EnergyBalanceParams {
     /// without snow or ice, or where the sun supplies the whole emission;
     /// `g` under full cover in the dark.
     pub fn inversion_factor(&self, cover: f64, absorbed_w_m2: f64, emitted_w_m2: f64) -> f64 {
-        let dark = if emitted_w_m2 > 0.0 {
+        let dark = Self::dark_share(absorbed_w_m2, emitted_w_m2);
+        1.0 - (1.0 - self.inversion_transport_factor) * cover * dark
+    }
+
+    /// `w = clamp(1 − S / E, 0, 1)`, the share of the emission `E`
+    /// (`emitted_w_m2`) that the absorbed sunlight `S` (`absorbed_w_m2`)
+    /// does not supply, 0 where `E ≤ 0` (module documentation, "The winter
+    /// inversion").
+    fn dark_share(absorbed_w_m2: f64, emitted_w_m2: f64) -> f64 {
+        if emitted_w_m2 > 0.0 {
             (1.0 - absorbed_w_m2 / emitted_w_m2).clamp(0.0, 1.0)
         } else {
             0.0
+        }
+    }
+
+    /// The surface inversion of an ice sheet (K; module documentation,
+    /// "Ice sheets"; ticket M4-62): `min(k z, ΔT_max) s f w`, with `z` the
+    /// height of land above the sea (`height_m`), `ΔT_max`
+    /// [`ICE_SHEET_INVERSION_MAX_K`](Self::ICE_SHEET_INVERSION_MAX_K), `s`
+    /// the cell's share of an ice sheet, `f` its snow cover (`cover`) and
+    /// `w` the dark share of its emission (`absorbed_w_m2` and
+    /// `emitted_w_m2`, as [`inversion_factor`](Self::inversion_factor)); 0
+    /// where any is 0.
+    pub fn ice_sheet_inversion_k(
+        &self,
+        height_m: f64,
+        ice_sheet_share: f64,
+        cover: f64,
+        absorbed_w_m2: f64,
+        emitted_w_m2: f64,
+    ) -> f64 {
+        let dark = Self::dark_share(absorbed_w_m2, emitted_w_m2);
+        let strength = self.ice_sheet_inversion_k_m * height_m;
+        let strength = if strength > Self::ICE_SHEET_INVERSION_MAX_K {
+            Self::ICE_SHEET_INVERSION_MAX_K
+        } else {
+            strength
         };
-        1.0 - (1.0 - self.inversion_transport_factor) * cover * dark
+        strength * ice_sheet_share * cover * dark
     }
 }
 
@@ -1697,7 +1869,10 @@ pub struct Temperature {
     /// index order.
     pub sea_level_k: [Vec<f64>; MONTHS],
     /// Monthly-mean surface temperature (K): the sea-level temperature
-    /// less `Γ` times the height of land above sea level.
+    /// less `Γ` times the height of land above sea level, and on the ice
+    /// sheets of the coupled state and of the sea surface alone less their
+    /// surface inversion in the dark
+    /// ([`EnergyBalance::month_surface_temperature_k`]; ticket M4-62).
     pub surface_k: [Vec<f64>; MONTHS],
     /// The years run, the last one being the year returned; or, where a run
     /// settled, extrapolated by the final extrapolation and did not settle
@@ -1742,6 +1917,14 @@ pub struct EnergyBalance {
     drift_weight: Vec<f64>,
     /// `Δt` (s).
     substep_s: f64,
+    /// The share of an ice sheet of each cell, 0 at sea (module
+    /// documentation, "Ice sheets"; ticket M4-62); none until
+    /// [`set_ice_sheets`](Self::set_ice_sheets).
+    ice_sheet: Vec<f64>,
+    /// The albedo of each cell under full snow or ice,
+    /// [`EnergyBalanceParams::snow_albedo`] of its share of an ice sheet:
+    /// `α_ice` without one.
+    snow_albedo: Vec<f64>,
 }
 
 impl EnergyBalance {
@@ -1892,6 +2075,8 @@ impl EnergyBalance {
             ice_diagonals,
             drift_weight,
             substep_s,
+            ice_sheet: vec![0.0; n],
+            snow_albedo: vec![params.ice_albedo; n],
         }
     }
 
@@ -2078,10 +2263,117 @@ impl EnergyBalance {
             .collect()
     }
 
+    /// The monthly-mean surface temperature (K) that the model reports for
+    /// month `month` (0 to 11) of the monthly-mean sea-level temperatures
+    /// `sea_level_k` under the month's insolation `insolation_w_m2` (W/m²):
+    /// `T − Γ z` ([`surface_temperature_k`](Self::surface_temperature_k)),
+    /// less on an ice sheet its surface inversion in the dark
+    /// ([`EnergyBalanceParams::ice_sheet_inversion_k`]) with the snow cover,
+    /// the absorbed sunlight and the emission of the month's means (module
+    /// documentation, "Ice sheets"; ticket M4-62). Bit for bit `T − Γ z`
+    /// without an ice sheet or without the inversion's strength `k`. The
+    /// inversion lowers only the air at the surface below the column: the
+    /// energy balance, the snow and the ice sheets take `T − Γ z`.
+    pub fn month_surface_temperature_k(
+        &self,
+        month: usize,
+        sea_level_k: &[f64],
+        insolation_w_m2: &[f64],
+    ) -> Vec<f64> {
+        assert_eq!(insolation_w_m2.len(), self.len(), "one insolation per cell");
+        let mut surface = self.surface_temperature_k(sea_level_k);
+        let p = &self.params;
+        if p.ice_sheet_inversion_k_m > 0.0 {
+            let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
+            for (i, t) in surface.iter_mut().enumerate() {
+                let share = self.ice_sheet[i];
+                if share > 0.0 {
+                    let (cover, absorbed) =
+                        self.cell_sunlight(month, i, sea_level_k[i], insolation_w_m2[i]);
+                    let emitted = a + b * (sea_level_k[i] - ZERO_CELSIUS_K);
+                    *t -= p.ice_sheet_inversion_k(
+                        self.elevation_m[i],
+                        share,
+                        cover,
+                        absorbed,
+                        emitted,
+                    );
+                }
+            }
+        }
+        surface
+    }
+
+    /// The share of an ice sheet of each cell (module documentation, "Ice
+    /// sheets"; ticket M4-62): 0 at sea, and none until
+    /// [`set_ice_sheets`](Self::set_ice_sheets).
+    pub fn ice_sheets(&self) -> &[f64] {
+        &self.ice_sheet
+    }
+
+    /// The shares of an ice sheet of the year whose monthly-mean sea-level
+    /// temperatures are `sea_level_k` (K): of each cell,
+    /// [`EnergyBalanceParams::ice_sheet_share`] of its warmest monthly-mean
+    /// surface temperature `T − Γ z` (module documentation, "Ice sheets").
+    pub fn ice_sheet_shares(&self, sea_level_k: &[Vec<f64>; MONTHS]) -> Vec<f64> {
+        let n = self.len();
+        assert!(
+            sea_level_k.iter().all(|m| m.len() == n),
+            "one temperature per cell in every month"
+        );
+        let p = &self.params;
+        let lapse = p.lapse_rate_k_m;
+        (0..n)
+            .map(|i| {
+                let mut warmest = sea_level_k[0][i];
+                for month in &sea_level_k[1..] {
+                    if month[i] > warmest {
+                        warmest = month[i];
+                    }
+                }
+                p.ice_sheet_share(self.ocean[i], warmest - lapse * self.elevation_m[i])
+            })
+            .collect()
+    }
+
+    /// Sets the share of an ice sheet of each cell, `shares` (one per cell,
+    /// in `[0, 1]`, 0 at sea), which the albedo under snow takes from then
+    /// on (module documentation, "Ice sheets"; ticket M4-62): the coupled
+    /// loop sets each year those of the year before
+    /// ([`ice_sheet_shares`](Self::ice_sheet_shares)).
+    ///
+    /// # Panics
+    ///
+    /// If `shares` does not hold one value per cell, if a share lies outside
+    /// `[0, 1]`, or if an ocean cell has a share other than 0.
+    pub fn set_ice_sheets(&mut self, shares: Vec<f64>) {
+        assert_eq!(
+            shares.len(),
+            self.len(),
+            "one share of an ice sheet per cell"
+        );
+        for (i, &share) in shares.iter().enumerate() {
+            // Written so that NaN fails.
+            assert!(
+                (0.0..=1.0).contains(&share),
+                "a share of an ice sheet in [0, 1], got {share} at cell {i}"
+            );
+            assert!(
+                !self.ocean[i] || share == 0.0,
+                "an ice sheet needs land: cell {i} is ocean, with a share of {share}"
+            );
+        }
+        let p = &self.params;
+        self.snow_albedo = shares.iter().map(|&s| p.snow_albedo(s)).collect();
+        self.ice_sheet = shares;
+    }
+
     /// The albedo of each cell in month `month` (0 to 11) at the sea-level
     /// temperatures `sea_level_k`: `(1 − f) α_free + f α_ice` with the
     /// month's ice-free albedo and the ice fraction of the surface
-    /// temperature ([`EnergyBalanceParams::albedo`]).
+    /// temperature ([`EnergyBalanceParams::albedo`]), with the albedo of
+    /// the cell's ice sheet under snow in place of `α_ice`
+    /// ([`EnergyBalanceParams::albedo_with_ice_sheet`]; ticket M4-62).
     pub fn albedos(&self, month: usize, sea_level_k: &[f64]) -> Vec<f64> {
         let surface = self.surface_temperature_k(sea_level_k);
         let p = &self.params;
@@ -2089,9 +2381,10 @@ impl EnergyBalance {
             .iter()
             .zip(&surface)
             .zip(&self.ocean)
-            .map(|((&free, &t), &ocean)| {
+            .zip(&self.snow_albedo)
+            .map(|(((&free, &t), &ocean), &snow)| {
                 let f = p.ice_fraction(ocean, t);
-                (1.0 - f) * free + f * p.ice_albedo
+                (1.0 - f) * free + f * snow
             })
             .collect()
     }
@@ -2108,12 +2401,11 @@ impl EnergyBalance {
         insolation_w_m2: &[Vec<f64>; MONTHS],
     ) -> (Vec<f64>, Vec<f64>) {
         let n = self.len();
-        let ice = self.params.ice_albedo;
         let (mut free, mut lost) = (vec![0.0; n], vec![0.0; n]);
         for (q, albedo) in insolation_w_m2.iter().zip(&self.free_albedo) {
             for i in 0..n {
                 free[i] += q[i] * (1.0 - albedo[i]);
-                lost[i] += q[i] * (ice - albedo[i]);
+                lost[i] += q[i] * (self.snow_albedo[i] - albedo[i]);
             }
         }
         let months = MONTHS as f64;
@@ -2382,7 +2674,7 @@ impl EnergyBalance {
         let p = &self.params;
         let surface = temperature_k - p.lapse_rate_k_m * self.elevation_m[i];
         let f = p.ice_fraction(self.ocean[i], surface);
-        let albedo = (1.0 - f) * self.free_albedo[month][i] + f * p.ice_albedo;
+        let albedo = (1.0 - f) * self.free_albedo[month][i] + f * self.snow_albedo[i];
         (f, insolation_w_m2 * (1.0 - albedo))
     }
 
@@ -2791,7 +3083,7 @@ impl EnergyBalance {
                     // M4-51).
                     own
                 };
-                let albedo = (1.0 - f) * free[i] + f * p.ice_albedo;
+                let albedo = (1.0 - f) * free[i] + f * self.snow_albedo[i];
                 sum[i] += insolation[i] * (1.0 - albedo);
             }
         }
@@ -3511,8 +3803,11 @@ pub(crate) trait Seasons {
         substeps: &[Vec<f64>],
         insolation_w_m2: &[Vec<f64>; MONTHS],
     );
-    /// The surface temperature of the sea-level temperatures `sea_level_k`.
-    fn surface_k(&self, sea_level_k: &[f64]) -> Vec<f64>;
+    /// The monthly-mean surface temperature that the model reports for
+    /// month `month` (0 to 11) of the monthly-mean sea-level temperatures
+    /// `sea_level_k` under the month's insolation `insolation_w_m2`
+    /// ([`EnergyBalance::month_surface_temperature_k`]).
+    fn surface_k(&self, month: usize, sea_level_k: &[f64], insolation_w_m2: &[f64]) -> Vec<f64>;
     /// The partial years of the model's frozen seas ([`run_partial_years`])
     /// after a year whose sub-steps started at `record.0` and which ended at
     /// `record.1`, on the next start `next` that its balance step and
@@ -3562,8 +3857,8 @@ impl Seasons for EnergyBalance {
         self.balance(annual, start, temperature_k, substeps, insolation_w_m2);
     }
 
-    fn surface_k(&self, sea_level_k: &[f64]) -> Vec<f64> {
-        self.surface_temperature_k(sea_level_k)
+    fn surface_k(&self, month: usize, sea_level_k: &[f64], insolation_w_m2: &[f64]) -> Vec<f64> {
+        self.month_surface_temperature_k(month, sea_level_k, insolation_w_m2)
     }
 
     fn partial_years(
@@ -3616,7 +3911,8 @@ pub(crate) fn periodic_run<S: Seasons>(
     let mut substeps = year_substeps(step);
     let mut years = 0;
     let result = |means: [Vec<f64>; MONTHS], years, change_k, converged| {
-        let surface_k = core::array::from_fn(|k| model.surface_k(&means[k]));
+        let surface_k =
+            core::array::from_fn(|k| model.surface_k(k, &means[k], &insolation_w_m2[k]));
         Temperature {
             sea_level_k: means,
             surface_k,
