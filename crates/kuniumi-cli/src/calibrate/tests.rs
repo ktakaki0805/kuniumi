@@ -513,3 +513,116 @@ fn bad_overrides_are_rejected() {
     );
     assert_eq!(models, ClimateParams::for_planet(&PlanetParams::earth()));
 }
+
+#[test]
+fn the_model_budget_is_that_of_the_energy_balance_by_hand() {
+    // Ticket M4-68. Four kinds of cell, by index modulo 4, each with set
+    // monthly sea-level temperatures; the coupled state's energy balance
+    // of Earth (`SeaSurfaceParams::energy_balance`), whose albedos, ramps
+    // and lapse rate the hand formulas take from its fields (melting
+    // point `T_m`, land's full snow `T_f`, sea water's freezing point
+    // `T_fz`; Earth 0 °C, −10 °C and −1.8 °C):
+    // 0. ocean, −1,000 m: open water at `T_m` + 10 + k K in month k
+    //    (`α_ocean + b (μ_r − μ̄)`), full sea ice 1 K below `T_fz` in
+    //    December (`α_ice`);
+    // 1. land at 2,000 m under snow all year, its surface at `T_f` − 10 − k
+    //    K: an ice sheet of share 1 (`α_sheet`);
+    // 2. land at 1,000 m whose warmest month, July, is midway between
+    //    `T_f` and `T_m`: a share of 0.5, full snow at `T_f` in the other
+    //    months (`α_ice + 0.5 (α_sheet − α_ice)`), half snow in July;
+    // 3. land at 500 m at `T_m` + 10 K in the even months and midway in the
+    //    odd ones: no ice sheet, ice-free (`α_land + b (μ_r − μ̄)`) or half
+    //    snow (`0.5 α_free + 0.5 α_ice`).
+    // The outgoing longwave radiation `A + B (T − T₀)` of the sea-level
+    // temperature, `T₀` = 273.15 K.
+    use kuniumi_sim::stages::climate::insolation::{monthly_insolation, monthly_zenith_cosine};
+    use kuniumi_sim::stages::climate::sea_surface::SeaSurfaceParams;
+
+    let params = PlanetParams::earth();
+    let p = SeaSurfaceParams::energy_balance(&params);
+    let grid = grid();
+    let n = grid.len();
+    let heights: Vec<f64> = (0..n)
+        .map(|i| [-1_000.0, 2_000.0, 1_000.0, 500.0][i % 4])
+        .collect();
+    let (melting, frozen) = (p.melting_temperature_k, p.frozen_temperature_k);
+    let midway = 0.5 * (melting + frozen);
+    let surface = |i: usize, k: usize| -> f64 {
+        match i % 4 {
+            0 if k == 11 => p.sea_water_freezing_temperature_k - 1.0,
+            0 => melting + 10.0 + k as f64,
+            1 => frozen - 10.0 - k as f64,
+            2 if k == 6 => midway,
+            2 => frozen,
+            _ if k % 2 == 0 => melting + 10.0,
+            _ => midway,
+        }
+    };
+    let sea_level_k: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+        (0..n)
+            .map(|i| {
+                let z = if i % 4 == 0 { 0.0 } else { heights[i] };
+                surface(i, k) + p.lapse_rate_k_m * z
+            })
+            .collect()
+    });
+    let budget = model_budget(&params, &p, &grid, &heights, &sea_level_k);
+    assert_eq!(budget.absorbed_w_m2.len(), MONTHS);
+    assert_eq!(budget.outgoing_w_m2.len(), MONTHS);
+
+    let q = monthly_insolation(&params, &grid);
+    let mu = monthly_zenith_cosine(&params, &grid);
+    let sheet = p.ice_albedo + 0.5 * (p.ice_sheet_albedo - p.ice_albedo);
+    for k in 0..MONTHS {
+        assert_eq!(budget.absorbed_w_m2[k].len(), n);
+        for i in 0..n {
+            let free =
+                |base: f64| base + p.albedo_zenith_slope * (p.reference_zenith_cosine - mu[k][i]);
+            let albedo = match i % 4 {
+                0 if k == 11 => p.ice_albedo,
+                0 => free(p.ocean_albedo),
+                1 => p.ice_sheet_albedo,
+                2 if k == 6 => 0.5 * free(p.land_albedo) + 0.5 * sheet,
+                2 => sheet,
+                _ if k % 2 == 0 => free(p.land_albedo),
+                _ => 0.5 * free(p.land_albedo) + 0.5 * p.ice_albedo,
+            };
+            let absorbed = q[k][i] * (1.0 - albedo);
+            let outgoing =
+                p.olr_at_freezing_w_m2 + p.olr_slope_w_m2_k * (sea_level_k[k][i] - 273.15);
+            let (a, o) = (budget.absorbed_w_m2[k][i], budget.outgoing_w_m2[k][i]);
+            assert!(
+                (a - absorbed).abs() < 1e-9,
+                "month {k}, cell {i}: {a} {absorbed}"
+            );
+            assert!(
+                (o - outgoing).abs() < 1e-9,
+                "month {k}, cell {i}: {o} {outgoing}"
+            );
+        }
+    }
+    // The cases are reached: sunlit cells of every kind in January and July.
+    for k in [0, 6] {
+        for kind in 0..4 {
+            assert!(
+                (0..n).any(|i| i % 4 == kind && q[k][i] > 100.0),
+                "month {k}, kind {kind}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_model_budget_needs_one_value_per_cell() {
+    let params = PlanetParams::earth();
+    let p = kuniumi_sim::stages::climate::sea_surface::SeaSurfaceParams::energy_balance(&params);
+    let grid = grid();
+    let n = grid.len();
+    let good: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![280.0; n]);
+    let short: [Vec<f64>; MONTHS] = core::array::from_fn(|k| vec![280.0; n - usize::from(k == 3)]);
+    for (heights, temperatures) in [(vec![0.0; n - 1], &good), (vec![0.0; n], &short)] {
+        let result =
+            std::panic::catch_unwind(|| model_budget(&params, &p, &grid, &heights, temperatures));
+        assert!(result.is_err());
+    }
+}

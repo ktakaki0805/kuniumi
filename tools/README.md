@@ -27,7 +27,7 @@ tools/.venv/bin/pip install -r tools/requirements.txt
 | `moisture_step_reference.py` | The periodic state of a still ocean planet whose cells never rain (each alone and linear) by the recurrence of the moisture's sub-steps and its balance step, with the years, the last change and the monthly vapour, and the factor by which a year and its step leave an error of a cell alone (mpmath), quoted in the tests and the documentation of `kuniumi_sim::stages::climate::moisture` | M4-22 |
 | `zenith_albedo_reference.py` | The insolation-weighted cosine of the zenith angle by day (quadrature over the hour angle) and by month (time integrals with Kepler's equation, the orbit of `insolation_reference.py`), the constants `b` and `μ_r` of the zenith angle law of the albedo from the moments of North & Coakley's `P₂` form on Earth's obliquity, the bands of both and the values at obliquity 90° (mpmath), quoted in the tests and the documentation of `kuniumi_sim::stages::climate::insolation` and `energy_balance` | M4-10 |
 | `font8x8_table.py` | The glyph tables of the viewer's bitmap font (`crates/kuniumi-viewer/src/font.rs`) from font8x8 (downloaded at a pinned commit, SHA-256 checked), and the hash of the whole table that its test quotes; standard library only | MV-06 |
-| `earth_data.py` | Downloads Earth's reference data (ETOPO 2022, the NCEP/NCAR Reanalysis 1 2 m air temperature and the GPCP v2.3 precipitation, D-16) into `data/earth/` (git-ignored, SHA-256 checked), converts it into the `.kraster` files of `kuniumi calibrate` and prints the observations' global and zonal means and ETOPO's land fraction from the source files (h5py, numpy) | M4-08 |
+| `earth_data.py` | Downloads Earth's reference data (ETOPO 2022, the NCEP/NCAR Reanalysis 1 2 m air temperature and top-of-atmosphere fluxes and the GPCP v2.3 precipitation, D-16) into `data/earth/` (git-ignored, SHA-256 checked), converts it into the `.kraster` files of `kuniumi calibrate` and prints the observations' global and zonal means and ETOPO's land fraction from the source files (h5py, numpy) | M4-08, M4-68 |
 | `calibrate_search.py` | Tunes the climate's parameters on Earth's relief: a pattern search over the `--set` overrides of `kuniumi calibrate`, each parameter within its range in `calibrate_search.json` (published where a source gives one, otherwise approved by the owner with the plan of M4-60 or M4-62), towards the thresholds of "broadly match" agreed with the owner (the same file), over all of them or those of `--keys`; prints the tuned values, their scores against the thresholds and the `--set` arguments; standard library only | M4-60, M4-62 |
 
 Regenerate and compare with the committed file:
@@ -91,10 +91,13 @@ cargo run --release -p kuniumi-cli -- generate --seed 1 --cells 10000 --out out/
 mise exec -- python tools/hypsometry_reference.py out/M2-06/10k
 ```
 
-Download Earth's reference data (about 480 MB, mostly ETOPO 2022; an
+Download Earth's reference data (about 483 MB, mostly ETOPO 2022; an
 interrupted download resumes), convert it (about 160 MB more; about 12 s and
 0.7 GB of memory) and run the calibration report (`kuniumi calibrate`, ticket
-M4-08; about 30 s at 10,000 cells and 2.5 minutes at 40,000):
+M4-08, with the top-of-atmosphere budget since ticket M4-68; about 30 s at
+10,000 cells and 2.5 minutes at 40,000). A data directory converted before
+ticket M4-68 lacks the budget's two files: run `download` and `convert`
+again:
 
 ```sh
 tools/.venv/bin/python tools/earth_data.py download data/earth
@@ -104,9 +107,9 @@ cargo run --release -p kuniumi-cli -- calibrate --data data/earth --out out/cali
 
 Print the observations' reference means and ETOPO's land fraction, computed
 from the source files on their own grids, and compare them with the
-`*_observed_mean_*`, `zonal` and `land_fraction_*` lines of `report.txt`
-(the zonal means take each row as constant between its edges, weighted by
-its area within the band):
+`*_observed_mean_*`, `zonal`, `budget_zonal` (the observed columns) and
+`land_fraction_*` lines of `report.txt` (the zonal means take each row as
+constant between its edges, weighted by its area within the band):
 
 ```sh
 tools/.venv/bin/python tools/earth_data.py summary data/earth

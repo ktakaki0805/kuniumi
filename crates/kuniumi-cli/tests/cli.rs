@@ -1469,8 +1469,11 @@ fn synthetic_raster(
 /// A data directory for `kuniumi calibrate` written by hand: a continent
 /// from 40° S to 60° N and 60° W to 30° E at 500 m in a sea 4,000 m deep,
 /// the temperature `300 − 40 sin²φ + (m − 5.5)` K in month `m` (0 for
-/// January) and the precipitation `2 + 2 cos²φ` mm/day. Their global means
-/// over the year: `300 − 40/3` K and `2 + 4/3` mm/day.
+/// January), the precipitation `2 + 2 cos²φ` mm/day, and at the top of the
+/// atmosphere the absorbed sunlight `340 cos²φ` and the outgoing longwave
+/// radiation `250 − 30 sin²φ + (m − 5.5)` W/m² (ticket M4-68). Their global
+/// means over the year: `300 − 40/3` K, `2 + 4/3` mm/day, `680/3` and
+/// 240 W/m².
 #[allow(clippy::disallowed_methods)] // std's sin and cos: test data only.
 fn synthetic_data(dir: &Path) {
     use std::f64::consts::PI;
@@ -1509,6 +1512,18 @@ fn synthetic_data(dir: &Path) {
             "precipitation.kraster",
             synthetic_raster("precipitation", "m/s", 36, 72, 12, |_, a, _| {
                 (2.0 + 2.0 * a.cos() * a.cos()) * mm_day
+            }),
+        ),
+        (
+            "toa_absorbed.kraster",
+            synthetic_raster("toa_absorbed", "W/m2", 46, 96, 12, |_, a, _| {
+                340.0 * a.cos() * a.cos()
+            }),
+        ),
+        (
+            "toa_outgoing.kraster",
+            synthetic_raster("toa_outgoing", "W/m2", 46, 96, 12, |m, a, _| {
+                250.0 - 30.0 * a.sin() * a.sin() + (m as f64 - 5.5)
             }),
         ),
     ];
@@ -1584,6 +1599,83 @@ fn calibrate_writes_the_report_and_its_images() {
             "{key}"
         );
     }
+    // The top-of-atmosphere budget (ticket M4-68): the observations' global
+    // means within the sampling error of 1,000 cells, their difference the
+    // transport's; the model's global annual budget closed (its transport
+    // and storage conserve heat), within the error of its monthly means.
+    let absorbed = value("absorbed_annual_all_observed_mean_w_m2");
+    assert!((absorbed - 680.0 / 3.0).abs() < 0.5, "{absorbed}");
+    let outgoing = value("outgoing_annual_all_observed_mean_w_m2");
+    assert!((outgoing - 240.0).abs() < 0.2, "{outgoing}");
+    let transport = value("transport_annual_all_observed_mean_w_m2");
+    assert!(
+        (transport - (outgoing - absorbed)).abs() < 2e-3,
+        "{transport}"
+    );
+    let oj = value("outgoing_january_all_observed_mean_w_m2");
+    assert!((oj - (outgoing - 5.5)).abs() < 2e-3, "{oj} {outgoing}");
+    let model_net =
+        value("absorbed_annual_all_model_mean_w_m2") - value("outgoing_annual_all_model_mean_w_m2");
+    assert!(model_net.abs() < 1.0, "{model_net}");
+    let model_transport = value("transport_annual_all_model_mean_w_m2");
+    assert!(
+        (model_transport + model_net).abs() < 2e-3,
+        "{model_transport}"
+    );
+    for quantity in ["absorbed", "outgoing", "transport"] {
+        for period in ["annual", "january", "july"] {
+            for domain in ["all", "land"] {
+                let key = format!("{quantity}_{period}_{domain}");
+                for part in ["rms", "largest", "model_mean", "observed_mean"] {
+                    let v = value(&format!("{key}_{part}_w_m2"));
+                    assert!(v.is_finite(), "{key} {part}");
+                }
+                report_value(&text, &format!("{key}_largest_band_deg"));
+            }
+        }
+    }
+    let mut blocks = Vec::new();
+    for key in [
+        "budget_zonal = ",
+        "budget_zonal_january = ",
+        "budget_zonal_july = ",
+    ] {
+        let lines: Vec<&str> = text.lines().filter(|l| l.starts_with(key)).collect();
+        assert_eq!(lines.len(), 36, "{key}");
+        let mut block = Vec::new();
+        for line in lines {
+            // The band and three pairs: model and observation of the
+            // absorbed, the outgoing and their difference.
+            let v: Vec<f64> = line[key.len()..]
+                .split(' ')
+                .map(|x| x.parse().unwrap())
+                .collect();
+            assert_eq!(v.len(), 7, "{line}");
+            assert!((v[5] - (v[3] - v[1])).abs() < 2e-3, "{line}");
+            assert!((v[6] - (v[4] - v[2])).abs() < 2e-3, "{line}");
+            block.push(v);
+        }
+        blocks.push(block);
+    }
+    // The observation is the second of each pair: its absorbed sunlight is
+    // the same in every month, its outgoing radiation and transport 5.5 W/m²
+    // below the year's in January and 0.5 above in July, in every band,
+    // while the model's absorbed sunlight changes with the season.
+    let (annual, january, july) = (&blocks[0], &blocks[1], &blocks[2]);
+    let mut seasonal = 0.0_f64;
+    for b in 0..36 {
+        let (a, j, l) = (&annual[b], &january[b], &july[b]);
+        assert!(
+            (j[2] - a[2]).abs() < 2e-3 && (l[2] - a[2]).abs() < 2e-3,
+            "{a:?} {j:?} {l:?}"
+        );
+        for c in [4, 6] {
+            assert!((j[c] - (a[c] - 5.5)).abs() < 2e-3, "{c}: {a:?} {j:?}");
+            assert!((l[c] - (a[c] + 0.5)).abs() < 2e-3, "{c}: {a:?} {l:?}");
+        }
+        seasonal = seasonal.max((j[1] - l[1]).abs());
+    }
+    assert!(seasonal > 100.0, "{seasonal}");
     let maps = [
         "relief.png",
         "temperature_annual_model.png",
@@ -1597,15 +1689,15 @@ fn calibrate_writes_the_report_and_its_images() {
         assert_eq!(png_size(&out.join(map)), (2048, 1024), "{map}");
         assert!(text.contains(&format!("\nimage = {map}\n")), "{map}");
     }
-    for quantity in ["temperature", "precipitation"] {
+    for quantity in ["temperature", "precipitation", "budget"] {
         for period in ["annual", "january", "july"] {
             let chart = format!("zonal_{quantity}_{period}.png");
             assert_eq!(png_size(&out.join(&chart)), (1040, 540), "{chart}");
             assert!(text.contains(&format!("\nimage = {chart}\n")), "{chart}");
         }
     }
-    // The report, the 13 images and nothing else.
-    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 14);
+    // The report, the 16 images and nothing else.
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 17);
 }
 
 #[test]
@@ -1736,5 +1828,37 @@ fn calibrate_names_a_missing_data_file() {
     assert!(err.starts_with("error:"), "{err}");
     assert!(err.contains("precipitation.kraster"), "{err}");
     assert!(err.contains("tools/earth_data.py"), "{err}");
+    assert!(!out.exists());
+
+    // The top-of-atmosphere budget's files too (ticket M4-68): missing, or
+    // not twelve months in W/m².
+    synthetic_data(&data);
+    std::fs::remove_file(data.join("toa_absorbed.kraster")).unwrap();
+    let run = || {
+        kuniumi(&[
+            "calibrate",
+            "--data",
+            data.to_str().expect("UTF-8 path"),
+            "--out",
+            out.to_str().expect("UTF-8 path"),
+            "--cells",
+            "1000",
+        ])
+    };
+    let o = run();
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let err = stderr(&o);
+    assert!(err.contains("toa_absorbed.kraster"), "{err}");
+    assert!(err.contains("tools/earth_data.py"), "{err}");
+    synthetic_data(&data);
+    let watts = synthetic_raster("toa_outgoing", "K", 46, 96, 12, |_, _, _| 240.0);
+    let mut bytes = Vec::new();
+    kuniumi_io::raster::write_raster(&mut bytes, &watts).expect("a valid raster");
+    std::fs::write(data.join("toa_outgoing.kraster"), bytes).expect("write the raster");
+    let o = run();
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    let err = stderr(&o);
+    assert!(err.contains("toa_outgoing.kraster"), "{err}");
+    assert!(err.contains("W/m2"), "{err}");
     assert!(!out.exists());
 }

@@ -1,4 +1,4 @@
-"""Earth's reference data for the calibration harness (ticket M4-08).
+"""Earth's reference data for the calibration harness (tickets M4-08, M4-68).
 
 Downloads the reference datasets of docs/decisions.md (D-16) into a data
 directory (by default data/earth/, git-ignored), converts them into the
@@ -25,6 +25,11 @@ Datasets (licences and citations in D-16):
   Gaussian grid (192 x 94).
 - GPCP v2.3 monthly precipitation, long-term mean 1991-2020 (Adler et al.
   2018; NOAA PSL, no restrictions), 2.5 degrees (144 x 72).
+- NCEP/NCAR Reanalysis 1, monthly long-term means 1991-2020 of the downward
+  and upward shortwave and the upward longwave fluxes at the nominal top of
+  the atmosphere (ticket M4-68; Kalnay et al. 1996; NOAA PSL, no
+  restrictions), on the T62 Gaussian grid of the 2 m air temperature. The
+  reanalysis model's own radiation: its planet reflects too much (D-16).
 
 Conversion:
 
@@ -36,6 +41,10 @@ Conversion:
 - The climatologies: twelve layers, January first, in kelvin and in m/s of
   liquid water (mm/day / 86,400,000); rows north first; columns rotated so
   that the first is the first longitude at or east of -180 degrees.
+- The top-of-atmosphere budget, as the climatologies, in W/m2: the absorbed
+  sunlight, downward less upward shortwave, and the outgoing longwave
+  radiation, the values of the files (the polar night's downward shortwave
+  of down to -0.16 W/m2 kept).
 """
 
 import hashlib
@@ -53,9 +62,21 @@ USER_AGENT = "kuniumi-tools/0.1"
 ETOPO = "ETOPO_2022_v1_60s_N90W180_surface.nc"
 TEMPERATURE = "air.2m.mon.ltm.1991-2020.nc"
 PRECIPITATION = "precip.mon.ltm.1991-2020.nc"
+TOA_DOWN_SHORTWAVE = "dswrf.ntat.mon.ltm.1991-2020.nc"
+TOA_UP_SHORTWAVE = "uswrf.ntat.mon.ltm.1991-2020.nc"
+TOA_UP_LONGWAVE = "ulwrf.ntat.mon.ltm.1991-2020.nc"
+
+NCEP_CITATION = (
+    "Kalnay, E., et al., 1996: The NCEP/NCAR 40-Year Reanalysis Project. "
+    "Bull. Amer. Meteor. Soc., 77, 437-471. NCEP Reanalysis data provided "
+    "by the NOAA PSL, Boulder, Colorado, USA, from their website at "
+    "https://psl.noaa.gov"
+)
+NCEP_TOA_URL = "https://downloads.psl.noaa.gov/Datasets/ncep.reanalysis.derived/other_gauss/"
 
 # (file, URL, bytes, SHA-256, citation). The hashes were taken from the
-# files downloaded for ticket M4-08 (2026-12-09).
+# files downloaded for ticket M4-08 (2026-12-09), the top-of-atmosphere
+# fluxes' for ticket M4-68 (2026-12-11).
 SOURCES = [
     (
         ETOPO,
@@ -73,10 +94,7 @@ SOURCES = [
         "surface_gauss/" + TEMPERATURE,
         964084,
         "c86a3c575010ca2c9414b24022361c43be6966dcdc62c821c1918e9c44ca9be9",
-        "Kalnay, E., et al., 1996: The NCEP/NCAR 40-Year Reanalysis Project. "
-        "Bull. Amer. Meteor. Soc., 77, 437-471. NCEP Reanalysis data provided "
-        "by the NOAA PSL, Boulder, Colorado, USA, from their website at "
-        "https://psl.noaa.gov",
+        NCEP_CITATION,
     ),
     (
         PRECIPITATION,
@@ -93,6 +111,27 @@ SOURCES = [
         "NOAA PSL, Boulder, Colorado, USA, from their website at "
         "https://psl.noaa.gov",
     ),
+    (
+        TOA_DOWN_SHORTWAVE,
+        NCEP_TOA_URL + TOA_DOWN_SHORTWAVE,
+        857223,
+        "503b56398e54a7f80aeaa298c108f74efdc4acf5f1655eb2d8aa0e597402f454",
+        NCEP_CITATION,
+    ),
+    (
+        TOA_UP_SHORTWAVE,
+        NCEP_TOA_URL + TOA_UP_SHORTWAVE,
+        1054510,
+        "c10c2b4cdf077ab922c4a6c3a7c49af0643d85d93a1fa14e3e2329cff5274592",
+        NCEP_CITATION,
+    ),
+    (
+        TOA_UP_LONGWAVE,
+        NCEP_TOA_URL + TOA_UP_LONGWAVE,
+        1027591,
+        "0e53a20225bcaea5725aa37f9c546b87d941c63c32b162af7eaf0a1d38ee07e9",
+        NCEP_CITATION,
+    ),
 ]
 
 # The output files (crates/kuniumi-cli/src/calibrate.rs, DATA_FILES).
@@ -101,6 +140,8 @@ LAND_HEIGHT_FILE = "relief_land_height.kraster"
 OCEAN_HEIGHT_FILE = "relief_ocean_height.kraster"
 TEMPERATURE_FILE = "temperature.kraster"
 PRECIPITATION_FILE = "precipitation.kraster"
+TOA_ABSORBED_FILE = "toa_absorbed.kraster"
+TOA_OUTGOING_FILE = "toa_outgoing.kraster"
 
 # ETOPO's reduction: blocks of 6 x 6 pixels of 1', read 270 rows at a time
 # (a fifth of the file's chunks of 1,350 rows), with a chunk cache that
@@ -372,11 +413,55 @@ def observations(directory):
     return to_canonical(t, t_lat, t_lon), to_canonical(p / MM_DAY_PER_M_S, p_lat, p_lon)
 
 
+def toa_budget(directory):
+    """The absorbed sunlight and the outgoing longwave radiation at the top
+    of the atmosphere (W/m2), canonical, on the same grid."""
+    import numpy as np
+
+    fluxes = []
+    for name, variable in [
+        (TOA_DOWN_SHORTWAVE, "dswrf"),
+        (TOA_UP_SHORTWAVE, "uswrf"),
+        (TOA_UP_LONGWAVE, "ulwrf"),
+    ]:
+        values, lat, lon, units = read_climatology(directory / name, variable)
+        if units not in ("W/m^2", "W/m2", "W m-2"):
+            sys.exit(f"{name}: unexpected units {units!r}")
+        fluxes.append(to_canonical(values, lat, lon))
+    (down, lat, lon), (up, lat_up, lon_up), (longwave, lat_lw, lon_lw) = fluxes
+    for other_lat, other_lon in [(lat_up, lon_up), (lat_lw, lon_lw)]:
+        if not (np.array_equal(lat, other_lat) and np.array_equal(lon, other_lon)):
+            sys.exit("the top-of-atmosphere fluxes are not on the same grid")
+    return (down - up, lat, lon), (longwave, lat, lon)
+
+
 def convert(directory):
     (t, t_lat, t_lon), (p, p_lat, p_lon) = observations(directory)
     write_kraster(directory / TEMPERATURE_FILE, "temperature", "K", t_lat, t_lon, list(t))
     write_kraster(directory / PRECIPITATION_FILE, "precipitation", "m/s", p_lat, p_lon, list(p))
+    (a, a_lat, a_lon), (o, o_lat, o_lon) = toa_budget(directory)
+    write_kraster(directory / TOA_ABSORBED_FILE, "toa_absorbed", "W/m2", a_lat, a_lon, list(a))
+    write_kraster(directory / TOA_OUTGOING_FILE, "toa_outgoing", "W/m2", o_lat, o_lon, list(o))
     convert_relief(directory)
+
+
+def band_means(lats, rows):
+    """The zonal means of the 36 bands of 5 degrees, from the south, of
+    values constant along each row (`rows`, one per latitude of `lats`):
+    each row constant between its edges (midway between the centres, the
+    outer edges at the poles; for GPCP the edges of its 2.5 degree boxes),
+    its area within the band sin(min(north, top)) - sin(max(south,
+    bottom))."""
+    import numpy as np
+
+    north, south = row_edges(lats)
+    means = []
+    for band in range(BANDS):
+        lo, hi = np.deg2rad(-90.0 + 5.0 * band), np.deg2rad(-85.0 + 5.0 * band)
+        overlap = np.sin(np.minimum(north, hi)) - np.sin(np.maximum(south, lo))
+        overlap = np.where(overlap > 0.0, overlap, 0.0)
+        means.append(np.sum(overlap * rows) / np.sum(overlap))
+    return means
 
 
 def summary(directory):
@@ -407,23 +492,34 @@ def summary(directory):
             mean = np.sum(weights * rows) / np.sum(weights)
             print(f"{name}_{period}_all_observed_mean_{unit} = {k * mean:.3f}")
     # Annual zonal means by 5 degree band, from the south, of the
-    # observations themselves: each row constant between its edges (midway
-    # between the centres, the outer edges at the poles; for GPCP the edges
-    # of its 2.5 degree boxes), its area within the band
-    # sin(min(north, top)) - sin(max(south, bottom)).
-    profiles = [
-        (t_lat, t.mean(axis=(0, 2)), 1.0),
-        (p_lat, p.mean(axis=(0, 2)), MM_DAY_PER_M_S),
-    ]
+    # observations themselves (band_means).
+    temperature_bands = band_means(t_lat, t.mean(axis=(0, 2)))
+    precipitation_bands = band_means(p_lat, p.mean(axis=(0, 2)))
     for band in range(BANDS):
-        lo, hi = np.deg2rad(-90.0 + 5.0 * band), np.deg2rad(-85.0 + 5.0 * band)
-        cells = []
-        for lats, rows, k in profiles:
-            north, south = row_edges(lats)
-            overlap = np.sin(np.minimum(north, hi)) - np.sin(np.maximum(south, lo))
-            overlap = np.where(overlap > 0.0, overlap, 0.0)
-            cells.append(f"{k * np.sum(overlap * rows) / np.sum(overlap):.3f}")
-        print(f"zonal = {np.rad2deg(0.5 * (lo + hi)):.1f} {cells[0]} {cells[1]}")
+        print(
+            f"zonal = {-87.5 + 5.0 * band:.1f} {temperature_bands[band]:.3f} "
+            f"{MM_DAY_PER_M_S * precipitation_bands[band]:.3f}"
+        )
+
+    # The top-of-atmosphere budget (ticket M4-68): the global means of the
+    # absorbed sunlight, the outgoing longwave radiation and their
+    # difference (the report's `transport`), and the annual zonal means.
+    (a, a_lat, _), (o, _, _) = toa_budget(directory)
+    weights = row_weights(a_lat)
+    budget = [("absorbed", a), ("outgoing", o), ("transport", o - a)]
+    for name, values in budget:
+        zonal_rows = values.mean(axis=2)  # months x rows
+        for period, rows in [
+            ("annual", zonal_rows.mean(axis=0)),
+            ("january", zonal_rows[0]),
+            ("july", zonal_rows[6]),
+        ]:
+            mean = np.sum(weights * rows) / np.sum(weights)
+            print(f"{name}_{period}_all_observed_mean_w_m2 = {mean:.3f}")
+    bands = [band_means(a_lat, values.mean(axis=(0, 2))) for _, values in budget]
+    for band in range(BANDS):
+        cells = " ".join(f"{b[band]:.3f}" for b in bands)
+        print(f"budget_zonal = {-87.5 + 5.0 * band:.1f} {cells}")
 
 
 def main():

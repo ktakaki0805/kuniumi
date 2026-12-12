@@ -31,6 +31,11 @@ few kelvin and cooled Greenland's ice sheet further: 7–14 K too cold above
 1.5 km in the annual mean, 13–19 K in January (3–4 and 6–8 K before;
 M4-62's Result), a part of the northern cold this ticket takes.
 
+Since M4-68 `kuniumi calibrate` reports the zonal top-of-atmosphere budget
+beside the reanalysis's: poleward of 72.5° N the model emits 25–30 W/m²
+less than the reanalysis in January and absorbs 29–83 W/m² more in July
+(M4-68's Result; the polar caps' budget is M4-69).
+
 In:
 - The cause on Earth's relief (the interiors' winter energy budget in the
   model against the observed) and a documented change (for example the

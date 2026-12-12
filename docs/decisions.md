@@ -160,12 +160,24 @@ each file's SHA-256.
 | ETOPO 2022, 60″ ice-surface elevation (NetCDF) | Earth's relief | CC0-1.0 (NOAA, not subject to copyright in the US; NOAA waives the rest worldwide) | NOAA National Centers for Environmental Information (2022): ETOPO 2022 15 Arc-Second Global Relief Model, doi:10.25921/fd45-gt74 | M4-08 |
 | NCEP/NCAR Reanalysis 1, 2 m air temperature, monthly long-term mean 1991–2020 (NOAA PSL) | observed temperature | no restrictions; PSL asks for the acknowledgement "NCEP Reanalysis data provided by the NOAA PSL, Boulder, Colorado, USA, from their website at https://psl.noaa.gov" | Kalnay, E., et al. (1996): The NCEP/NCAR 40-Year Reanalysis Project, Bull. Amer. Meteor. Soc. 77, 437–471 | M4-08 |
 | GPCP v2.3 monthly precipitation, long-term mean 1991–2020 (NOAA PSL) | observed precipitation | non-proprietary, no restrictions (NCEI's use agreement of the GPCP CDR; PSL); acknowledgement "GPCP Precipitation data provided by the NOAA PSL, Boulder, Colorado, USA, from their website at https://psl.noaa.gov" | Adler, R. F., et al. (2018): The Global Precipitation Climatology Project (GPCP) Monthly Analysis (New Version 2.3) and a Review of 2017 Global Precipitation, Atmosphere 9(4), 138, doi:10.3390/atmos9040138; and Adler, R. F., et al. (2003): The Version 2 Global Precipitation Climatology Project (GPCP) Monthly Precipitation Analysis (1979–Present), J. Hydrometeor. 4, 1147–1167 (the file's own citation) | M4-08 |
+| NCEP/NCAR Reanalysis 1, downward and upward shortwave and upward longwave fluxes at the nominal top of the atmosphere, monthly long-term mean 1991–2020 (NOAA PSL) | observed top-of-atmosphere budget | as the 2 m air temperature's (no restrictions; the same acknowledgement) | Kalnay, E., et al. (1996): The NCEP/NCAR 40-Year Reanalysis Project, Bull. Amer. Meteor. Soc. 77, 437–471 | M4-68 |
 
 The Köppen–Geiger maps are recorded by M5-04, which uses them. Chosen with
 the owner in M4-08 over ERA5 (better, but its download needs a Copernicus
 account), Berkeley Earth and WorldClim (non-commercial licences), and CRU and
 GPCC (land only).
-(changed 2026-12-09: the datasets of M4-08)
+The top-of-atmosphere fluxes are the reanalysis model's own radiation and
+clouds, not an observation: their planet reflects too much (global annual
+means 1991–2020: absorbed 224.9, outgoing 237.7, net −12.9 W/m², a
+planetary albedo of 0.342, where Earth's is about 0.29 and its net under
+1 W/m²; its insolation, 341.9 W/m², exceeds the model's 340.3 by about
+1.6 W/m², about 1 W/m² of absorbed sunlight), so `kuniumi calibrate`
+reports their global means beside the model's and the comparison rests on
+the zonal shape and the outgoing longwave. Chosen with the owner in M4-62
+and M4-68 over CERES EBAF (the satellite observation, better, but its
+download needs a NASA Earthdata account).
+(changed 2026-12-09: the datasets of M4-08; 2026-12-12: the
+top-of-atmosphere fluxes of M4-68)
 
 **D-17 FFT.** Written in-house (radix-2), so results are identical on every CPU;
 external FFT crates choose different code paths per instruction set.

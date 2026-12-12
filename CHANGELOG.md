@@ -790,6 +790,26 @@ section: every change after which an existing seed produces a different world
   match" agreed with the owner, which the tuned values meet on 40,000
   cells (M4-60's Result). M4-61 makes them the defaults.
 
+- The observed top-of-atmosphere budget in the Earth calibration (M4-68).
+  `tools/earth_data.py` downloads the NCEP/NCAR Reanalysis 1 monthly
+  long-term means 1991–2020 of the downward and upward shortwave and the
+  upward longwave fluxes at the nominal top of the atmosphere (PSL; size
+  and SHA-256 checked; D-16), converts them into `toa_absorbed.kraster`
+  and `toa_outgoing.kraster` (W/m2), and `summary` prints their global
+  and annual zonal means from the source grid. `kuniumi calibrate` reports
+  the model's budget beside it (`calibrate::model_budget` in
+  `kuniumi-cli`: the coupled state's `Q (1 − α)` and `A + B (T − T₀)` at
+  its monthly means), the scores of `absorbed`, `outgoing` and `transport` (OLR − ASR)
+  for the year, January and July over all cells and land, the zonal
+  means `budget_zonal`, `budget_zonal_january` and `budget_zonal_july`,
+  and the charts `zonal_budget_{annual,january,july}.png` (16 images). The
+  reanalysis's planet reflects too much (globally it absorbs 224.9 and
+  emits 237.7 W/m², a planetary albedo of 0.342), which the report states.
+  On Earth's relief (40,000 cells) the model's budget closes within
+  0.24 W/m² globally; the Antarctic plateau absorbs within 1.2 W/m² of the
+  reanalysis at 72.5–82.5° S since M4-62 (19–25 W/m² more before) but
+  emits 13–21 W/m² more poleward of 70° S (follow-up M4-69).
+
 ### Changed
 
 - `SphereGrid::from_parts` takes the edge lengths and centre distances as
@@ -1952,6 +1972,10 @@ section: every change after which an existing seed produces a different world
   over land (4.502), the global mean +0.118 K (+0.091); Greenland's ice
   sheet 7–14 K too cold above 1.5 km (3–4 K before; follow-up M4-63), the
   observed budget a new draft (M4-68).
+- `kuniumi calibrate` reads two more files from `--data`,
+  `toa_absorbed.kraster` and `toa_outgoing.kraster` (M4-68): run
+  `tools/earth_data.py download` and `convert` again on an existing data
+  directory.
 
 ### Removed
 

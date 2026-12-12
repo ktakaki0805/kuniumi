@@ -5,12 +5,14 @@
 //! The data come from `tools/earth_data.py` (D-11, D-16), which downloads
 //! ETOPO 2022 (the 60″ ice-surface relief), the NCEP/NCAR Reanalysis 1
 //! monthly 2 m air temperature and the GPCP v2.3 monthly precipitation
-//! (both 1991–2020 climatologies) and converts them into the `.kraster`
-//! files of [`DATA_FILES`] ([`kuniumi_io::raster`]).
+//! (both 1991–2020 climatologies), and the reanalysis's fluxes at the top
+//! of the atmosphere (ticket M4-68; "The top-of-atmosphere budget", below),
+//! and converts them into the `.kraster` files of [`DATA_FILES`]
+//! ([`kuniumi_io::raster`]).
 //!
 //! # Steps
 //!
-//! 1. Read the five rasters; build the grid of the Grid stage for `--cells`
+//! 1. Read the seven rasters; build the grid of the Grid stage for `--cells`
 //!    and `--seed` (the seed only jitters the grid).
 //! 2. Earth's relief on the grid ([`earth_relief`]).
 //! 3. The climate of [`PlanetParams::earth`] on that relief with the sea
@@ -27,7 +29,10 @@
 //!    ([`kuniumi_io::raster::Raster::area_means`],
 //!    [`PRECIPITATION_SUBDIVISIONS`]), which keeps the boxes' means over the
 //!    bands that they cover (ticket M4-08, review).
-//! 5. The scores ([`score`]) and the report ([`write_report`]).
+//! 5. The top-of-atmosphere budget of the model ([`model_budget`]) and of
+//!    the observation (bilinear at each cell's centre, as the
+//!    temperature), ticket M4-68.
+//! 6. The scores ([`score`]) and the report ([`write_report`]).
 //!
 //! # Scores
 //!
@@ -54,6 +59,46 @@
 //! ocean and the air at the cell's height over land. Neither is corrected
 //! to the other (ticket M4-08, Out).
 //!
+//! # The top-of-atmosphere budget
+//!
+//! (Ticket M4-68.) The sunlight absorbed at the top of the atmosphere
+//! (`absorbed`, ASR), the outgoing longwave radiation (`outgoing`, OLR) and
+//! their difference `OLR − ASR` (`transport`), W/m², each cell and month;
+//! scored as the temperature (above), and their zonal means over all cells
+//! in the report and its charts. `OLR − ASR` is the heat that a column takes
+//! from the transport (the atmosphere's and the ocean's), with, in a month,
+//! the heat it gives up from storage; in the annual mean of a periodic
+//! state the transport's convergence alone, whose global mean is 0.
+//!
+//! - **The model** ([`model_budget`]): the coupled state's energy balance
+//!   (the climate's `sea_surface_balance`, overrides included) at its
+//!   monthly-mean temperatures, as the moisture's energy limit takes its
+//!   sunlight: `Q (1 − α)` with the month's insolation and the albedo of
+//!   the month's zenith angle, of the column's surface temperature `T − Γ z`
+//!   and of the cell's ice sheet (the energy balance's "Ice sheets"), and
+//!   Budyko's `A + B (T − T₀)` of the sea-level temperature (at sea the
+//!   sea surface's node, which absorbs and emits). The model's sub-steps
+//!   take the albedo at their start and emit at their end, while the
+//!   monthly means are trapezoidal: the monthly values and the annual
+//!   absorbed sunlight are approximations, and the annual outgoing
+//!   radiation is exact up to the periodic state's tolerance (the
+//!   trapezoidal means of a periodic year average the ends of its
+//!   sub-steps). Their measure is the global annual `ASR − OLR`, 0 for the
+//!   model's periodic state, whose transport conserves heat: on Earth's
+//!   relief +0.24 W/m² (ticket M4-68).
+//! - **The observation**: the NCEP/NCAR Reanalysis 1's monthly fluxes at
+//!   its nominal top of the atmosphere, 1991–2020 (D-16): the downward less
+//!   the upward shortwave, and the upward longwave, the values at the
+//!   points of its T62 grid, bilinear at each cell's centre. They are the
+//!   reanalysis model's own radiation and clouds, and its planet reflects
+//!   too much: globally it absorbs 224.9 and emits 237.7 W/m² (a planetary
+//!   albedo of 0.342, Earth's about 0.29; D-16), so its absorbed sunlight
+//!   is low wherever the sun shines; the comparison rests on the zonal
+//!   shape and on the outgoing longwave. Its insolation, 341.9 W/m²
+//!   globally (a solar constant of 1,367.6 W/m²), exceeds the model's
+//!   340.3 (1,361 W/m², `PlanetParams::earth`) by about 1.6 W/m², about
+//!   1 W/m² of the absorbed sunlight.
+//!
 //! Every sum runs in index order, so the scores of the same data, grid and
 //! generator version are the same on every platform; the report also holds
 //! the run time, which is not.
@@ -68,8 +113,9 @@ use kuniumi_io::chart::{self, Line, LineAxes};
 use kuniumi_io::colormap::{Colormap, Range, Rgb8};
 use kuniumi_io::raster::{Raster, read_raster};
 use kuniumi_io::{png, render};
-use kuniumi_math::units::SECONDS_PER_DAY;
-use kuniumi_sim::stages::climate::insolation::MONTHS;
+use kuniumi_math::units::{SECONDS_PER_DAY, ZERO_CELSIUS_K};
+use kuniumi_sim::stages::climate::energy_balance::EnergyBalanceParams;
+use kuniumi_sim::stages::climate::insolation::{MONTHS, monthly_insolation, monthly_zenith_cosine};
 use kuniumi_sim::stages::climate::{self, Climate, ClimateParams};
 use kuniumi_sphere::SphereGrid;
 use kuniumi_sphere::coords;
@@ -293,14 +339,24 @@ pub const TEMPERATURE_FILE: &str = "temperature.kraster";
 /// The observed monthly-mean precipitation (m/s of liquid water, January
 /// first).
 pub const PRECIPITATION_FILE: &str = "precipitation.kraster";
+/// The observed monthly-mean sunlight absorbed at the top of the
+/// atmosphere (W/m², January first; ticket M4-68).
+pub const TOA_ABSORBED_FILE: &str = "toa_absorbed.kraster";
+/// The observed monthly-mean outgoing longwave radiation at the top of the
+/// atmosphere (W/m², January first; ticket M4-68).
+pub const TOA_OUTGOING_FILE: &str = "toa_outgoing.kraster";
+/// The unit of the top-of-atmosphere fluxes' rasters.
+pub const FLUX_UNIT: &str = "W/m2";
 
 /// The files `kuniumi calibrate` reads from `--data`.
-pub const DATA_FILES: [&str; 5] = [
+pub const DATA_FILES: [&str; 7] = [
     LAND_FRACTION_FILE,
     LAND_HEIGHT_FILE,
     OCEAN_HEIGHT_FILE,
     TEMPERATURE_FILE,
     PRECIPITATION_FILE,
+    TOA_ABSORBED_FILE,
+    TOA_OUTGOING_FILE,
 ];
 
 /// The report.
@@ -312,7 +368,7 @@ pub const REPORT_FILE: &str = "report.txt";
 pub const PRECIPITATION_SUBDIVISIONS: usize = 25;
 
 /// The images, in the order they are written: the maps, then the charts.
-pub const IMAGE_FILES: [&str; 13] = [
+pub const IMAGE_FILES: [&str; 16] = [
     "relief.png",
     "temperature_annual_model.png",
     "temperature_annual_observed.png",
@@ -326,6 +382,9 @@ pub const IMAGE_FILES: [&str; 13] = [
     "zonal_precipitation_annual.png",
     "zonal_precipitation_january.png",
     "zonal_precipitation_july.png",
+    "zonal_budget_annual.png",
+    "zonal_budget_january.png",
+    "zonal_budget_july.png",
 ];
 
 /// The number of latitude bands of the scores: 36 of 5°.
@@ -372,9 +431,23 @@ pub const PRECIPITATION_AXES: LineAxes = LineAxes {
     y_step: 1.0,
 };
 
+/// The axes of the top-of-atmosphere budget's charts (ticket M4-68):
+/// latitude −90° to 90° (every 30°), 0 to 400 W/m² (every 50 W/m²).
+pub const BUDGET_AXES: LineAxes = LineAxes {
+    x_min: -90.0,
+    x_max: 90.0,
+    x_step: 30.0,
+    y_min: 0.0,
+    y_max: 400.0,
+    y_step: 50.0,
+};
+
 /// The colours of the chart lines: the model over all cells (red), the
 /// observation over all cells (black), the model over land (light red) and
-/// the observation over land (grey). The land lines are drawn first.
+/// the observation over land (grey). The land lines are drawn first. The
+/// budget's charts take them for the absorbed sunlight over all cells
+/// (model red, observation black) and the outgoing longwave radiation over
+/// all cells (model light red, observation grey), drawn first.
 pub const MODEL_COLOUR: Rgb8 = [200, 0, 0];
 /// The observation over all cells.
 pub const OBSERVED_COLOUR: Rgb8 = [0, 0, 0];
@@ -648,6 +721,103 @@ pub fn annual_mean(months: &[Vec<f64>]) -> Vec<f64> {
         .collect()
 }
 
+/// The top-of-atmosphere budget of each cell in each month (module
+/// documentation, "The top-of-atmosphere budget"; ticket M4-68).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Budget {
+    /// The sunlight absorbed (W/m²), months January first, cells in index
+    /// order.
+    pub absorbed_w_m2: Vec<Vec<f64>>,
+    /// The outgoing longwave radiation (W/m²), as `absorbed_w_m2`.
+    pub outgoing_w_m2: Vec<Vec<f64>>,
+}
+
+/// The top-of-atmosphere budget of the climate whose monthly-mean
+/// sea-level temperatures are `sea_level_k` (K; at sea the sea surface's,
+/// the coupled state's `sea_surface.temperature`), on the surface
+/// `heights_m` (m, one per cell of `grid`, on the sea level 0 m: ocean where
+/// at most 0 m) of the planet `params`, with the energy balance `balance`
+/// (the coupled state's, [`ClimateParams::sea_surface_balance`]); module
+/// documentation, "The top-of-atmosphere budget":
+///
+/// - absorbed `Q (1 − α)`, with `Q` the month's mean insolation
+///   ([`monthly_insolation`]) and `α`
+///   [`EnergyBalanceParams::albedo_with_ice_sheet`] at the month's
+///   insolation-weighted cosine of the zenith angle
+///   ([`monthly_zenith_cosine`]) and the column's surface temperature
+///   `T − Γ z` (`z` the height of land, 0 at sea), with the cell's share of
+///   an ice sheet, [`EnergyBalanceParams::ice_sheet_share`] of its warmest
+///   month's `T − Γ z`, as the coupled loop sets it at its periodic state
+///   (`EnergyBalance::ice_sheet_shares`);
+/// - outgoing `A + B (T − T₀)`, `T₀` = 273.15 K (Budyko 1969; North,
+///   Cahalan & Coakley 1981, eq. 7: the energy balance's law).
+///
+/// # Panics
+///
+/// If `heights_m` or a month of `sea_level_k` does not hold one value per
+/// cell.
+pub fn model_budget(
+    params: &PlanetParams,
+    balance: &EnergyBalanceParams,
+    grid: &SphereGrid,
+    heights_m: &[f64],
+    sea_level_k: &[Vec<f64>; MONTHS],
+) -> Budget {
+    let n = grid.len();
+    assert!(
+        heights_m.len() == n && sea_level_k.iter().all(|t| t.len() == n),
+        "the top-of-atmosphere budget needs one height and one temperature per cell"
+    );
+    let p = balance;
+    let insolation = monthly_insolation(params, grid);
+    let zenith = monthly_zenith_cosine(params, grid);
+    let ocean: Vec<bool> = heights_m.iter().map(|&h| h <= 0.0).collect();
+    // The column's surface below its sea level, `Γ z` (K), with `z` the
+    // height of land above the sea, 0 at sea, as the energy balance's.
+    let lowering_k: Vec<f64> = heights_m
+        .iter()
+        .zip(&ocean)
+        .map(|(&h, &o)| if o { 0.0 } else { p.lapse_rate_k_m * h })
+        .collect();
+    // The share of an ice sheet of each cell: that of its warmest month,
+    // as `EnergyBalance::ice_sheet_shares` takes it.
+    let shares: Vec<f64> = (0..n)
+        .map(|i| {
+            let mut warmest = sea_level_k[0][i];
+            for month in &sea_level_k[1..] {
+                if month[i] > warmest {
+                    warmest = month[i];
+                }
+            }
+            p.ice_sheet_share(ocean[i], warmest - lowering_k[i])
+        })
+        .collect();
+    let (mut absorbed_w_m2, mut outgoing_w_m2) =
+        (Vec::with_capacity(MONTHS), Vec::with_capacity(MONTHS));
+    for k in 0..MONTHS {
+        absorbed_w_m2.push(
+            (0..n)
+                .map(|i| {
+                    let surface_k = sea_level_k[k][i] - lowering_k[i];
+                    let albedo =
+                        p.albedo_with_ice_sheet(ocean[i], zenith[k][i], surface_k, shares[i]);
+                    insolation[k][i] * (1.0 - albedo)
+                })
+                .collect(),
+        );
+        outgoing_w_m2.push(
+            sea_level_k[k]
+                .iter()
+                .map(|&t| p.olr_at_freezing_w_m2 + p.olr_slope_w_m2_k * (t - ZERO_CELSIUS_K))
+                .collect(),
+        );
+    }
+    Budget {
+        absorbed_w_m2,
+        outgoing_w_m2,
+    }
+}
+
 /// A period of the scores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Period {
@@ -689,14 +859,30 @@ pub enum Quantity {
     Temperature,
     /// Precipitation, m/s, reported in mm/day.
     Precipitation,
+    /// The sunlight absorbed at the top of the atmosphere, W/m² (ticket
+    /// M4-68).
+    Absorbed,
+    /// The outgoing longwave radiation at the top of the atmosphere, W/m².
+    Outgoing,
+    /// The outgoing longwave radiation less the absorbed sunlight, W/m²:
+    /// the heat a column takes from the transport (and, in a month, from
+    /// storage).
+    Transport,
 }
 
 impl Quantity {
+    /// The quantities of the top-of-atmosphere budget, in the order of the
+    /// report.
+    pub const BUDGET: [Quantity; 3] = [Quantity::Absorbed, Quantity::Outgoing, Quantity::Transport];
+
     /// The name in keys and file names.
     pub fn name(self) -> &'static str {
         match self {
             Quantity::Temperature => "temperature",
             Quantity::Precipitation => "precipitation",
+            Quantity::Absorbed => "absorbed",
+            Quantity::Outgoing => "outgoing",
+            Quantity::Transport => "transport",
         }
     }
 
@@ -705,14 +891,18 @@ impl Quantity {
         match self {
             Quantity::Temperature => "k",
             Quantity::Precipitation => "mm_day",
+            Quantity::Absorbed | Quantity::Outgoing | Quantity::Transport => "w_m2",
         }
     }
 
     /// The factor from SI to the report's unit.
     fn factor(self) -> f64 {
         match self {
-            Quantity::Temperature => 1.0,
             Quantity::Precipitation => MM_DAY_PER_M_S,
+            Quantity::Temperature
+            | Quantity::Absorbed
+            | Quantity::Outgoing
+            | Quantity::Transport => 1.0,
         }
     }
 }
@@ -788,9 +978,13 @@ pub fn run(args: &CalibrateArgs) -> Result<(), String> {
         ocean_height,
         temperature,
         precipitation,
-    ] = <[Raster; 5]>::try_from(rasters).expect("five files");
+        toa_absorbed,
+        toa_outgoing,
+    ] = <[Raster; 7]>::try_from(rasters).expect("seven files");
     check_monthly(&temperature, TEMPERATURE_FILE, "K")?;
     check_monthly(&precipitation, PRECIPITATION_FILE, "m/s")?;
+    check_monthly(&toa_absorbed, TOA_ABSORBED_FILE, FLUX_UNIT)?;
+    check_monthly(&toa_outgoing, TOA_OUTGOING_FILE, FLUX_UNIT)?;
 
     let settings = Settings {
         cells: args.cells,
@@ -835,6 +1029,23 @@ pub fn run(args: &CalibrateArgs) -> Result<(), String> {
         climate.moisture.precipitation_m_s.to_vec(),
         precipitation_means.layers,
     );
+    let budget = model_budget(
+        &params,
+        &models.sea_surface_balance,
+        &grid,
+        &relief.heights_m,
+        &climate.sea_surface.temperature.sea_level_k,
+    );
+    let on_grid = |raster: &Raster| -> Vec<Vec<f64>> {
+        (0..MONTHS).map(|m| raster.on_grid(m, &grid)).collect()
+    };
+    let (observed_absorbed, observed_outgoing) = (on_grid(&toa_absorbed), on_grid(&toa_outgoing));
+    let transport = Pair::new(
+        difference(&budget.outgoing_w_m2, &budget.absorbed_w_m2),
+        difference(&observed_outgoing, &observed_absorbed),
+    );
+    let absorbed = Pair::new(budget.absorbed_w_m2, observed_absorbed);
+    let outgoing = Pair::new(budget.outgoing_w_m2, observed_outgoing);
     let run_time_s = start.elapsed().as_secs_f64();
 
     let out = &args.out;
@@ -847,6 +1058,9 @@ pub fn run(args: &CalibrateArgs) -> Result<(), String> {
         warnings: &warnings,
         temperature: &temperature,
         precipitation: &precipitation,
+        absorbed: &absorbed,
+        outgoing: &outgoing,
+        transport: &transport,
         overrides: &overrides,
         precipitation_fallback_cells,
         run_time_s,
@@ -855,6 +1069,14 @@ pub fn run(args: &CalibrateArgs) -> Result<(), String> {
     std::fs::write(&path, write_report(&report)).map_err(|e| format!("{}: {e}", path.display()))?;
     println!("wrote {}", path.display());
     write_images(&report)
+}
+
+/// `a − b`, month by month and cell by cell.
+fn difference(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| a.iter().zip(b).map(|(x, y)| x - y).collect())
+        .collect()
 }
 
 /// The land share of the cells' area: cells above the sea level 0 m.
@@ -879,6 +1101,9 @@ struct Report<'a> {
     warnings: &'a [String],
     temperature: &'a Pair,
     precipitation: &'a Pair,
+    absorbed: &'a Pair,
+    outgoing: &'a Pair,
+    transport: &'a Pair,
     overrides: &'a [(String, f64)],
     precipitation_fallback_cells: u32,
     run_time_s: f64,
@@ -889,6 +1114,9 @@ impl Report<'_> {
         match quantity {
             Quantity::Temperature => self.temperature,
             Quantity::Precipitation => self.precipitation,
+            Quantity::Absorbed => self.absorbed,
+            Quantity::Outgoing => self.outgoing,
+            Quantity::Transport => self.transport,
         }
     }
 
@@ -924,7 +1152,8 @@ fn write_report(report: &Report<'_>) -> String {
         "# kuniumi Earth calibration (ticket M4-08): the climate model on Earth's\n\
          # relief (ETOPO 2022), scored against observed climate (NCEP/NCAR\n\
          # Reanalysis 1 2 m air temperature and GPCP v2.3 precipitation,\n\
-         # 1991-2020 monthly climatologies; docs/decisions.md, D-16)."
+         # 1991-2020 monthly climatologies; docs/decisions.md, D-16), with the\n\
+         # top-of-atmosphere budget beside the reanalysis's (ticket M4-68)."
     );
     let _ = writeln!(t, "generator_version = {GENERATOR_VERSION}");
     let _ = writeln!(t, "cells = {}", grid.len());
@@ -1019,31 +1248,7 @@ fn write_report(report: &Report<'_>) -> String {
     let bands = report.bands();
     let all = vec![true; grid.len()];
     for quantity in [Quantity::Temperature, Quantity::Precipitation] {
-        let pair = report.pair(quantity);
-        let (k, unit) = (quantity.factor(), quantity.suffix());
-        for period in Period::ALL {
-            let (model, observed) = (pair.model(period), pair.observed(period));
-            for (domain, mask) in [("all", &all), ("land", &land)] {
-                let key = format!("{}_{}_{domain}", quantity.name(), period.name());
-                match score(grid, &bands, &model, &observed, mask) {
-                    Some(s) => {
-                        let _ = writeln!(t, "{key}_rms_{unit} = {:.3}", k * s.rms);
-                        let _ = writeln!(t, "{key}_largest_{unit} = {:.3}", k * s.largest);
-                        let _ = writeln!(
-                            t,
-                            "{key}_largest_band_deg = {:.1}",
-                            band_centre_deg(s.largest_band)
-                        );
-                        let _ = writeln!(t, "{key}_model_mean_{unit} = {:.3}", k * s.model_mean);
-                        let _ =
-                            writeln!(t, "{key}_observed_mean_{unit} = {:.3}", k * s.observed_mean);
-                    }
-                    None => {
-                        let _ = writeln!(t, "{key} = none");
-                    }
-                }
-            }
-        }
+        write_scores(&mut t, report, quantity, &bands, &all, &land);
     }
 
     let zone = |values: &[f64]| zonal_means(grid, &bands, values, &all);
@@ -1079,19 +1284,79 @@ fn write_report(report: &Report<'_>) -> String {
             zone(&report.precipitation.observed(period)),
         );
         for b in 0..BANDS {
-            let cell = |z: Option<ZonalMean>, k: f64| match z {
-                Some(z) => format!("{:.3}", k * z.mean),
-                None => "none".into(),
-            };
             let _ = writeln!(
                 t,
                 "{key} = {:.1} {} {} {} {}",
                 band_centre_deg(b),
-                cell(tm[b], 1.0),
-                cell(to[b], 1.0),
-                cell(pm[b], MM_DAY_PER_M_S),
-                cell(po[b], MM_DAY_PER_M_S)
+                zonal_cell(tm[b], 1.0),
+                zonal_cell(to[b], 1.0),
+                zonal_cell(pm[b], MM_DAY_PER_M_S),
+                zonal_cell(po[b], MM_DAY_PER_M_S)
             );
+        }
+    }
+
+    let _ = writeln!(
+        t,
+        "\n# The top-of-atmosphere budget (ticket M4-68; src/calibrate.rs, \"The\n\
+         # top-of-atmosphere budget\"), W/m2: `absorbed` the sunlight absorbed (ASR),\n\
+         # `outgoing` the outgoing longwave radiation (OLR) and `transport` their\n\
+         # difference OLR - ASR, the heat a column takes from the transport (in a\n\
+         # month with what it gives up from storage; its global annual mean is 0 in\n\
+         # a periodic state, so the model's absorbed and outgoing global means show\n\
+         # how closely its budget is diagnosed). Scores as above. The model: Q (1 -\n\
+         # albedo) and A + B (T - 273.15 K) of the coupled state's monthly means. The\n\
+         # observation: the NCEP/NCAR Reanalysis 1 at its nominal top of the\n\
+         # atmosphere (docs/decisions.md, D-16), bilinear at the cell's centre; it\n\
+         # is the reanalysis model's own radiation, whose planet reflects too much\n\
+         # (globally it absorbs about 225 and emits 238 W/m2, a planetary albedo of\n\
+         # 0.34 where Earth's is about 0.29), so its absorbed sunlight is low\n\
+         # wherever the sun shines: compare the zonal shape and the outgoing\n\
+         # longwave radiation. Its insolation, 341.9 W/m2 globally, exceeds the\n\
+         # model's 340.3 (a solar constant of 1,367.6 W/m2 against 1,361): about\n\
+         # 1 W/m2 of the absorbed sunlight."
+    );
+    for quantity in Quantity::BUDGET {
+        write_scores(&mut t, report, quantity, &bands, &all, &land);
+    }
+    for period in Period::ALL {
+        if period == Period::Annual {
+            let _ = writeln!(
+                t,
+                "\n# Annual zonal means of the budget over all cells, from the south: the\n\
+                 # band's centre (degrees); the absorbed sunlight of the model and the\n\
+                 # observation, the outgoing longwave radiation of the model and the\n\
+                 # observation, and their difference (OLR - ASR) of the model and the\n\
+                 # observation (W/m2)."
+            );
+        } else {
+            let _ = writeln!(
+                t,
+                "\n# The budget's zonal means of {}, as the annual ones above.",
+                if period == Period::January {
+                    "January"
+                } else {
+                    "July"
+                }
+            );
+        }
+        let key = match period {
+            Period::Annual => "budget_zonal".to_owned(),
+            _ => format!("budget_zonal_{}", period.name()),
+        };
+        let means: Vec<[Option<ZonalMean>; BANDS]> = Quantity::BUDGET
+            .iter()
+            .flat_map(|&q| {
+                let pair = report.pair(q);
+                [zone(&pair.model(period)), zone(&pair.observed(period))]
+            })
+            .collect();
+        for b in 0..BANDS {
+            let _ = write!(t, "{key} = {:.1}", band_centre_deg(b));
+            for m in &means {
+                let _ = write!(t, " {}", zonal_cell(m[b], 1.0));
+            }
+            t.push('\n');
         }
     }
 
@@ -1106,7 +1371,11 @@ fn write_report(report: &Report<'_>) -> String {
          # Charts: {CHART_WIDTH_PX} x {CHART_HEIGHT_PX} pixels, latitude -90 to 90 degrees\n\
          # (grid every 30); temperature {} to {} K (every {} K), precipitation {}\n\
          # to {} mm/day (every {} mm/day). Model red, observation black, over all\n\
-         # cells; model light red and observation grey over land.",
+         # cells; model light red and observation grey over land. The budget\n\
+         # (zonal_budget_*): {} to {} W/m2 (every {} W/m2), over all cells; the\n\
+         # absorbed sunlight of the model red and of the observation black, the\n\
+         # outgoing longwave radiation of the model light red and of the\n\
+         # observation grey.",
         MAP_WIDTH_PX / 2,
         TEMPERATURE_MAP_K.0,
         TEMPERATURE_MAP_K.1,
@@ -1120,11 +1389,60 @@ fn write_report(report: &Report<'_>) -> String {
         PRECIPITATION_AXES.y_min,
         PRECIPITATION_AXES.y_max,
         PRECIPITATION_AXES.y_step,
+        BUDGET_AXES.y_min,
+        BUDGET_AXES.y_max,
+        BUDGET_AXES.y_step,
     );
     for name in IMAGE_FILES {
         let _ = writeln!(t, "image = {name}");
     }
     t
+}
+
+/// The score lines of `quantity` (module documentation, "Scores"): each
+/// period over all cells (`all`) and over land (`land`).
+fn write_scores(
+    t: &mut String,
+    report: &Report<'_>,
+    quantity: Quantity,
+    bands: &[usize],
+    all: &[bool],
+    land: &[bool],
+) {
+    let grid = report.grid;
+    let pair = report.pair(quantity);
+    let (k, unit) = (quantity.factor(), quantity.suffix());
+    for period in Period::ALL {
+        let (model, observed) = (pair.model(period), pair.observed(period));
+        for (domain, mask) in [("all", all), ("land", land)] {
+            let key = format!("{}_{}_{domain}", quantity.name(), period.name());
+            match score(grid, bands, &model, &observed, mask) {
+                Some(s) => {
+                    let _ = writeln!(t, "{key}_rms_{unit} = {:.3}", k * s.rms);
+                    let _ = writeln!(t, "{key}_largest_{unit} = {:.3}", k * s.largest);
+                    let _ = writeln!(
+                        t,
+                        "{key}_largest_band_deg = {:.1}",
+                        band_centre_deg(s.largest_band)
+                    );
+                    let _ = writeln!(t, "{key}_model_mean_{unit} = {:.3}", k * s.model_mean);
+                    let _ = writeln!(t, "{key}_observed_mean_{unit} = {:.3}", k * s.observed_mean);
+                }
+                None => {
+                    let _ = writeln!(t, "{key} = none");
+                }
+            }
+        }
+    }
+}
+
+/// A zonal mean in the report: `k` times the mean to three decimals, or
+/// `none`.
+fn zonal_cell(z: Option<ZonalMean>, k: f64) -> String {
+    match z {
+        Some(z) => format!("{:.3}", k * z.mean),
+        None => "none".into(),
+    }
 }
 
 fn yes_no(b: bool) -> &'static str {
@@ -1202,32 +1520,87 @@ fn write_images(report: &Report<'_>) -> Result<(), String> {
         let pair = report.pair(quantity);
         let k = quantity.factor();
         for period in Period::ALL {
-            let mut series = Vec::new();
-            for (values, mask, colour) in [
-                (pair.model(period), &land, MODEL_LAND_COLOUR),
-                (pair.observed(period), &land, OBSERVED_LAND_COLOUR),
-                (pair.model(period), &all, MODEL_COLOUR),
-                (pair.observed(period), &all, OBSERVED_COLOUR),
-            ] {
-                let zm = zonal_means(grid, &bands, &values, mask);
-                for run in runs(&zm, k) {
-                    series.push((run, colour));
-                }
-            }
-            let lines: Vec<Line<'_>> = series
-                .iter()
-                .map(|(points, colour)| Line {
-                    points,
-                    colour: *colour,
-                })
-                .collect();
-            let pixels = chart::lines(CHART_WIDTH_PX, CHART_HEIGHT_PX, &axes, &lines);
             let name = format!("zonal_{}_{}.png", quantity.name(), period.name());
-            debug_assert!(IMAGE_FILES.contains(&name.as_str()));
-            write_png(&out.join(&name), CHART_WIDTH_PX, CHART_HEIGHT_PX, &pixels)?;
+            write_chart(
+                &out.join(&name),
+                &axes,
+                &[
+                    (
+                        zonal_means(grid, &bands, &pair.model(period), &land),
+                        k,
+                        MODEL_LAND_COLOUR,
+                    ),
+                    (
+                        zonal_means(grid, &bands, &pair.observed(period), &land),
+                        k,
+                        OBSERVED_LAND_COLOUR,
+                    ),
+                    (
+                        zonal_means(grid, &bands, &pair.model(period), &all),
+                        k,
+                        MODEL_COLOUR,
+                    ),
+                    (
+                        zonal_means(grid, &bands, &pair.observed(period), &all),
+                        k,
+                        OBSERVED_COLOUR,
+                    ),
+                ],
+            )?;
         }
     }
+    // The top-of-atmosphere budget (ticket M4-68), over all cells: the
+    // outgoing longwave radiation first, then the absorbed sunlight.
+    for period in Period::ALL {
+        let zone = |pair: &Pair, model: bool| {
+            let values = if model {
+                pair.model(period)
+            } else {
+                pair.observed(period)
+            };
+            zonal_means(grid, &bands, &values, &all)
+        };
+        let name = format!("zonal_budget_{}.png", period.name());
+        write_chart(
+            &out.join(&name),
+            &BUDGET_AXES,
+            &[
+                (zone(report.outgoing, true), 1.0, MODEL_LAND_COLOUR),
+                (zone(report.outgoing, false), 1.0, OBSERVED_LAND_COLOUR),
+                (zone(report.absorbed, true), 1.0, MODEL_COLOUR),
+                (zone(report.absorbed, false), 1.0, OBSERVED_COLOUR),
+            ],
+        )?;
+    }
     Ok(())
+}
+
+/// Writes a chart of zonal means to `path` (one of [`IMAGE_FILES`]): each
+/// series `(zonal means, factor, colour)` as the lines of its runs of bands
+/// ([`runs`]), drawn in order.
+fn write_chart(
+    path: &Path,
+    axes: &LineAxes,
+    series: &[([Option<ZonalMean>; BANDS], f64, Rgb8)],
+) -> Result<(), String> {
+    debug_assert!(
+        path.file_name()
+            .and_then(|f| f.to_str())
+            .is_some_and(|f| IMAGE_FILES.contains(&f))
+    );
+    let points: Vec<(Vec<(f64, f64)>, Rgb8)> = series
+        .iter()
+        .flat_map(|(zonal, k, colour)| runs(zonal, *k).into_iter().map(move |r| (r, *colour)))
+        .collect();
+    let lines: Vec<Line<'_>> = points
+        .iter()
+        .map(|(points, colour)| Line {
+            points,
+            colour: *colour,
+        })
+        .collect();
+    let pixels = chart::lines(CHART_WIDTH_PX, CHART_HEIGHT_PX, axes, &lines);
+    write_png(path, CHART_WIDTH_PX, CHART_HEIGHT_PX, &pixels)
 }
 
 /// The runs of consecutive bands that have a zonal mean, as points
