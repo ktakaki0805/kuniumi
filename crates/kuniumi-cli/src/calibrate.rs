@@ -76,16 +76,19 @@
 //!   sunlight: `Q (1 − α)` with the month's insolation and the albedo of
 //!   the month's zenith angle, of the column's surface temperature `T − Γ z`
 //!   and of the cell's ice sheet (the energy balance's "Ice sheets"), and
-//!   Budyko's `A + B (T − T₀)` of the sea-level temperature (at sea the
-//!   sea surface's node, which absorbs and emits). The model's sub-steps
-//!   take the albedo at their start and emit at their end, while the
-//!   monthly means are trapezoidal: the monthly values and the annual
-//!   absorbed sunlight are approximations, and the annual outgoing
-//!   radiation is exact up to the periodic state's tolerance (the
-//!   trapezoidal means of a periodic year average the ends of its
-//!   sub-steps). Their measure is the global annual `ASR − OLR`, 0 for the
-//!   model's periodic state, whose transport conserves heat: on Earth's
-//!   relief +0.24 W/m² (ticket M4-68).
+//!   Budyko's law at the surface the model reports, `A + B (T − I − T₀)`
+//!   of the sea-level temperature `T` less an ice sheet's surface inversion
+//!   `I` (the reported surface's depth below the column's `T − Γ z`, 0
+//!   elsewhere; ticket M4-69; at sea the sea surface's node, which absorbs
+//!   and emits). The model's sub-steps take the albedo and the inversion at
+//!   their start and emit at their end, while the monthly means are
+//!   trapezoidal: the monthly values, the annual absorbed sunlight and the
+//!   inversion's share of the emission are approximations, and the rest
+//!   of the annual outgoing radiation is exact up to the periodic state's
+//!   tolerance (the trapezoidal means of a periodic year average the ends
+//!   of its sub-steps). Their measure is the global annual `ASR − OLR`, 0
+//!   for the model's periodic state, whose transport conserves heat: on
+//!   Earth's relief +0.24 W/m² (ticket M4-68).
 //! - **The observation**: the NCEP/NCAR Reanalysis 1's monthly fluxes at
 //!   its nominal top of the atmosphere, 1991–2020 (D-16): the downward less
 //!   the upward shortwave, and the upward longwave, the values at the
@@ -733,8 +736,9 @@ pub struct Budget {
 }
 
 /// The top-of-atmosphere budget of the climate whose monthly-mean
-/// sea-level temperatures are `sea_level_k` (K; at sea the sea surface's,
-/// the coupled state's `sea_surface.temperature`), on the surface
+/// sea-level and reported surface temperatures are `sea_level_k` and
+/// `surface_k` (K; at sea the sea surface's, the coupled state's
+/// `sea_surface.temperature`), on the surface
 /// `heights_m` (m, one per cell of `grid`, on the sea level 0 m: ocean where
 /// at most 0 m) of the planet `params`, with the energy balance `balance`
 /// (the coupled state's, [`ClimateParams::sea_surface_balance`]); module
@@ -749,23 +753,33 @@ pub struct Budget {
 ///   an ice sheet, [`EnergyBalanceParams::ice_sheet_share`] of its warmest
 ///   month's `T − Γ z`, as the coupled loop sets it at its periodic state
 ///   (`EnergyBalance::ice_sheet_shares`);
-/// - outgoing `A + B (T − T₀)`, `T₀` = 273.15 K (Budyko 1969; North,
-///   Cahalan & Coakley 1981, eq. 7: the energy balance's law).
+/// - outgoing `A + B (T − r I − T₀)`, `T₀` = 273.15 K (Budyko 1969; North,
+///   Cahalan & Coakley 1981, eq. 7: the energy balance's law) at the
+///   surface the model reports, `I = (T − Γ z) − T_s` the surface inversion
+///   of an ice sheet by which the reported surface `T_s` lies below the
+///   column's (0 bit for bit where nothing is inverted, the expression of
+///   the energy balance's `surface_temperature_k`; ticket M4-69) and `r`
+///   its share within the law's range
+///   ([`EnergyBalanceParams::ice_sheet_emission_share`] of `T`): the
+///   energy balance's emission, whose inversion is that of each sub-step's
+///   start, of the month's means.
 ///
 /// # Panics
 ///
-/// If `heights_m` or a month of `sea_level_k` does not hold one value per
-/// cell.
+/// If `heights_m` or a month of `sea_level_k` or `surface_k` does not hold
+/// one value per cell.
 pub fn model_budget(
     params: &PlanetParams,
     balance: &EnergyBalanceParams,
     grid: &SphereGrid,
     heights_m: &[f64],
-    sea_level_k: &[Vec<f64>; MONTHS],
+    (sea_level_k, surface_k): (&[Vec<f64>; MONTHS], &[Vec<f64>; MONTHS]),
 ) -> Budget {
     let n = grid.len();
     assert!(
-        heights_m.len() == n && sea_level_k.iter().all(|t| t.len() == n),
+        heights_m.len() == n
+            && sea_level_k.iter().all(|t| t.len() == n)
+            && surface_k.iter().all(|t| t.len() == n),
         "the top-of-atmosphere budget needs one height and one temperature per cell"
     );
     let p = balance;
@@ -798,17 +812,23 @@ pub fn model_budget(
         absorbed_w_m2.push(
             (0..n)
                 .map(|i| {
-                    let surface_k = sea_level_k[k][i] - lowering_k[i];
+                    // The column's surface, as the energy balance's albedo.
+                    let column_k = sea_level_k[k][i] - lowering_k[i];
                     let albedo =
-                        p.albedo_with_ice_sheet(ocean[i], zenith[k][i], surface_k, shares[i]);
+                        p.albedo_with_ice_sheet(ocean[i], zenith[k][i], column_k, shares[i]);
                     insolation[k][i] * (1.0 - albedo)
                 })
                 .collect(),
         );
         outgoing_w_m2.push(
-            sea_level_k[k]
-                .iter()
-                .map(|&t| p.olr_at_freezing_w_m2 + p.olr_slope_w_m2_k * (t - ZERO_CELSIUS_K))
+            (0..n)
+                .map(|i| {
+                    let t = sea_level_k[k][i];
+                    let inversion = (t - lowering_k[i]) - surface_k[k][i];
+                    let within = EnergyBalanceParams::ice_sheet_emission_share(t);
+                    p.olr_at_freezing_w_m2 + p.olr_slope_w_m2_k * (t - ZERO_CELSIUS_K)
+                        - within * p.olr_slope_w_m2_k * inversion
+                })
                 .collect(),
         );
     }
@@ -1034,7 +1054,10 @@ pub fn run(args: &CalibrateArgs) -> Result<(), String> {
         &models.sea_surface_balance,
         &grid,
         &relief.heights_m,
-        &climate.sea_surface.temperature.sea_level_k,
+        (
+            &climate.sea_surface.temperature.sea_level_k,
+            &climate.sea_surface.temperature.surface_k,
+        ),
     );
     let on_grid = |raster: &Raster| -> Vec<Vec<f64>> {
         (0..MONTHS).map(|m| raster.on_grid(m, &grid)).collect()
@@ -1305,7 +1328,9 @@ fn write_report(report: &Report<'_>) -> String {
          # month with what it gives up from storage; its global annual mean is 0 in\n\
          # a periodic state, so the model's absorbed and outgoing global means show\n\
          # how closely its budget is diagnosed). Scores as above. The model: Q (1 -\n\
-         # albedo) and A + B (T - 273.15 K) of the coupled state's monthly means. The\n\
+         # albedo) and A + B (T - r I - 273.15 K) of the coupled state's monthly\n\
+         # means, I the surface inversion of an ice sheet below its column and r its\n\
+         # share, 1 from a column of 240 K at sea level, 0 at 230 K (ticket M4-69). The\n\
          # observation: the NCEP/NCAR Reanalysis 1 at its nominal top of the\n\
          # atmosphere (docs/decisions.md, D-16), bilinear at the cell's centre; it\n\
          # is the reanalysis model's own radiation, whose planet reflects too much\n\

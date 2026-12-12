@@ -526,15 +526,22 @@ fn the_model_budget_is_that_of_the_energy_balance_by_hand() {
     //    (`α_ocean + b (μ_r − μ̄)`), full sea ice 1 K below `T_fz` in
     //    December (`α_ice`);
     // 1. land at 2,000 m under snow all year, its surface at `T_f` − 10 − k
-    //    K: an ice sheet of share 1 (`α_sheet`);
+    //    K (`T_f` − 40 K in July): an ice sheet of share 1 (`α_sheet`);
     // 2. land at 1,000 m whose warmest month, July, is midway between
     //    `T_f` and `T_m`: a share of 0.5, full snow at `T_f` in the other
     //    months (`α_ice + 0.5 (α_sheet − α_ice)`), half snow in July;
     // 3. land at 500 m at `T_m` + 10 K in the even months and midway in the
     //    odd ones: no ice sheet, ice-free (`α_land + b (μ_r − μ̄)`) or half
     //    snow (`0.5 α_free + 0.5 α_ice`).
-    // The outgoing longwave radiation `A + B (T − T₀)` of the sea-level
-    // temperature, `T₀` = 273.15 K.
+    // The outgoing longwave radiation `A + B (T − I − T₀)`, Budyko's law at
+    // the reported surface (ticket M4-69): `T` the sea-level temperature,
+    // `T₀` = 273.15 K and `I` the inversion by which the reported surface
+    // lies below the column's `T − Γ z`, set to `k` K in month `k` on the
+    // ice sheet of kind 1 and 0 elsewhere (the reported surface the
+    // column's, as the energy balance computes it), its share of the
+    // emission `r` 1 from a sea-level temperature of 240 K, 0 at 230 K and
+    // linear between: kind 1's July lies 40 K below `T_f` at its surface,
+    // 236.15 K at sea level, `r` = 0.615.
     use kuniumi_sim::stages::climate::insolation::{monthly_insolation, monthly_zenith_cosine};
     use kuniumi_sim::stages::climate::sea_surface::SeaSurfaceParams;
 
@@ -551,6 +558,7 @@ fn the_model_budget_is_that_of_the_energy_balance_by_hand() {
         match i % 4 {
             0 if k == 11 => p.sea_water_freezing_temperature_k - 1.0,
             0 => melting + 10.0 + k as f64,
+            1 if k == 6 => frozen - 40.0,
             1 => frozen - 10.0 - k as f64,
             2 if k == 6 => midway,
             2 => frozen,
@@ -566,7 +574,16 @@ fn the_model_budget_is_that_of_the_energy_balance_by_hand() {
             })
             .collect()
     });
-    let budget = model_budget(&params, &p, &grid, &heights, &sea_level_k);
+    let inversion = |i: usize, k: usize| if i % 4 == 1 { k as f64 } else { 0.0 };
+    let surface_k: [Vec<f64>; MONTHS] = core::array::from_fn(|k| {
+        (0..n)
+            .map(|i| {
+                let z = if i % 4 == 0 { 0.0 } else { heights[i] };
+                (sea_level_k[k][i] - p.lapse_rate_k_m * z) - inversion(i, k)
+            })
+            .collect()
+    });
+    let budget = model_budget(&params, &p, &grid, &heights, (&sea_level_k, &surface_k));
     assert_eq!(budget.absorbed_w_m2.len(), MONTHS);
     assert_eq!(budget.outgoing_w_m2.len(), MONTHS);
 
@@ -588,8 +605,13 @@ fn the_model_budget_is_that_of_the_energy_balance_by_hand() {
                 _ => 0.5 * free(p.land_albedo) + 0.5 * p.ice_albedo,
             };
             let absorbed = q[k][i] * (1.0 - albedo);
-            let outgoing =
-                p.olr_at_freezing_w_m2 + p.olr_slope_w_m2_k * (sea_level_k[k][i] - 273.15);
+            let t = sea_level_k[k][i];
+            let share = ((t - 230.0) / 10.0).clamp(0.0, 1.0);
+            let outgoing = p.olr_at_freezing_w_m2
+                + p.olr_slope_w_m2_k * (t - share * inversion(i, k) - 273.15);
+            if i % 4 == 1 && k == 6 {
+                assert!((share - 0.615).abs() < 1e-9, "{share}");
+            }
             let (a, o) = (budget.absorbed_w_m2[k][i], budget.outgoing_w_m2[k][i]);
             assert!(
                 (a - absorbed).abs() < 1e-9,
@@ -620,9 +642,15 @@ fn the_model_budget_needs_one_value_per_cell() {
     let n = grid.len();
     let good: [Vec<f64>; MONTHS] = core::array::from_fn(|_| vec![280.0; n]);
     let short: [Vec<f64>; MONTHS] = core::array::from_fn(|k| vec![280.0; n - usize::from(k == 3)]);
-    for (heights, temperatures) in [(vec![0.0; n - 1], &good), (vec![0.0; n], &short)] {
-        let result =
-            std::panic::catch_unwind(|| model_budget(&params, &p, &grid, &heights, temperatures));
+    // A short height, sea-level temperature or reported surface.
+    for (heights, sea_level, surface) in [
+        (vec![0.0; n - 1], &good, &good),
+        (vec![0.0; n], &short, &good),
+        (vec![0.0; n], &good, &short),
+    ] {
+        let result = std::panic::catch_unwind(|| {
+            model_budget(&params, &p, &grid, &heights, (sea_level, surface))
+        });
         assert!(result.is_err());
     }
 }

@@ -1976,6 +1976,33 @@ section: every change after which an existing seed produces a different world
   `toa_absorbed.kraster` and `toa_outgoing.kraster` (M4-68): run
   `tools/earth_data.py download` and `convert` again on an existing data
   directory.
+- M4-69: an ice sheet emits Budyko's law at the surface it reports,
+  `A + B (T − I − T₀)` with `I` its surface inversion at the start of each
+  sub-step (`EnergyBalance::inversion_emission_w_m2`, in the sub-steps of
+  the energy balance and of both layers of the sea surface; their budgets
+  emit the same): over the Antarctic plateau the emission follows the cold
+  surface below the inversion (Schmithüsen et al. 2015), and the column
+  keeps the heat that the transport brings above it. Within the linear
+  law's fitted range only: the whole cut from a column's sea-level
+  temperature of 240 K, none at and below 230 K, linear between
+  (`EnergyBalanceParams::ice_sheet_emission_share`,
+  `ICE_SHEET_EMISSION_FULL_K`, `ICE_SHEET_EMISSION_NONE_K`), so that the
+  bounds tests' coldest corners settle. The coupled state's
+  `k` (`EARTH_ICE_SHEET_INVERSION_K_M`) is 6.5 K/km (4.5) and its `A`
+  (`EARTH_OLR_AT_FREEZING_W_M2`) 209.0 W/m² (208.25), tuned again on
+  Earth's relief; `α_sheet` stays 0.72. `kuniumi calibrate`'s budget
+  (`model_budget`, which takes the reported surface temperatures too)
+  emits the same law. On Earth's relief (40,000 cells) the four bands
+  poleward of 70° S emit +0.4 to +5.6 W/m² against the reanalysis in the
+  annual mean (+12.7 to +21.1 before) and +0.5 to +8.6 in July (+17.3 to
+  +27.5), and take +2.9 to +9.6 W/m² from the transport (+11.6 to +30.4);
+  the five Antarctic bands' temperature is −2.4 to +3.1 K off in the
+  annual mean and −4.9 to +3.1 K in July (−1.0 to +3.6 and −3.4 to +3.1);
+  the temperature's RMS 1.685 / 2.011 / 2.265 K (annual, January, July)
+  and 2.998 K over land (1.525 / 1.839 / 2.118 / 2.775 K), the global mean
+  −0.037 K (+0.118). Greenland's ice sheet, already too cold, cools
+  further (follow-up M4-63); the Arctic's summer sea ice is a new draft,
+  M4-70.
 
 ### Removed
 
@@ -2132,6 +2159,19 @@ section: every change after which an existing seed produces a different world
 
 ### World-breaking
 
+- M4-69: every climate changes (the coupled state's `A` 209.0 W/m², and
+  the emission and `k` of its ice sheets wherever land keeps its snow the
+  whole year; Changed): the temperatures, winds, currents and
+  precipitation of every world's Climate stage and of the Earth
+  calibration. The Earth-parameter world of seed 1 on 40,000 cells: the
+  coupled state's mean surface temperature 287.185 → 286.827 K, `P₂`
+  −28.295 → −28.423 K, the precipitation 0.965 → 0.947 m/yr. The golden
+  values of the Climate stage, of Earth's sea surface, of its coupled
+  mixed layer and of its moisture, and the CLI's climate fields, recorded
+  again; the generated world's calibration bounds follow its measured
+  values with the margins of before, and the finer-grid test of the hot
+  water worlds takes corner 112 at seed 12 in place of corner 113 at
+  seed 4.
 - M4-62: every climate changes (the coupled state's `A` 208.25 W/m², and
   its ice sheets wherever land keeps its snow the whole year; Changed):
   the temperatures, winds, currents and precipitation of every world's

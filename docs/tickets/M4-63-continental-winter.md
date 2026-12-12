@@ -36,6 +36,18 @@ beside the reanalysis's: poleward of 72.5° N the model emits 25–30 W/m²
 less than the reanalysis in January and absorbs 29–83 W/m² more in July
 (M4-68's Result; the polar caps' budget is M4-69).
 
+Since M4-69 the ice sheets emit Budyko's law at the surface they report
+(below their inversion), and M4-69 found the Arctic's causes (its
+refinement, "The Arctic"): in January poleward of 72.5° N the model's
+surface is 5–9 K too cold, 10–20 W/m² of its 25–30 W/m² of missing
+emission (the law at the model's against the reanalysis's 2 m
+temperature), and the reanalysis's Arctic emits 9–20 W/m² more than the
+law at its own surface (the moist polar night's air above the
+inversion); July's absorption is the summer sea ice (M4-70). Greenland's
+ice sheet, emitting as its cold surface with the larger `k`, is −13.5 K
+against the reanalysis above 1.5 km in the annual mean (−10.3 before) and
+emits −18.8 W/m² against it (+1.9 before; M4-69's Result).
+
 In:
 - The cause on Earth's relief (the interiors' winter energy budget in the
   model against the observed) and a documented change (for example the

@@ -514,7 +514,9 @@ fn snow_follows_the_surface_temperature() {
 /// 2,000, 3,000, 500 and 1,000 m and two ocean cells, at a sea level of
 /// 0 m.
 fn ice_sheet_octahedron() -> (EnergyBalanceParams, EnergyBalance) {
+    // `A` set, so that the hand values do not follow Earth's tuned value.
     let p = EnergyBalanceParams {
+        olr_at_freezing_w_m2: 208.25,
         ice_sheet_albedo: 0.7,
         ice_sheet_inversion_k_m: 5e-3,
         ..crate::stages::climate::sea_surface::SeaSurfaceParams::energy_balance(
@@ -673,7 +675,7 @@ fn an_ice_sheet_needs_a_share_in_the_unit_interval() {
 }
 
 #[test]
-fn an_ice_sheet_s_inversion_lowers_only_its_reported_surface() {
+fn an_ice_sheet_s_inversion_lowers_its_reported_surface() {
     // Hand values with k = 5 K/km, A = 208.25 W/m², B = 2.09 W m⁻² K⁻¹:
     // cell 0, a whole ice sheet at 2,000 m in the dark (no sunlight, w = 1)
     // under full snow, is 5e-3 × 2000 = 10 K below `T − Γ z`; cell 4, half
@@ -714,6 +716,144 @@ fn an_ice_sheet_s_inversion_lowers_only_its_reported_surface() {
     for i in 0..6 {
         assert_same(reported[i], surface[i], "k = 0");
     }
+}
+
+#[test]
+fn an_ice_sheet_emits_as_its_reported_surface() {
+    // Ticket M4-69. The octahedron of the test above without diffusion
+    // (every cell alone, D = 0), A = 208.25 W/m², B = 2.09 W m⁻² K⁻¹,
+    // k = 5 K/km, one sub-step of January from the same sea-level
+    // temperatures and insolation: cell 0, a whole ice sheet at 2,000 m in
+    // the dark under full snow (I = 10 K), and cell 4, half an ice sheet at
+    // 1,000 m half in the dark (I = 1.25 K), emit Budyko's law at the
+    // surface they report, A + B (T − I − T₀), with the inversion of the
+    // sub-step's start: each is the backward-Euler step of its column of
+    // air, `(C/Δt + B) T' = C T/Δt + S − A + B T₀ + B I`, within 10⁻⁶ K;
+    // cell 2 (in the sun, w = 0) and cell 3 (no ice sheet) the same with
+    // I = 0, and every cell as the model with k = 0 but cells 0 and 4. The
+    // step's budget emits the law at the surface and closes within
+    // 10⁻⁶ W/m².
+    let (p, _) = ice_sheet_octahedron();
+    let alone = |k_m: f64| {
+        let mut model = EnergyBalance::new(
+            &EnergyBalanceParams {
+                diffusion_w_m2_k: 0.0,
+                ice_sheet_inversion_k_m: k_m,
+                ..p
+            },
+            &SphereGrid::octahedron(),
+            &[2000.0, -10.0, 3000.0, 500.0, 1000.0, -5.0],
+            0.0,
+            3.0e7,
+            &reference_zenith(6),
+        );
+        model.set_ice_sheets(vec![1.0, 0.0, 1.0, 0.0, 0.5, 0.0]);
+        model
+    };
+    let (model, flat) = (alone(5e-3), alone(0.0));
+    let sea = [263.0, 260.0, 269.5, 253.25, 262.0, 300.0];
+    let insolation = [0.0, 0.0, 1000.0, 0.0, 92.47325 / 0.375, 0.0];
+    let mut t = sea.to_vec();
+    let budget = model.substep(0, &mut t, &insolation);
+    assert!(budget.solve.converged() && budget.settled, "{budget:?}");
+    let mut t_flat = sea.to_vec();
+    flat.substep(0, &mut t_flat, &insolation);
+    let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
+    let (c, dt) = (p.land_heat_capacity_j_m2_k, model.substep_s());
+    // Cell 2's sunlight under the whole ice sheet's albedo 0.7 (full snow:
+    // 269.5 − 19.5 = 250 K).
+    let inversions = [10.0, 0.0, 0.0, 0.0, 1.25, 0.0];
+    for (i, absorbed) in [(0, 0.0), (2, 300.0), (3, 0.0), (4, 92.47325)] {
+        let expected = (c * sea[i] / dt + absorbed - a + b * ZERO_CELSIUS_K + b * inversions[i])
+            / (c / dt + b);
+        assert_near(t[i], expected, 1e-6, &format!("cell {i}"));
+    }
+    for i in [1, 2, 3, 5] {
+        assert_near(t[i], t_flat[i], 1e-6, &format!("cell {i} as without k"));
+    }
+    for i in [0, 4] {
+        assert!(
+            t[i] > t_flat[i] + 0.5 * b * inversions[i] / (c / dt + b),
+            "cell {i}: {} against {}",
+            t[i],
+            t_flat[i]
+        );
+    }
+    let areas = SphereGrid::octahedron();
+    let (mut area, mut emitted) = (0.0, 0.0);
+    for (i, &ti) in t.iter().enumerate() {
+        let s = areas.area_sr(i as u32);
+        area += s;
+        emitted += s * (a + b * (ti - inversions[i] - ZERO_CELSIUS_K));
+    }
+    assert_near(
+        budget.emitted_w_m2,
+        emitted / area,
+        1e-9,
+        "the law at the surface",
+    );
+    let imbalance = budget.storage_w_m2 - (budget.absorbed_w_m2 - budget.emitted_w_m2);
+    assert!(imbalance.abs() <= 1e-6, "{imbalance}");
+}
+
+#[test]
+fn an_ice_sheet_emits_its_surface_only_within_the_law_s_range() {
+    // Ticket M4-69. The emission's cut `B I` of cell 0 of the octahedron of
+    // `ice_sheet_octahedron`, a whole ice sheet at 2,000 m in the dark under
+    // full snow (I = 10 K at k = 5 K/km, its column's emission positive),
+    // fades with its column's sea-level temperature below the fitted range
+    // of the linear law: the whole `B I` = 20.9 W/m² from 240 K, half at
+    // 235 K, none at and below 230 K; cell 1 (sea) and the cells without an
+    // ice sheet have none. Without an ice sheet, or with k = 0, none at all.
+    assert_same(
+        EnergyBalanceParams::ICE_SHEET_EMISSION_FULL_K,
+        240.0,
+        "full",
+    );
+    assert_same(
+        EnergyBalanceParams::ICE_SHEET_EMISSION_NONE_K,
+        230.0,
+        "none",
+    );
+    let (p, mut model) = ice_sheet_octahedron();
+    let b = p.olr_slope_w_m2_k;
+    assert!(
+        model
+            .inversion_emission_w_m2(&[250.0; 6], &[0.0; 6])
+            .is_none()
+    );
+    model.set_ice_sheets(vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    for (t, expected) in [
+        (250.0, b * 10.0),
+        (240.0, b * 10.0),
+        (235.0, 0.5 * b * 10.0),
+        (230.0, 0.0),
+        (225.0, 0.0),
+    ] {
+        let cut = model
+            .inversion_emission_w_m2(&[t; 6], &[0.0; 6])
+            .expect("an ice sheet");
+        assert_near(cut[0], expected, 1e-12, &format!("{t} K"));
+        for (i, &c) in cut.iter().enumerate().skip(1) {
+            assert_same(c, 0.0, &format!("cell {i} at {t} K"));
+        }
+    }
+    let mut flat = EnergyBalance::new(
+        &EnergyBalanceParams {
+            ice_sheet_inversion_k_m: 0.0,
+            ..p
+        },
+        &SphereGrid::octahedron(),
+        &[2000.0, -10.0, 3000.0, 500.0, 1000.0, -5.0],
+        0.0,
+        3.0e7,
+        &reference_zenith(6),
+    );
+    flat.set_ice_sheets(vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert!(
+        flat.inversion_emission_w_m2(&[250.0; 6], &[0.0; 6])
+            .is_none()
+    );
 }
 
 #[test]
@@ -852,7 +992,8 @@ fn energy_is_conserved_under_ice_sheets() {
     // on every land cell (albedo 0.7, inversion 5 K/km): the heat stored is
     // the sunlight absorbed less the radiation emitted, to within
     // 10⁻⁵ W/m², as without them (`energy_is_conserved_in_every_substep`);
-    // the ice sheets take more sunlight away than snow alone.
+    // the ice sheets take more sunlight away than snow alone, and in the
+    // dark their surface emits less than their column (ticket M4-69).
     let (world, _, insolation) = earth_2k();
     let params = PlanetParams::earth();
     let heights = &world.field(SURFACE_HEIGHT).expect("heights").values;
@@ -877,7 +1018,10 @@ fn energy_is_conserved_under_ice_sheets() {
         .collect();
     model.set_ice_sheets(land);
     let mut t = model.warm_start(&insolation);
-    let (mut worst, mut brighter) = (0.0_f64, 0);
+    let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
+    let areas = model.areas_sr().to_vec();
+    let total: f64 = areas.iter().sum();
+    let (mut worst, mut brighter, mut cut) = (0.0_f64, 0, 0.0_f64);
     for (k, month) in insolation.iter().enumerate() {
         for _ in 0..SUBSTEPS_PER_MONTH {
             let sheets = model.albedos(k, &t);
@@ -887,11 +1031,22 @@ fn energy_is_conserved_under_ice_sheets() {
             assert!(budget.solve.converged() && budget.settled, "{budget:?}");
             let imbalance = budget.storage_w_m2 - (budget.absorbed_w_m2 - budget.emitted_w_m2);
             worst = worst.max(imbalance.abs());
+            // The columns' law less the step's emission.
+            let column: f64 = t
+                .iter()
+                .zip(&areas)
+                .map(|(&ti, &s)| s * (a + b * (ti - ZERO_CELSIUS_K)))
+                .sum();
+            cut = cut.max(column / total - budget.emitted_w_m2);
         }
     }
-    println!("largest imbalance {worst:.2e} W/m²; {brighter} brighter cell-steps");
+    println!(
+        "largest imbalance {worst:.2e} W/m²; {brighter} brighter cell-steps; the surface's \
+         emission up to {cut:.3} W/m² below the columns'"
+    );
     assert!(worst <= 1e-5, "{worst}");
     assert!(brighter > 0);
+    assert!(cut > 0.1, "{cut}");
 }
 
 // ---------------------------------------------------------------------------

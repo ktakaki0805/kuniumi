@@ -52,6 +52,21 @@ their last year; the ice sheets of its poles at seed 5, `A` too at seed
 8) and corner 16 at 0° at seed 3 with e = 0.6 and corner 48 at 0° at seed
 1 with e = 0.0167 newly settled.
 
+Since M4-69 (the ice sheets' emission at their reported surface within
+the linear law's range, `k` 6.5 K/km and `A` 209.0 W/m², which moves the
+hot water worlds through `A`; its Result and `out/M4-69/scan/*.tsv`): on
+10,000 cells 19 (23 before) of the 36 loops are not periodic after 100
+years (corner 112 at seeds 2, 3, 5, 6 and 8–11, corner 113 at seeds 10
+and 12, corner 114 at every seed but 4, 6 and 9; their last changes
+0.0043 to 2.16 K, every value finite), and the finer-grid test takes
+corner 112 at seed 12 in place of corner 113 at seed 4; of corners
+112–127 at seeds 1 to 10 on 1,000 cells two (corner 112 at seed 8 and
+corner 114 at seed 5; corner 112 at seed 1 settles); of M4-38's 864
+planets 19 (18 before; the owner accepted them), corner 16 at 0° with
+e = 0.6 at seed 3 and corner 48 at 0° with e = 0.0167 at seed 1 newly,
+corner 16 at 0° with e = 0.3 at seed 8 newly settled; every planet of
+the bounds tests at seeds 1 to 3 settles.
+
 In:
 - The mechanism (as M4-59 measured it before: the equatorial band against
   the extratropics, several periodic states) under the tuned parameters,

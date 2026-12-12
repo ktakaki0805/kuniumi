@@ -367,6 +367,8 @@ impl SeaSurfaceModel {
         }
         let before = state_k.to_vec();
         let factors = land_shares(balance.inversion_factors(&before[..n], &absorbed), ocean);
+        // The ice sheets' surfaces emit as cold (ticket M4-69; land only).
+        let inverted = balance.inversion_emission_w_m2(&before[..n], &absorbed);
         let frozen_into = |t: &[f64], out: &mut Vec<bool>| {
             out.clear();
             out.extend((0..n).map(|i| ocean[i] && t[i] < t_fz));
@@ -450,7 +452,11 @@ impl SeaSurfaceModel {
                     rhs[k] = areas[i] * (c_air * before[k] / dt);
                 } else {
                     masses[i] = two.step_mass[i];
-                    rhs[i] = areas[i] * (stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K);
+                    let mut source = stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K;
+                    if let Some(cut) = &inverted {
+                        source += cut[i];
+                    }
+                    rhs[i] = areas[i] * source;
                 }
             }
             if returns {
@@ -537,6 +543,9 @@ impl SeaSurfaceModel {
             area += s;
             gained += s * absorbed[i];
             emitted += s * (a + b * (state_k[i] - ZERO_CELSIUS_K));
+            if let Some(cut) = &inverted {
+                emitted -= s * cut[i];
+            }
             stored += s * balance.stored_j_m2(i, before[i], state_k[i]) / dt;
             if let Some(k) = two.air_of(i) {
                 // The enthalpy of the surface node is the cell's less the

@@ -204,13 +204,15 @@ fn the_parameters() {
     // ticket M4-45 (s = 1), the Climate stage's since ticket M4-49, with the
     // thermocline of ticket M4-41 since ticket M4-52, and the single layer
     // of tickets M4-05 to M4-34 with the coastal upwelling, without it; the
-    // energy balance with currents is M4-02's but for A = 208.25 W/m² (209.5
-    // in ticket M4-60, tuned again with the ice sheets in ticket M4-62), D⊕ =
-    // 0.475 W m⁻² K⁻¹, the ocean's and the land's albedos 0.283 and 0.28,
-    // the ice's 0.55 and the winter inversion's share g = 0.7 (tuned on
-    // Earth's relief in ticket M4-60, the defaults since ticket M4-61), and
-    // its ice sheets' albedo 0.72 and inversion 4.5 K/km (ticket M4-62; the
-    // energy balance alone's ice sheets take the ice's albedo and none); A =
+    // energy balance with currents is M4-02's but for A = 209.0 W/m² (209.5
+    // in ticket M4-60, tuned again with the ice sheets in ticket M4-62,
+    // 208.25, and with their emission at the reported surface in ticket
+    // M4-69), D⊕ = 0.475 W m⁻² K⁻¹, the ocean's and the land's albedos 0.283
+    // and 0.28, the ice's 0.55 and the winter inversion's share g = 0.7
+    // (tuned on Earth's relief in ticket M4-60, the defaults since ticket
+    // M4-61), and its ice sheets' albedo 0.72 and inversion 6.5 K/km
+    // (tickets M4-62, 4.5 K/km, and M4-69; the energy balance alone's ice
+    // sheets take the ice's albedo and none); A =
     // 203.2 and D⊕ = 0.455 fitted in ticket M4-52 on the coupled state with
     // the equatorial easterly and the thermocline, with the energy balance
     // alone's albedos and g; 203.0 and 0.400 with the overturning alone,
@@ -231,28 +233,28 @@ fn the_parameters() {
     let single = SeaSurfaceParams::single_layer();
     assert!(!single.ekman_overturning && !single.has_mixed_layer() && !single.thermocline);
     assert!(!single.stable_column);
-    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 208.25);
+    assert_same(SeaSurfaceParams::EARTH_OLR_AT_FREEZING_W_M2, 209.0);
     assert_same(SeaSurfaceParams::EARTH_DIFFUSION_W_M2_K, 0.475);
     assert_same(SeaSurfaceParams::EARTH_OCEAN_ALBEDO, 0.283);
     assert_same(SeaSurfaceParams::EARTH_LAND_ALBEDO, 0.28);
     assert_same(SeaSurfaceParams::EARTH_ICE_ALBEDO, 0.55);
     assert_same(SeaSurfaceParams::EARTH_INVERSION_TRANSPORT_FACTOR, 0.7);
     assert_same(SeaSurfaceParams::EARTH_ICE_SHEET_ALBEDO, 0.72);
-    assert_same(SeaSurfaceParams::EARTH_ICE_SHEET_INVERSION_K_M, 4.5e-3);
+    assert_same(SeaSurfaceParams::EARTH_ICE_SHEET_INVERSION_K_M, 6.5e-3);
     let earth = PlanetParams::earth();
     let alone = EnergyBalanceParams::earth();
     let with = SeaSurfaceParams::energy_balance(&earth);
     assert_eq!(
         with,
         EnergyBalanceParams {
-            olr_at_freezing_w_m2: 208.25,
+            olr_at_freezing_w_m2: 209.0,
             diffusion_w_m2_k: 0.475,
             ocean_albedo: 0.283,
             land_albedo: 0.28,
             ice_albedo: 0.55,
             inversion_transport_factor: 0.7,
             ice_sheet_albedo: 0.72,
-            ice_sheet_inversion_k_m: 4.5e-3,
+            ice_sheet_inversion_k_m: 6.5e-3,
             ..alone
         }
     );
@@ -1333,14 +1335,18 @@ fn currents_melt_the_ice_they_flow_under() {
 /// sub-steps of `model` from its warm start, the most heat upwelling took
 /// in a sub-step, and the sub-steps in which a cell takes a share of the
 /// transport below 1 under the winter inversion (of the cells, with one
-/// layer or two); every solve converged and every sub-step settled (ticket
-/// M4-11).
-fn year_budget(model: &SeaSurfaceModel, insolation: &[Vec<f64>; MONTHS]) -> (f64, f64, usize) {
+/// layer or two) and in which an ice sheet's surface inversion cuts a
+/// cell's emission (ticket M4-69); every solve converged and every sub-step
+/// settled (ticket M4-11).
+fn year_budget(
+    model: &SeaSurfaceModel,
+    insolation: &[Vec<f64>; MONTHS],
+) -> (f64, f64, usize, usize) {
     let mut t = model.warm_start(insolation);
     assert_eq!(t.len(), model.state_len());
     let n = model.len();
     let (mut worst, mut upwelled): (f64, f64) = (0.0, 0.0);
-    let (mut most, mut decoupled) = (0, 0);
+    let (mut most, mut decoupled, mut inverted) = (0, 0, 0);
     let balance = model.balance();
     for (month, ins) in insolation.iter().enumerate() {
         for _ in 0..energy_balance::SUBSTEPS_PER_MONTH {
@@ -1348,6 +1354,11 @@ fn year_budget(model: &SeaSurfaceModel, insolation: &[Vec<f64>; MONTHS]) -> (f64
             let albedos = balance.albedos(month, cells);
             let absorbed: Vec<f64> = (0..n).map(|i| ins[i] * (1.0 - albedos[i])).collect();
             decoupled += usize::from(balance.inversion_factors(cells, &absorbed).is_some());
+            inverted += usize::from(
+                balance
+                    .inversion_emission_w_m2(cells, &absorbed)
+                    .is_some_and(|cut| cut.iter().any(|&c| c > 0.0)),
+            );
             let b = model.substep(month, &mut t, ins);
             assert!(b.solve.converged() && b.settled, "{b:?}");
             worst = worst.max((b.storage_w_m2 - (b.absorbed_w_m2 - b.emitted_w_m2)).abs());
@@ -1355,8 +1366,11 @@ fn year_budget(model: &SeaSurfaceModel, insolation: &[Vec<f64>; MONTHS]) -> (f64
             most = most.max(b.iterations);
         }
     }
-    println!("at most {most} Newton iterations a sub-step, {decoupled} decoupled");
-    (worst, upwelled, decoupled)
+    println!(
+        "at most {most} Newton iterations a sub-step, {decoupled} decoupled, {inverted} with an \
+         ice sheet's surface emitting below its column"
+    );
+    (worst, upwelled, decoupled, inverted)
 }
 
 #[test]
@@ -1368,15 +1382,18 @@ fn the_budget_closes_in_every_substep() {
     // return gives back) more than 1 W/m² over the planet: without the
     // return the budget would miss by that much. Since ticket M4-28 most
     // sub-steps decouple the diffusion of dark snow and ice (the winter
-    // inversion), which still moves heat without making it.
+    // inversion), which still moves heat without making it; and since ticket
+    // M4-69 the ice sheets' surfaces emit below their columns in some
+    // sub-steps, which the budget's emission counts.
     let run = earth_10k();
     let model = &earth_single_sea_10k().model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
-    let (worst, upwelled, decoupled) = year_budget(model, &insolation);
+    let (worst, upwelled, decoupled, inverted) = year_budget(model, &insolation);
     println!("largest imbalance {worst:e} W/m², upwelling up to {upwelled:.3} W/m²");
     assert!(worst <= 1e-5);
     assert!(upwelled > 1.0);
     assert!(decoupled > energy_balance::YEAR_SUBSTEPS / 2, "{decoupled}");
+    assert!(inverted > 0, "{inverted}");
 }
 
 #[test]
@@ -3060,7 +3077,7 @@ fn extreme_planets_stay_finite() {
         // The budget of a year of sub-steps, with the upwelling and its
         // return in balance.
         let model = sea_model(&params, grid, &heights, sea_level, &temperature);
-        let (worst, upwelling, _) = year_budget(&model, &monthly_insolation(&params, grid));
+        let (worst, upwelling, _, _) = year_budget(&model, &monthly_insolation(&params, grid));
         println!(
             "  {} nodes; largest imbalance {worst:e} W/m², upwelling up to {upwelling:.3} W/m²",
             model.state_len()
@@ -3216,7 +3233,8 @@ fn a_substep_matches_the_jacobi_solver() {
     // storage term of the enthalpy linearised in each cell's piece. Since
     // ticket M4-28 the dark snow and ice of July (the southern winter)
     // take a share of the transport: the operator's diffusion with the
-    // shares of the step's start.
+    // shares of the step's start. Since ticket M4-69 the ice sheets' surfaces
+    // emit as cold: the emission's cut of the step's start on the right.
     let run = earth_10k();
     let model = &earth_single_sea_10k().model;
     let insolation = monthly_insolation(&PlanetParams::earth(), &run.world.grid);
@@ -3256,6 +3274,9 @@ fn a_substep_matches_the_jacobi_solver() {
     let factors = balance
         .inversion_factors(&start, &absorbed)
         .expect("July's dark snow and ice take a share of the transport");
+    let cut = balance
+        .inversion_emission_w_m2(&start, &absorbed)
+        .expect("ice sheets");
     let operator = model.operator_with(6, &frozen, Some(&factors));
     let base = operator.diagonal();
     let matrix = operator.with_diagonal((0..n).map(|i| base[i] + mass[i] + u[i]).collect());
@@ -3277,7 +3298,7 @@ fn a_substep_matches_the_jacobi_solver() {
             h_start[i] - (h_end[i] - c * multigrid[i])
         };
         rhs.push(
-            areas[i] * (stored / dt + q - a + b * ZERO_CELSIUS_K)
+            areas[i] * (stored / dt + q - a + b * ZERO_CELSIUS_K + cut[i])
                 + u[i] * t_fz
                 + model.frozen_inflow(6, i, &frozen)
                 - model.share[i] * total * t_fz,
@@ -3452,4 +3473,8 @@ fn golden_fingerprint_of_earth_sea_surface() {
 /// the sea surface alone with the ice sheets of its start; world-breaking;
 /// was 0x0C44_F369_C52C_7D47) after the other tests passed and the maps of
 /// out/M4-62/world were viewed (14 years).
-const GOLDEN_FINGERPRINT: u64 = 0x8EF6_4FC9_7799_141A;
+/// Recorded again in ticket M4-69 (the ice sheets' emission at their
+/// reported surface within the linear law's range, `k` 6.5 K/km and `A`
+/// 209.0 W/m²; world-breaking; was 0x8EF6_4FC9_7799_141A) after the other tests passed
+/// and the maps of out/M4-69/world were viewed (14 years).
+const GOLDEN_FINGERPRINT: u64 = 0xD4D2_D9ED_97D1_C678;

@@ -244,18 +244,54 @@
 //!   `ΔT_max` = 25 K ([`EnergyBalanceParams::ICE_SHEET_INVERSION_MAX_K`]; the
 //!   owner's choice in the ticket's review: on the 13.6 km mountains of a
 //!   cold planet of the bounds tests `k z` alone left a surface of 24 K at
-//!   4.5 K/km and none above 0 K at 6.5 K/km, 60 K with the cap; on
-//!   Earth's relief of 40,000 cells the largest inversion is about 18 K, in
-//!   Antarctica, and the largest `k z` of land with an ice sheet 24.5 K, on
-//!   a cell of the Karakoram with a share of 0.28, under the cap, which the
-//!   Himalaya's higher cells of finer grids would reach). The inversion lowers
-//!   only the surface temperature that the model reports
+//!   4.5 K/km and none above 0 K at 6.5 K/km, 60 K with the cap; on Earth's
+//!   relief of 40,000 cells the largest inversion was about 18 K, in
+//!   Antarctica, and the largest `k z` of land with an ice sheet 24.5 K, on a
+//!   cell of the Karakoram with a share of 0.28, under the cap, with `k` =
+//!   4.5 K/km; with 6.5 K/km (ticket M4-69) the inversion reaches the cap on
+//!   the highest cells of the Antarctic plateau, nine cells of 3.9–4.0 km at
+//!   80–82° S, and `k z` is 35 K (a share of 0.32) on the Karakoram). The
+//!   inversion lowers the surface temperature that the model reports
 //!   ([`EnergyBalance::month_surface_temperature_k`], with the snow cover,
-//!   the absorbed sunlight and the emission of the month's means): the
-//!   column's energy, its snow and the shares take `T − Γ z`, the emission
-//!   `A + B (T − T₀)` being the column's above the inversion. The coupled
-//!   loop ([`super::coupling`]) gives its energy balance each year the
-//!   shares of the year before ([`EnergyBalance::ice_sheet_shares`],
+//!   the absorbed sunlight and the emission of the month's means), and the
+//!   cell emits Budyko's law at that surface, `A + B (T − I − T₀)` with `I`
+//!   the inversion at the start of each sub-step (its snow cover, absorbed
+//!   sunlight and the column's emission `A + B (T − T₀)` there; "Time
+//!   stepping"), while its snow and the shares take `T − Γ z` (ticket
+//!   M4-69). The law is North & Coakley's fit of the emission to the
+//!   surface temperature reduced to sea level, and over the Antarctic
+//!   plateau the air above the inversion is warmer than the surface and the
+//!   emission follows the cold surface: the greenhouse effect
+//!   `σ T_s⁴ − OLR` is near zero or negative there (H. Schmithüsen,
+//!   J. Notholt, G. König-Langlo, P. Lemke & T. Jung 2015, "How increasing
+//!   CO2 leads to an increased negative greenhouse effect in Antarctica",
+//!   Geophys. Res. Lett. 42, 10,422–10,428). On Earth's relief (40,000
+//!   cells) the law at the NCEP/NCAR reanalysis's own 2 m temperature gives
+//!   the reanalysis's emission within −2.2 to +4.7 W/m² in the annual means
+//!   of the four 5° bands poleward of 70° S, where the column's law emitted
+//!   12.7–21.1 W/m² too much and the caps took 11.6–30.4 W/m² too much from
+//!   the transport (ticket M4-68's comparison): a column that emits as if no
+//!   inversion lay under it draws the diffusion's heat. The column keeps the
+//!   heat that the eddies bring above the inversion. The surface's emission
+//!   holds within the fitted range of the linear law only: the whole `B I`
+//!   from a column's sea-level temperature of 240 K, none at and below 230 K,
+//!   linear between ([`EnergyBalanceParams::ice_sheet_emission_share`]; the
+//!   owner's choice in ticket M4-69): on the coldest corners of the bounds
+//!   tests, planets that are one ice sheet with columns of 186–195 K, the law
+//!   emits only 27–45 W/m², less than the 52 W/m² of the inversion's cap and
+//!   nearly as much as the sunlight absorbed, where the dark share `w` is
+//!   steep, and the whole cut made the surface's emission fall as the column
+//!   warmed, so that their coupled loops did not settle within 100 years; on
+//!   Earth's relief the ramp touches only a few northern land cells colder
+//!   than 240 K at sea level in winter (the Earth calibration's values within
+//!   0.001 of the whole cut's). Inside the ramp the emission
+//!   `A + B (T − T₀) − r B I`, `r` rising by 1/10 K⁻¹, can still fall as the
+//!   column warms where `I` exceeds 10 K (down to −1.5 `B` at the 25 K cap),
+//!   a window of 10 K taken explicitly at each sub-step's start, as the
+//!   snow's ramp is; no planet of the bounds tests at seeds 1 to 3 leaves it
+//!   unsettled. The coupled loop ([`super::coupling`]) gives its energy
+//!   balance each year the shares of the year before
+//!   ([`EnergyBalance::ice_sheet_shares`],
 //!   [`EnergyBalance::set_ice_sheets`]), so that its periodic state has its
 //!   own, and the sea surface alone
 //!   ([`super::sea_surface::monthly_sea_surface_temperature`]) those of its
@@ -277,7 +313,14 @@
 //!   mean and its summer 1.5–6 K too cold; the ice shelves, which melt out
 //!   in the model's summer and so are no ice sheets, stay about 8 K too
 //!   warm, and Greenland's ice sheet, 3–4 K too cold before with the
-//!   northern land's winter, is 7–14 K too cold above 1.5 km.
+//!   northern land's winter, is 7–14 K too cold above 1.5 km. With the
+//!   emission of the reported surface (ticket M4-69; `k` = 6.5 K/km and `A` =
+//!   209.0 W/m², tuned again) the four bands poleward of 70° S emit +0.4 to
+//!   +5.6 W/m² against the reanalysis in the annual mean and +0.5 to +8.6 in
+//!   July, and take +2.9 to +9.6 W/m² from the transport; the five bands lie
+//!   within −2.4 to +3.1 K of the reanalysis in the annual mean and −4.9 to
+//!   +3.1 K in July, and Greenland's ice sheet, emitting as its cold surface,
+//!   is 13.5 K too cold above 1.5 km.
 //! - **Diffusion.** `D` stands for the heat carried by the atmosphere's
 //!   eddies and by the ocean; the model with the ocean's currents
 //!   ([`super::sea_surface`], ticket M4-05) carries the ocean's share itself
@@ -302,18 +345,20 @@
 //! the sub-step, so that each sub-step solves
 //!
 //! ```text
-//! a_i (H_i(T'_i) − H_i(T_i))/Δt + a_i B T'_i + D Σ_j w_ij h_ij (T'_i − T'_j) = a_i (Q_i (1 − α_i) − A + B T₀)
+//! a_i (H_i(T'_i) − H_i(T_i))/Δt + a_i B T'_i + D Σ_j w_ij h_ij (T'_i − T'_j) = a_i (Q_i (1 − α_i) − A + B T₀ + B I_i)
 //! ```
 //!
 //! (`α_i` the albedo of the month; `h_ij` the shares of the transport
 //! under the winter inversion at the start of the sub-step, 1 without snow
-//! or ice in the dark; `H_i(T) = C_i T` on land) by Newton's
+//! or ice in the dark; `I_i` the surface inversion of an ice sheet at the
+//! start of the sub-step, times its share within the law's range, 0
+//! without one, "Ice sheets" above; `H_i(T) = C_i T` on land) by Newton's
 //! method on the pieces of the enthalpy (ticket M4-11): from `T* = T`, each
 //! iteration takes the slope `c_i` of the piece that holds `T*_i` and
 //! solves the linear system
 //!
 //! ```text
-//! a_i (c_i/Δt + B) T'_i + D Σ_j w_ij h_ij (T'_i − T'_j) = a_i (s_i/Δt + Q_i (1 − α_i) − A + B T₀)
+//! a_i (c_i/Δt + B) T'_i + D Σ_j w_ij h_ij (T'_i − T'_j) = a_i (s_i/Δt + Q_i (1 − α_i) − A + B T₀ + B I_i)
 //! ```
 //!
 //! with `s_i = c_i T_i` where `T*_i` lies in the piece of `T_i` and
@@ -479,7 +524,10 @@
 //! and the land's `S` does not depend on `δ` (ticket M4-51; below). `S`
 //! still does not fall as `δ` rises (at a sea it is constant for `δ ≤ 0`,
 //! on land everywhere), so the iteration below stays monotone, and at a
-//! periodic state nothing changes. On the
+//! periodic state nothing changes. The emission that an ice sheet's
+//! surface inversion takes ("Ice sheets"; ticket M4-69) is likewise that
+//! of the year's own sub-steps, which the drift carries, and does not
+//! depend on `δ`: the step's operator keeps `B a` for the emission. On the
 //! planets of 8-hour days and 0.1 bar (10,000 cells, seed 1) the step had
 //! pushed open seas into the ice that the years melted again: from an
 //! ice-free start its first shift put 4,078 seas of obliquity 45° under
@@ -1140,7 +1188,13 @@
 //! - The winter inversion is that of the transport only: the surface has
 //!   no layer of its own under the atmosphere, and NCC81's emission
 //!   `A + B (T − T₀)`, a fit to the surface temperature, is emitted at the
-//!   surface temperature under the inversion too.
+//!   surface temperature under the inversion too. An ice sheet's surface
+//!   inversion is a diagnostic of the surface below the column, which
+//!   emits the law at that surface (ticket M4-69): the full `B` for the
+//!   surface's share of the emission, which over the dry plateau's thin
+//!   air is nearly all of it (Schmithüsen et al. 2015), but over a moister
+//!   polar night less: the reanalysis's Arctic in January emits 9–20 W/m²
+//!   more than the law at its own 2 m temperature (ticket M4-69).
 //! - The ice sheets (ticket M4-62) are those of the climate alone: land is
 //!   one by the snow of its warmest month, without the design's mass
 //!   balance of snowfall and melt (氷床), a thickness or a height of its
@@ -1523,10 +1577,51 @@ impl EnergyBalanceParams {
     /// surface temperature inversion over the Antarctic continent", J.
     /// Geophys. Res. 75, 4161–4169). It bounds `k z` on the high mountains
     /// of cold planets, where it would leave a surface of a few kelvins;
-    /// on Earth's relief of 40,000 cells the largest inversion is about
-    /// 18 K (Antarctica) and the largest `k z` of an ice sheet 24.5 K (the
-    /// Karakoram), under it.
+    /// on Earth's relief of 40,000 cells, with `k` = 6.5 K/km (ticket
+    /// M4-69), the inversion reaches it on the highest cells of the
+    /// Antarctic plateau and `k z` exceeds it on the Karakoram (ticket
+    /// M4-62: with 4.5 K/km the largest inversion was about 18 K and the
+    /// largest `k z` of an ice sheet 24.5 K, under it).
     pub const ICE_SHEET_INVERSION_MAX_K: f64 = 25.0;
+
+    /// The sea-level temperature (K) of an ice sheet's column from which
+    /// its whole surface inversion lowers its emission, `A + B (T − I − T₀)`
+    /// (module documentation, "Ice sheets"; ticket M4-69): 240 K, the lower
+    /// end of the temperatures over which North & Coakley (1979) fitted the
+    /// linear law, about 240 to 305 K (module documentation,
+    /// "Limitations"). Below it the share of `B I` falls linearly to none at
+    /// [`ICE_SHEET_EMISSION_NONE_K`](Self::ICE_SHEET_EMISSION_NONE_K) (the
+    /// owner's choice in ticket M4-69): on the coldest corners of the
+    /// bounds tests, a planet that is one ice sheet with columns of
+    /// 186–195 K, the law emits only 27–45 W/m², less than the 52 W/m² of
+    /// the inversion's cap, nearly as much as the sunlight absorbed, and the
+    /// whole cut made the surface's emission fall as the column warmed, so
+    /// that their coupled loops did not settle within 100 years.
+    pub const ICE_SHEET_EMISSION_FULL_K: f64 = 240.0;
+
+    /// The sea-level temperature (K) of an ice sheet's column at and below
+    /// which its surface inversion leaves its emission the column's law
+    /// (ticket M4-69): 230 K, 10 K below
+    /// [`ICE_SHEET_EMISSION_FULL_K`](Self::ICE_SHEET_EMISSION_FULL_K), a ramp
+    /// as wide as the land's snow ramp, so that the emission stays
+    /// continuous in the temperature (inside it the emission can still fall
+    /// as the column warms where the inversion exceeds 10 K: module
+    /// documentation, "Ice sheets").
+    pub const ICE_SHEET_EMISSION_NONE_K: f64 = 230.0;
+
+    /// The share of an ice sheet's surface inversion that lowers the
+    /// emission of a column of sea-level temperature `T` (K; ticket M4-69):
+    /// 1 from [`ICE_SHEET_EMISSION_FULL_K`](Self::ICE_SHEET_EMISSION_FULL_K),
+    /// 0 at and below
+    /// [`ICE_SHEET_EMISSION_NONE_K`](Self::ICE_SHEET_EMISSION_NONE_K),
+    /// linear between: within the fitted range of the linear law.
+    pub fn ice_sheet_emission_share(sea_level_k: f64) -> f64 {
+        let (none, full) = (
+            Self::ICE_SHEET_EMISSION_NONE_K,
+            Self::ICE_SHEET_EMISSION_FULL_K,
+        );
+        ((sea_level_k - none) / (full - none)).clamp(0.0, 1.0)
+    }
 
     /// `L_ice` (J/m²): 3.79 × 10⁸, the latent heat of 1.24 m of sea ice,
     /// which over the ramp of 10 K of ticket M4-11 gave Earth's ocean the
@@ -1843,7 +1938,9 @@ pub struct Budget {
     /// Sunlight absorbed, `Q (1 − α)` with the albedo of the step.
     pub absorbed_w_m2: f64,
     /// Longwave radiation emitted at the end of the step,
-    /// `A + B (T' − T₀)`.
+    /// `A + B (T' − I − T₀)`, `I` an ice sheet's surface inversion at the
+    /// start of the step times its share within the law's range (module
+    /// documentation, "Ice sheets"; 0 without one).
     pub emitted_w_m2: f64,
     /// Heat stored, `(H(T') − H(T)) / Δt`: `C (T' − T) / Δt` on land and
     /// in open water, the latent heat of the sea ice included (module
@@ -2272,8 +2369,13 @@ impl EnergyBalance {
     /// the absorbed sunlight and the emission of the month's means (module
     /// documentation, "Ice sheets"; ticket M4-62). Bit for bit `T − Γ z`
     /// without an ice sheet or without the inversion's strength `k`. The
-    /// inversion lowers only the air at the surface below the column: the
-    /// energy balance, the snow and the ice sheets take `T − Γ z`.
+    /// inversion lowers the air at the surface below the column, whose
+    /// emission is Budyko's law at that surface from a column's sea-level
+    /// temperature of 240 K, `r I` of it between 230 and 240 K and none
+    /// below (ticket M4-69, with the inversion of each sub-step's start;
+    /// module documentation, "Ice sheets"); the reported surface lies the
+    /// whole `I` below the column at every temperature, and the snow and
+    /// the ice sheets take `T − Γ z`.
     pub fn month_surface_temperature_k(
         &self,
         month: usize,
@@ -2527,6 +2629,7 @@ impl EnergyBalance {
         }
         let before = temperature_k.to_vec();
         let factors = self.inversion_factors(&before, &absorbed);
+        let inverted = self.inversion_emission_w_m2(&before, &absorbed);
         let mut start = Vec::with_capacity(n);
         self.pieces_into(&before, &mut start);
         let mut pieces = start.clone();
@@ -2547,7 +2650,11 @@ impl EnergyBalance {
                 let c = self.capacity_in(i, pieces[i]);
                 let stored =
                     self.storage_term(i, (start[i], before[i]), (pieces[i], temperature_k[i]), c);
-                rhs[i] = self.areas_sr[i] * (stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K);
+                let mut source = stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K;
+                if let Some(cut) = &inverted {
+                    source += cut[i];
+                }
+                rhs[i] = self.areas_sr[i] * source;
             }
             let mut own = None;
             let (matrix, hierarchy) = if factors.is_none()
@@ -2613,6 +2720,9 @@ impl EnergyBalance {
             area += s;
             gained += s * absorbed[i];
             emitted += s * (a + b * (temperature_k[i] - ZERO_CELSIUS_K));
+            if let Some(cut) = &inverted {
+                emitted -= s * cut[i];
+            }
             stored += s * self.stored_j_m2(i, before[i], temperature_k[i]) / dt;
         }
         debug_assert!(
@@ -2658,6 +2768,51 @@ impl EnergyBalance {
         } else {
             Some(factors)
         }
+    }
+
+    /// The emission (W/m²) that each cell's surface inversion on an ice
+    /// sheet takes from the law of its column, `B I` (module documentation,
+    /// "Ice sheets"; ticket M4-69), at the sea-level temperatures
+    /// `sea_level_k` (K) under the absorbed sunlight `absorbed_w_m2` (W/m²,
+    /// one per cell): `I` [`EnergyBalanceParams::ice_sheet_inversion_k`]
+    /// with the snow cover of the column's surface `T − Γ z` and the dark
+    /// share of the column's emission `A + B (T − T₀)`, as the reported
+    /// surface and the winter inversion's shares take them, so that the
+    /// cell emits Budyko's law at the surface it reports,
+    /// `A + B (T − I − T₀)`, within the law's fitted range: times
+    /// [`EnergyBalanceParams::ice_sheet_emission_share`] of `T` (none below
+    /// 230 K). `None` where no cell has an ice sheet or the
+    /// inversion has no strength (`k` = 0), so that the sub-steps are those
+    /// without it bit for bit.
+    pub(crate) fn inversion_emission_w_m2(
+        &self,
+        sea_level_k: &[f64],
+        absorbed_w_m2: &[f64],
+    ) -> Option<Vec<f64>> {
+        let p = &self.params;
+        if p.ice_sheet_inversion_k_m <= 0.0 || self.ice_sheet.iter().all(|&s| s <= 0.0) {
+            return None;
+        }
+        let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
+        let lapse = p.lapse_rate_k_m;
+        Some(
+            (0..self.len())
+                .map(|i| {
+                    let share = self.ice_sheet[i];
+                    if share > 0.0 {
+                        let z = self.elevation_m[i];
+                        let cover = p.ice_fraction(self.ocean[i], sea_level_k[i] - lapse * z);
+                        let emitted = a + b * (sea_level_k[i] - ZERO_CELSIUS_K);
+                        let within = EnergyBalanceParams::ice_sheet_emission_share(sea_level_k[i]);
+                        within
+                            * b
+                            * p.ice_sheet_inversion_k(z, share, cover, absorbed_w_m2[i], emitted)
+                    } else {
+                        0.0
+                    }
+                })
+                .collect(),
+        )
     }
 
     /// The cover of snow or ice and the absorbed sunlight (W/m²) of cell `i`

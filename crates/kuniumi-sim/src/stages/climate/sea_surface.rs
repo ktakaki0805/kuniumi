@@ -36,6 +36,11 @@
 //!                   + s_i Σ_k u_k (T_k − T_fz)                       (its return)
 //! ```
 //!
+//! (on land under an ice sheet's surface inversion `I_i` the emission is
+//! `A + B (T_i − I_i − T₀)`, the law at the surface the model reports,
+//! within the law's fitted range; [`super::energy_balance`], "Ice sheets";
+//! ticket M4-69).
+//!
 //! - **Advection.** `Q_e` is the transport of the currents through each
 //!   Voronoi edge out of the cell ([`super::ocean::OceanCurrents::
 //!   transport_m3_s`], m³/s: exactly 0 through coasts and antisymmetric bit
@@ -323,8 +328,10 @@
 //! a_i C_air dT_i/dt   = a_i [Q_i (1 − α_i) − A − B (T_i − T₀)] + D Σ_j w_ij h_ij (X_j − T_i)
 //! ```
 //!
-//! the last for land, with `X_j` the air node of an ocean neighbour and the
-//! node of a land one, and `h_ij` the harmonic mean of the two cells' shares
+//! the last for land (its emission `A + B (T_i − I_i − T₀)` under an ice
+//! sheet's surface inversion `I_i`, ticket M4-69), with `X_j` the air node
+//! of an ocean neighbour and the node of a land one, and `h_ij` the
+//! harmonic mean of the two cells' shares
 //! of the transport under the winter inversion (above), whose shares are 1
 //! at the ocean cells (below, "The winter inversion at sea"). `H_o(T) =
 //! H(T) − C_air (T − T_m)`: its slope is the
@@ -1372,6 +1379,25 @@
 //! 5–10° N and S, and its large ocean's equator 2.81 K warmer in its western
 //! third than in its eastern; the tests' bounds follow, as in ticket M4-61.
 //!
+//! Since ticket M4-69 an ice sheet emits Budyko's law at the surface it
+//! reports ([`super::energy_balance`], "Ice sheets"), so its column keeps the
+//! heat that the transport brings above the inversion; `k` and `A` were tuned
+//! again on 40,000 cells of Earth's relief, 6.5 K/km and 209.0 W/m²
+//! (`α_sheet` 0.72 kept: the search's darker sheet on 10,000 cells absorbs
+//! 10–13 W/m² too much on the plateau on 40,000; 208.75 W/m² scores nearly
+//! the same but leaves corners 112 and 114 of the bounds tests unsettled at
+//! seed 1). The four bands poleward of 70° S then emit +0.4 to +5.6 W/m²
+//! against the reanalysis in the annual mean (+12.7 to +21.1 before) and take
+//! +2.9 to +9.6 W/m² from the transport (+11.6 to +30.4); the Antarctic bands
+//! from 67.5° S to 87.5° S lie within −2.4 to +3.1 K of the reanalysis in the
+//! annual mean and −4.9 to +3.1 K in July, the zonal temperature's RMS 1.685,
+//! 2.011 and 2.265 K (annual, January, July), 2.998 K over land, the global
+//! mean −0.037 K; Greenland's ice sheet, emitting as its cold surface, is
+//! 13.5 K too cold above 1.5 km (follow-up M4-63). On the Earth-parameter
+//! world (seed 1, 40,000 cells) the coupled state is 286.827 K, −28.423 K and
+//! every 10° band within 2.64 K of North & Coakley's fit, 0.947 m/yr and
+//! 26.83 kg/m²; the tests' bounds follow, as in ticket M4-61.
+//!
 //! # Limitations
 //!
 //! - With the single layer the atmosphere's diffusion acts on the sea
@@ -1916,15 +1942,19 @@ impl SeaSurfaceParams {
     /// which the sea is under full ice (ticket M4-28).
     pub const FREEZING_TEMPERATURE_K: f64 = EnergyBalanceParams::SEA_WATER_FREEZING_TEMPERATURE_K;
 
-    /// Earth's `A` (W/m²) for the energy balance with currents: 208.25,
+    /// Earth's `A` (W/m²) for the energy balance with currents: 209.0,
     /// tuned on Earth's relief within the published fits of the outgoing
     /// longwave radiation, 202 W/m² (M. I. Budyko 1969) to 212 W/m² (R. D.
     /// Cess 1976; North & Coakley's 203.3), so that the climate's zonal
     /// means broadly match the observed (module documentation,
-    /// "Calibration"; with the ice sheets in ticket M4-62, whose brighter
-    /// snow cooled the planet: the search's 208.5 scores the same on 40,000
-    /// cells but leaves two hot water worlds of the bounds tests unsettled,
-    /// corner 112 at seed 3 and corner 114 at seed 2; 209.5 in ticket M4-60,
+    /// "Calibration"; with the ice sheets' emission at their reported
+    /// surface in ticket M4-69, whose warmer columns warmed the planet:
+    /// 208.75 scores nearly the same on 40,000 cells but leaves two hot water
+    /// worlds of the bounds tests unsettled, corners 112 and 114 at seed 1,
+    /// which 209.0 settles; 208.25 with the ice sheets in ticket M4-62,
+    /// whose brighter snow cooled the planet: the search's 208.5 scored the
+    /// same on 40,000 cells but left corner 112 at seed 3 and corner 114 at
+    /// seed 2 unsettled; 209.5 in ticket M4-60,
     /// the default since ticket M4-61; 203.2
     /// fitted with the equatorial easterly and the thermocline on the
     /// Earth-parameter world, ticket M4-52; 203.0 with the Ekman overturning
@@ -1935,7 +1965,7 @@ impl SeaSurfaceParams {
     /// ice of ticket M4-11 before them, 202.8 with the zenith angle law of
     /// the albedo before that, 202.6 with the `P₂` form); the energy balance
     /// alone has 202.8.
-    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 208.25;
+    pub const EARTH_OLR_AT_FREEZING_W_M2: f64 = 209.0;
 
     /// Earth's `D` (W m⁻² K⁻¹) for the energy balance with currents: 0.475,
     /// tuned on Earth's relief within 0.38–0.65, the range of the
@@ -2005,9 +2035,11 @@ impl SeaSurfaceParams {
 
     /// `k` (K/m) of the energy balance with currents, the strength of an
     /// ice sheet's surface inversion in the dark per metre of its height
-    /// ([`super::energy_balance`], "Ice sheets"; ticket M4-62): 4.5 K/km,
-    /// tuned on Earth's relief with `A` and `α_sheet` within 0–7.5 K/km, a
-    /// range approved by the owner with ticket M4-62's plan: over the
+    /// ([`super::energy_balance`], "Ice sheets"): 6.5 K/km, tuned on
+    /// Earth's relief with `A` within 0–7.5 K/km, a range approved by the
+    /// owner with ticket M4-62's plan, after the ice sheets came to emit at
+    /// their reported surface (ticket M4-69; 4.5 K/km, tuned with `A` and
+    /// `α_sheet`, in ticket M4-62): over the
     /// Antarctic ice sheet the winter inversion generally exceeds 20 K on
     /// the plateau and weakens towards the coast (J. Phillpot & J. W.
     /// Zillman 1970, "The surface temperature inversion over the Antarctic
@@ -2016,7 +2048,7 @@ impl SeaSurfaceParams {
     /// inversion", Int. J. Climatol. 16, 1333–1342), about 7.5 K/km over the
     /// 3.3 km of the plateau (module documentation, "Calibration"); none
     /// before.
-    pub const EARTH_ICE_SHEET_INVERSION_K_M: f64 = 4.5e-3;
+    pub const EARTH_ICE_SHEET_INVERSION_K_M: f64 = 6.5e-3;
 
     /// `γ` (W m⁻² K⁻¹) of the two layers (module documentation, "The mixed
     /// layer"): 27.4, tuned on Earth's relief within 15–35 W m⁻² K⁻¹, a
@@ -2111,7 +2143,8 @@ impl SeaSurfaceParams {
     /// `g` before), and its ice sheets' albedo and inversion by
     /// [`EARTH_ICE_SHEET_ALBEDO`](Self::EARTH_ICE_SHEET_ALBEDO) and
     /// [`EARTH_ICE_SHEET_INVERSION_K_M`](Self::EARTH_ICE_SHEET_INVERSION_K_M)
-    /// (tuned on Earth's relief with `A`, ticket M4-62; none before).
+    /// (tuned on Earth's relief with `A`, tickets M4-62 and M4-69; none
+    /// before).
     pub fn energy_balance(params: &PlanetParams) -> EnergyBalanceParams {
         EnergyBalanceParams {
             ocean_albedo: Self::EARTH_OCEAN_ALBEDO,
@@ -2315,7 +2348,9 @@ pub struct SeaSurfaceBudget {
     /// Sunlight absorbed, `Q (1 − α)` with the albedo of the step.
     pub absorbed_w_m2: f64,
     /// Longwave radiation emitted at the end of the step,
-    /// `A + B (T' − T₀)`.
+    /// `A + B (T' − I − T₀)`, `I` an ice sheet's surface inversion at the
+    /// start of the step ([`super::energy_balance`], "Ice sheets"; ticket
+    /// M4-69; 0 without one).
     pub emitted_w_m2: f64,
     /// Heat stored, `(H(T') − H(T)) / Δt`, the enthalpy of an ocean cell
     /// with the latent heat of its sea ice and `C T` on land
@@ -3800,6 +3835,8 @@ impl SeaSurfaceModel {
         }
         let before = temperature_k.to_vec();
         let factors = balance.inversion_factors(&before, &absorbed);
+        // The ice sheets' surfaces emit as cold (ticket M4-69; none at sea).
+        let inverted = balance.inversion_emission_w_m2(&before, &absorbed);
         let frozen_into = |t: &[f64], out: &mut Vec<bool>| {
             out.clear();
             out.extend((0..n).map(|i| ocean[i] && t[i] < t_fz));
@@ -3860,8 +3897,11 @@ impl SeaSurfaceModel {
                     (pieces[i], temperature_k[i]),
                     c,
                 );
-                rhs[i] = areas[i] * (stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K)
-                    + couplings[i] * t_d;
+                let mut source = stored / dt + absorbed[i] - a + b * ZERO_CELSIUS_K;
+                if let Some(cut) = &inverted {
+                    source += cut[i];
+                }
+                rhs[i] = areas[i] * source + couplings[i] * t_d;
                 if any_frozen {
                     rhs[i] += self.frozen_inflow(month, i, &frozen);
                 }
@@ -3966,6 +4006,9 @@ impl SeaSurfaceModel {
             area += s;
             gained += s * absorbed[i];
             emitted += s * (a + b * (temperature_k[i] - ZERO_CELSIUS_K));
+            if let Some(cut) = &inverted {
+                emitted -= s * cut[i];
+            }
             stored += s * balance.stored_j_m2(i, before[i], temperature_k[i]) / dt;
             upwelled += couplings[i] * (temperature_k[i] - t_d);
         }

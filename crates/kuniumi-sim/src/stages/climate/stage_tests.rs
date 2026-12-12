@@ -29,7 +29,7 @@ use core::f64::consts::PI;
 use std::sync::OnceLock;
 
 use kuniumi_math::rng::fnv1a64;
-use kuniumi_math::units::SECONDS_PER_YEAR;
+use kuniumi_math::units::{SECONDS_PER_YEAR, ZERO_CELSIUS_K};
 use kuniumi_world::{FieldKind, PlanetParams, Settings, World};
 
 use super::insolation::monthly_insolation;
@@ -424,10 +424,13 @@ fn ice_sheets_cool_the_coupled_state_s_plateau() {
     // polar night (no sunlight in July, so `w` = 1) its reported surface
     // lies `k z` below `T − Γ z` (full snow, a whole ice sheet); without
     // them the reported surface is `T − Γ z` bit for bit. The column itself
-    // (the sea-level temperature) is colder under the ice sheets' albedo,
-    // and the inversion leaves it bit for bit (`k` = 0 with the same
-    // albedo). And the loop sets the ice sheets each year: from a start
-    // whose plateau is 60 K warmer, so that its first year has no ice sheet
+    // (the sea-level temperature) is colder under the ice sheets' albedo
+    // (both without the inversion), and warmer with the inversion than
+    // without it (`k` = 0 with the same albedo), whose surface emits less
+    // than the column would, so that the plateau emits less in the annual
+    // mean (ticket M4-69). And the loop sets the ice sheets each year: from
+    // a start whose plateau is 60 K warmer, so that its first year has no
+    // ice sheet
     // (and set once, none would follow), it reaches the plateau's periodic
     // state of the run from the energy balance's start within 0.05 K.
     let params = PlanetParams::earth();
@@ -461,7 +464,8 @@ fn ice_sheets_cool_the_coupled_state_s_plateau() {
     let without = run(&bare);
     assert_eq!(sheets.energy_balance, without.energy_balance);
     let p = earth.sea_surface_balance;
-    // The inversion lowers only the reported surface.
+    // The inversion lowers the reported surface, which emits as cold, so
+    // the column under it keeps more heat (ticket M4-69).
     let flat = run(&ClimateParams {
         sea_surface_balance: EnergyBalanceParams {
             ice_sheet_inversion_k_m: 0.0,
@@ -469,14 +473,35 @@ fn ice_sheets_cool_the_coupled_state_s_plateau() {
         },
         ..earth
     });
-    assert_eq!(
-        flat.sea_surface.temperature.sea_level_k,
-        sheets.sea_surface.temperature.sea_level_k
-    );
     assert_ne!(
         flat.sea_surface.temperature.surface_k,
         sheets.sea_surface.temperature.surface_k
     );
+    let warmer = plateau
+        .iter()
+        .map(|&i| {
+            mean_of_months(&sheets.sea_surface.temperature.sea_level_k, i)
+                - mean_of_months(&flat.sea_surface.temperature.sea_level_k, i)
+        })
+        .sum::<f64>()
+        / plateau.len() as f64;
+    // The annual emission of the plateau, Budyko's law at the reported
+    // surface within the law's range (the inversion `(T − Γ z) − T_s`).
+    let emission = |c: &Climate| -> f64 {
+        let t = &c.sea_surface.temperature;
+        let (a, b, lapse) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k, p.lapse_rate_k_m);
+        let mut sum = 0.0;
+        for &i in &plateau {
+            for k in 0..MONTHS {
+                let sea = t.sea_level_k[k][i];
+                let inversion = (sea - lapse * 3000.0) - t.surface_k[k][i];
+                let within = EnergyBalanceParams::ice_sheet_emission_share(sea);
+                sum += a + b * (sea - ZERO_CELSIUS_K) - within * b * inversion;
+            }
+        }
+        sum / (MONTHS * plateau.len()) as f64
+    };
+    let (emitted, emitted_flat) = (emission(&sheets), emission(&flat));
     assert!(p.ice_sheet_albedo > p.ice_albedo && p.ice_sheet_inversion_k_m > 0.0);
     let lapse = p.lapse_rate_k_m;
     let t = &sheets.sea_surface.temperature;
@@ -484,7 +509,7 @@ fn ice_sheets_cool_the_coupled_state_s_plateau() {
     let (mut colder, mut column, mut dark) = (0.0, 0.0, 0);
     for &i in &plateau {
         column += mean_of_months(&without.sea_surface.temperature.sea_level_k, i)
-            - mean_of_months(&t.sea_level_k, i);
+            - mean_of_months(&flat.sea_surface.temperature.sea_level_k, i);
         let warmest = (0..MONTHS)
             .map(|k| t.sea_level_k[k][i] - lapse * 3000.0)
             .fold(f64::NEG_INFINITY, f64::max);
@@ -507,11 +532,17 @@ fn ice_sheets_cool_the_coupled_state_s_plateau() {
     let column = column / plateau.len() as f64;
     println!(
         "{} plateau cells, {dark} dark in July, {colder:.2} K colder in the annual mean, \
-         the column {column:.2} K",
+         the column {column:.2} K under the albedo; the inversion's emission {warmer:.2} K \
+         warmer, the plateau emitting {emitted:.2} W/m² against {emitted_flat:.2}",
         plateau.len()
     );
     assert!(dark > 0 && colder > 3.0, "{colder} K");
     assert!(column > 1.0, "{column} K");
+    assert!(warmer > 2.0, "{warmer} K");
+    assert!(
+        emitted < emitted_flat,
+        "{emitted} against {emitted_flat} W/m²"
+    );
     // From a warm start, the ice sheets of the years.
     let mut warm = sheets.energy_balance.clone();
     for month in warm.sea_level_k.iter_mut().chain(warm.surface_k.iter_mut()) {
@@ -954,35 +985,40 @@ fn golden_fingerprints_of_the_climate_stage() {
 /// world-breaking; every field changed, `temperature_annual` was
 /// 0x49BC_44E6_895A_F3C9) after the other tests passed and the maps of
 /// out/M4-62/world were viewed.
+/// Recorded again in ticket M4-69 (the ice sheets' emission at their
+/// reported surface within the linear law's range, their `k` of 6.5 K/km and
+/// the coupled state's `A` of 209.0 W/m²; world-breaking; every field
+/// changed, `temperature_annual` was 0x5AAC_F892_E4C9_5667) after the other tests
+/// passed and the maps of out/M4-69/world were viewed.
 const GOLDEN_FINGERPRINTS: [(&str, u64); 30] = [
-    ("temperature_annual", 0x5AAC_F892_E4C9_5667),
-    ("temperature_m01", 0x07BD_54D5_FD29_3404),
-    ("temperature_m02", 0x419D_F2F5_9D8A_5B67),
-    ("temperature_m03", 0x9E49_3A6B_CCFF_7996),
-    ("temperature_m04", 0x1C03_9FAB_F2EF_3870),
-    ("temperature_m05", 0x9D48_41B5_6075_AD9A),
-    ("temperature_m06", 0x876C_69E8_FC6F_2C20),
-    ("temperature_m07", 0xF61C_6D86_374C_B579),
-    ("temperature_m08", 0x9F3B_468B_A823_D127),
-    ("temperature_m09", 0x4FCD_426B_B7C1_0D31),
-    ("temperature_m10", 0xC446_053A_A97A_75F4),
-    ("temperature_m11", 0xAA1E_D4FF_D70F_8C10),
-    ("temperature_m12", 0x5062_D29E_DDA5_932F),
-    ("precipitation_annual", 0xA3B7_91B5_E39C_6FBF),
-    ("precipitation_m01", 0xFC92_A2BC_B7B4_C87F),
-    ("precipitation_m02", 0x673E_6EC2_AB83_1F80),
-    ("precipitation_m03", 0xF22E_0F7B_6992_5711),
-    ("precipitation_m04", 0x72F8_760D_21E7_E98A),
-    ("precipitation_m05", 0x3048_760D_CDA1_D3D7),
-    ("precipitation_m06", 0xC177_6370_DFD9_0628),
-    ("precipitation_m07", 0xA8E0_5783_C5D1_32D9),
-    ("precipitation_m08", 0xFD64_4247_D98E_3BBD),
-    ("precipitation_m09", 0x4BF3_A6B4_57E4_0B78),
-    ("precipitation_m10", 0xF4E3_75AB_D293_FEEC),
-    ("precipitation_m11", 0xAB23_D7F2_8F0F_E0E4),
-    ("precipitation_m12", 0x306C_B98C_EE52_547D),
-    ("wind_east", 0x5B69_BCEC_0D2E_D42A),
-    ("wind_north", 0x05E6_A46A_AA5B_92FB),
-    ("current_east", 0xDF2C_A609_E5A0_08A4),
-    ("current_north", 0x41B2_5BF8_7AED_C7F0),
+    ("temperature_annual", 0x2B97_A61E_0075_7485),
+    ("temperature_m01", 0xEB96_BA57_112B_1FA0),
+    ("temperature_m02", 0x7BB0_6832_7367_AF8E),
+    ("temperature_m03", 0xEC5E_AE02_3758_5DAB),
+    ("temperature_m04", 0xAA64_2300_989E_2C3E),
+    ("temperature_m05", 0x4040_5F74_081F_3236),
+    ("temperature_m06", 0x57C0_6A8D_8130_D55D),
+    ("temperature_m07", 0x3E01_74A2_BE13_4E2D),
+    ("temperature_m08", 0xB23A_2613_73A9_D058),
+    ("temperature_m09", 0xD08D_FBB0_8C8A_57AD),
+    ("temperature_m10", 0x68E8_4574_CA97_23C0),
+    ("temperature_m11", 0xC250_DBEF_D0F6_B2F6),
+    ("temperature_m12", 0x9191_0325_F094_C7EC),
+    ("precipitation_annual", 0x7E72_5848_D3C4_1F7F),
+    ("precipitation_m01", 0xE11A_4711_D658_AAE4),
+    ("precipitation_m02", 0x211E_B435_B9E7_6942),
+    ("precipitation_m03", 0x2F36_FE24_9C39_A12D),
+    ("precipitation_m04", 0x75DD_BE32_B18E_AEDB),
+    ("precipitation_m05", 0x2EEC_2AD9_C43C_6839),
+    ("precipitation_m06", 0x88AE_98D8_AE9C_0E54),
+    ("precipitation_m07", 0x1875_8309_CBD1_D45D),
+    ("precipitation_m08", 0xE919_7131_3628_AD71),
+    ("precipitation_m09", 0x02DA_7148_154B_15D1),
+    ("precipitation_m10", 0xEAC4_E046_FFF3_9E10),
+    ("precipitation_m11", 0xD40C_296C_E867_1E6A),
+    ("precipitation_m12", 0xC22E_A464_0E8E_2F17),
+    ("wind_east", 0x5C5D_5F5A_CEF2_F772),
+    ("wind_north", 0xE6AC_3E30_7CA7_91BF),
+    ("current_east", 0xE700_0583_E0D4_D95B),
+    ("current_north", 0xF22A_F417_7FD3_F89F),
 ];

@@ -826,6 +826,32 @@ mod tests {
     /// too at seed 8) and corner 16 at 0° at seed 3 with e = 0.6 and corner
     /// 48 at 0° at seed 1 with e = 0.0167 newly settled; every value finite
     /// (`out/M4-62/scan-*.tsv`; follow-up M4-67).
+    ///
+    /// The ice sheets' emission at their reported surface within the linear
+    /// law's range, their `k` of 6.5 K/km and the coupled state's `A` of
+    /// 209.0 W/m² (ticket M4-69) keep every list empty: the bounds tests at
+    /// seed 3 in release and debug builds, and a scratch scan of the stage's
+    /// models of the 135 planets at seeds 1 to 3 in which every model of
+    /// every planet settles, corner 112's loop at seed 1 too (90 years;
+    /// unsettled before), every value finite and no warning, the coupled
+    /// loops in 1,417, 1,353 and 1,342 years summed (1,434, 1,348 and
+    /// 1,269), Earth's in 13, 14 and 14 (14, 15 and 13). With the whole cut
+    /// at every column's temperature, the approved emission before the
+    /// ramp, corner 68's loop at seeds 1 to 3 and corner 70's at seed 3 (the
+    /// coldest corners, one ice sheet with columns of 186–195 K) were not
+    /// periodic after 100 years (1,768, 1,739 and 1,663 years summed; the
+    /// owner chose the ramp). The `A` of 208.75 W/m², which scores nearly
+    /// the same on Earth's relief, left corners 112 and 114 at seed 1
+    /// unsettled, and 209.25 W/m² corner 112 at seeds 1 and 2 and corner 114
+    /// at seed 1. Of corners 112–127 at seeds 1 to 10 two loops are not
+    /// periodic after 100 years: corner 112 at seed 8 (0.93 K in its 100th
+    /// year) and corner 114 at seed 5 newly (corner 112 at seed 1 newly
+    /// settled); off the box 19 of the 864 planets of ticket M4-38's scan
+    /// (18 before; the owner accepted them): corner 16 at obliquity 0° and
+    /// e = 0.6 at seed 3 and corner 48 at 0° and e = 0.0167 at seed 1 newly,
+    /// the two that ticket M4-62 settled, and corner 16 at 0° and e = 0.3 at
+    /// seed 8 newly settled; every value finite (`out/M4-69/scan/*.tsv`;
+    /// follow-up M4-67).
     const UNSETTLED_ENERGY_BALANCE: [u32; 0] = [];
 
     /// The corners whose currents of the coupled state miss the solver's

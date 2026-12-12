@@ -3266,7 +3266,11 @@ fn golden_fingerprint_of_earth_moisture() {
 /// whose albedo limits the evaporation; world-breaking; was
 /// 0xC770_9B71_A3CD_290F) after the other tests passed and the maps of
 /// out/M4-62/world were viewed (4 years).
-const GOLDEN_FINGERPRINT: u64 = 0xF146_73B9_65F0_D16E;
+/// Recorded again in ticket M4-69 (the ice sheets' emission at their
+/// reported surface within the linear law's range, `k` 6.5 K/km and `A`
+/// 209.0 W/m²; world-breaking; was 0xF146_73B9_65F0_D16E) after the other tests passed
+/// and the maps of out/M4-69/world were viewed (4 years).
+const GOLDEN_FINGERPRINT: u64 = 0xA1D6_5D34_056E_83E2;
 
 #[test]
 fn the_months_without_the_limit_are_those_of_ticket_m4_06() {

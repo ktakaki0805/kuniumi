@@ -155,3 +155,12 @@ mise exec -- python tools/calibrate_search.py --config tools/calibrate_search.js
     --data data/earth --out out/M4-62/search --margin 0.95 --rounds 6 --jobs 6 \
     --keys sea_surface_balance.olr_at_freezing_w_m2,sea_surface_balance.ice_sheet_albedo,sea_surface_balance.ice_sheet_inversion_k_m
 ```
+
+Ticket M4-69 made the ice sheets emit Budyko's law at the surface they
+report. The same search (`--keys` as above) on 10,000 cells ended at
+`α_sheet` 0.655 and `k` 7.5 K/km, whose darker sheet absorbs 10–13 W/m²
+more than the reanalysis on the Antarctic plateau on 40,000 cells and
+scores worse there, so that ticket tuned `k` and `A` on 40,000 cells
+instead, by `kuniumi calibrate --set` runs scored with `--score` among
+those that meet its targets for the polar budget (the runs in its
+Result).

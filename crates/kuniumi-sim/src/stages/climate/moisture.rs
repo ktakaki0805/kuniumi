@@ -193,8 +193,9 @@
 //!   not at each sub-step's, and since ticket M4-62 the albedo of an ice
 //!   sheet where the warmest month leaves the land under snow,
 //!   [`super::energy_balance`], "Ice sheets"; the surface temperature of the
-//!   column, without the ice sheets' surface inversion, which lowers only
-//!   the reported 2 m air, here as for the vapour's saturation): on the
+//!   column, without the ice sheets' surface inversion, which lowers the
+//!   reported 2 m air and its emission but not the column, here as for the
+//!   vapour's saturation): on the
 //!   ocean the annual mean, since the mixed layer
 //!   stores the season's heat; on land the month's, since its heat
 //!   capacity is the air column's, which forgets its start within weeks
@@ -2537,10 +2538,10 @@ pub fn monthly_moisture_with(
 /// `sea_level_m` (0 at sea), as
 /// [`super::energy_balance::EnergyBalance::surface_temperature_k`] gives
 /// it, bit for bit. It is `temperature`'s surface temperature but
-/// for the surface inversion of the ice sheets, which lowers only the
-/// reported 2 m air below the column (ticket M4-62;
-/// [`super::energy_balance`], "Ice sheets"): the moisture's vapour, snow
-/// and ice sheets are the column's.
+/// for the surface inversion of the ice sheets, which lowers the reported
+/// 2 m air below the column and the emission with it (tickets M4-62 and
+/// M4-69; [`super::energy_balance`], "Ice sheets"): the moisture's vapour,
+/// snow and ice sheets are the column's.
 fn column_surface_k(
     balance: &EnergyBalanceParams,
     heights_m: &[f64],

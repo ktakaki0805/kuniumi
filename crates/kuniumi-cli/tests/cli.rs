@@ -648,6 +648,12 @@ fn generate_writes_a_world_that_reads_back() {
 /// 0x25AC_916E_5130_7058) after the tests of `stages::climate` passed
 /// and the maps of `out/M4-62/world` were looked at; the 16 others are
 /// unchanged by it.
+/// And again by ticket M4-69 (the ice sheets' emission at their reported
+/// surface within the linear law's range, their `k` of 6.5 K/km and the
+/// coupled state's `A` of 209.0 W/m², world-breaking; `temperature_annual`
+/// was 0x3E44_67B9_4B85_30DE) after the tests of `stages::climate` passed and the
+/// maps of `out/M4-69/world` were looked at; the 16 others are unchanged by
+/// it.
 const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("cell_area", 0x3293_5063_C4BF_C82D),
     ("neighbor_count", 0xBCFA_B43E_DA1C_53F6),
@@ -662,36 +668,36 @@ const GOLDEN_FIELDS: [(&str, u64); 46] = [
     ("uplift_rate", 0x05E7_9013_D625_1ECB),
     ("trench", 0xA2D4_773C_1D13_3C93),
     ("surface_height", 0xDB1E_0D68_718E_F38C),
-    ("temperature_annual", 0x3E44_67B9_4B85_30DE),
-    ("temperature_m01", 0x6308_F266_F8A4_F715),
-    ("temperature_m02", 0x57D2_162B_A10A_5949),
-    ("temperature_m03", 0xC08E_479F_3B3B_FE7D),
-    ("temperature_m04", 0x01A6_FDC6_1EC4_4050),
-    ("temperature_m05", 0x78C7_7EA7_1BD9_0367),
-    ("temperature_m06", 0x3B0E_B98B_7C89_270A),
-    ("temperature_m07", 0x7994_7DFD_62C1_DA22),
-    ("temperature_m08", 0x0C20_43CC_DDD7_BB4B),
-    ("temperature_m09", 0x436D_FEB9_AC96_6460),
-    ("temperature_m10", 0xCC86_A6F6_331E_B5A7),
-    ("temperature_m11", 0x5D7C_548A_82C8_EC76),
-    ("temperature_m12", 0x052B_B0FA_033F_F476),
-    ("precipitation_annual", 0x54D6_4000_D5CF_5D4F),
-    ("precipitation_m01", 0x9D7F_2501_D1B2_7F41),
-    ("precipitation_m02", 0x8387_62E3_6373_3EED),
-    ("precipitation_m03", 0x044F_F3C0_15E9_2D25),
-    ("precipitation_m04", 0x5E76_C1B2_AB18_8D01),
-    ("precipitation_m05", 0x1F20_63F5_4228_04AD),
-    ("precipitation_m06", 0x7962_1757_FB0A_39B9),
-    ("precipitation_m07", 0xC752_8992_95E0_2AB1),
-    ("precipitation_m08", 0xF1F0_FC0F_149C_D4AE),
-    ("precipitation_m09", 0x36E2_8BA2_A8E9_57E2),
-    ("precipitation_m10", 0x5CEC_D6DE_660A_5C58),
-    ("precipitation_m11", 0x09AC_55D7_A0FA_4971),
-    ("precipitation_m12", 0x50B2_E911_B539_40FF),
-    ("wind_east", 0x49FA_CF69_8C0B_7DEE),
-    ("wind_north", 0xF275_F69F_710F_0F82),
-    ("current_east", 0x1615_2355_2777_A530),
-    ("current_north", 0x23E1_8CA3_75BA_C4D9),
+    ("temperature_annual", 0x1122_299B_58E5_59F0),
+    ("temperature_m01", 0xB498_97A3_FE1B_4BDD),
+    ("temperature_m02", 0x9639_8015_9A5F_AF10),
+    ("temperature_m03", 0x91DF_A40A_3E8C_6C6C),
+    ("temperature_m04", 0xAADC_6A1C_DBC0_205E),
+    ("temperature_m05", 0x757D_1B1E_1EC6_2A1B),
+    ("temperature_m06", 0x4338_AB56_18B5_D363),
+    ("temperature_m07", 0xB19C_C131_D2A6_4FF2),
+    ("temperature_m08", 0x91CC_DA02_E64F_A0C4),
+    ("temperature_m09", 0x5534_C5AB_2571_3AE8),
+    ("temperature_m10", 0x04CF_FA05_C9EF_D11B),
+    ("temperature_m11", 0x382D_FAE7_A92C_F2E0),
+    ("temperature_m12", 0x5C1E_3296_BB5E_53B9),
+    ("precipitation_annual", 0x1A38_2CE3_4367_E72F),
+    ("precipitation_m01", 0x72A0_EE29_E0D6_82A2),
+    ("precipitation_m02", 0xEE92_E5A3_58A0_139B),
+    ("precipitation_m03", 0xE2C5_85AF_3729_8F39),
+    ("precipitation_m04", 0x2D12_16C5_3A35_7D30),
+    ("precipitation_m05", 0xFC47_15FD_8F54_2F93),
+    ("precipitation_m06", 0x445C_A320_2060_2B85),
+    ("precipitation_m07", 0xB8CE_82CA_79E7_B595),
+    ("precipitation_m08", 0x7953_5681_F873_6F92),
+    ("precipitation_m09", 0x4BEF_3235_45B7_64EF),
+    ("precipitation_m10", 0x6FFC_EF4A_B5E3_EA7C),
+    ("precipitation_m11", 0x8923_F789_F664_AB5F),
+    ("precipitation_m12", 0xCBD2_7708_2E76_5989),
+    ("wind_east", 0x9FBA_DF29_CF60_B8DE),
+    ("wind_north", 0x1F93_7DE3_F0E5_F9AA),
+    ("current_east", 0x4FB9_ECF9_56EB_26BF),
+    ("current_north", 0x4ACE_8F85_CD51_0AEA),
     ("drainage_area", 0x74B7_97DE_863F_9C2A),
     ("discharge", 0x714B_06C0_204A_48F6),
     ("depression_depth", 0x2128_8731_7CB9_00EB),
@@ -1082,6 +1088,12 @@ fn generate_reads_the_planet_file_and_the_command_line_overrides_cells() {
 
 #[test]
 fn generate_prints_the_warnings_of_the_stages() {
+    // Since the ice sheets emit at their reported surface and the coupled
+    // state's `A` is 209.0 W/m² (ticket M4-69) this planet still warns: its
+    // loop changes by 0.93 K in its 100th year. Of corners 112 to 127 at
+    // seeds 1 to 10 two coupled loops are not periodic after 100 years (the
+    // ticket's scratch scan, `out/M4-69/scan/cli-a209.0-k6.5.tsv`): corner
+    // 112 at seed 8 and corner 114 at seed 5 (corner 112 at seed 1 settles).
     // Since the ice sheets and the coupled state's `A` of 208.25 W/m² of
     // ticket M4-62 the planet this test took before (corner 112 at seed 6,
     // below) settles. Of corners 112 to 127 at seeds 1 to 10 two coupled
