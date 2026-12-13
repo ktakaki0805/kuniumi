@@ -187,7 +187,8 @@ parallel with later milestones.
 | [M4-62](M4-62-antarctic-plateau.md) | The cold of the Antarctic plateau | M4-61 |
 | [M4-68](M4-68-observed-toa-budget.md) | The observed top-of-atmosphere budget in the Earth calibration | M4-62 |
 | [M4-69](M4-69-polar-cap-budget.md) | The top-of-atmosphere budget of the polar caps | M4-68 |
-| [M4-70](M4-70-perennial-sea-ice.md) | The perennial sea ice of the Arctic | M4-69 |
+| [M4-70](M4-70-perennial-sea-ice.md) | Sea ice with a thickness | M4-69 |
+| [M4-71](M4-71-perennial-sea-ice-earth.md) | The perennial sea ice on Earth's relief | M4-70 |
 | [M4-63](M4-63-continental-winter.md) | The winter of the northern continents | M4-61 |
 | [M4-64](M4-64-rain-bands.md) | The equatorial rain band and the rain of the storm tracks | M4-61 |
 | [M4-65](M4-65-asian-monsoon.md) | The Asian monsoon | M4-61 |

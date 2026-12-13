@@ -6,6 +6,7 @@ use core::f64::consts::{FRAC_PI_2, PI, TAU};
 use kuniumi_math::units::deg_to_rad;
 use kuniumi_sim::stages::climate::energy_balance::EnergyBalanceParams;
 use kuniumi_sim::stages::climate::moisture::MoistureParams;
+use kuniumi_sim::stages::climate::sea_surface::SeaSurfaceParams;
 
 use super::*;
 
@@ -465,6 +466,32 @@ fn overrides_change_only_the_named_parameters() {
 }
 
 #[test]
+fn the_ice_s_thickness_is_switched_on_by_an_override() {
+    // Ticket M4-70: the sea ice's thickness of the two layers, off in the
+    // Climate stage, is switched on by its conductivity, and in range.
+    let earth = ClimateParams::for_planet(&PlanetParams::earth());
+    assert_eq!(
+        earth.sea_surface.sea_ice_conductivity_w_m_k.to_bits(),
+        0.0_f64.to_bits()
+    );
+    let mut models = earth;
+    let applied = apply_overrides(
+        &mut models,
+        &["sea_surface.sea_ice_conductivity_w_m_k=2".into()],
+    )
+    .unwrap();
+    assert_eq!(
+        applied,
+        vec![("sea_surface.sea_ice_conductivity_w_m_k".to_owned(), 2.0)]
+    );
+    assert_eq!(
+        models.sea_surface.sea_ice_conductivity_w_m_k.to_bits(),
+        SeaSurfaceParams::SEA_ICE_CONDUCTIVITY_W_M_K.to_bits()
+    );
+    assert!(models.out_of_range().is_none());
+}
+
+#[test]
 fn bad_overrides_are_rejected() {
     for bad in [
         "moisture.gust_speed_m_s",
@@ -482,6 +509,7 @@ fn bad_overrides_are_rejected() {
         "moisture.recycling_fraction=1.5",
         "circulation.hadley_edge_rad=0",
         "sea_surface.air_sea_coupling_w_m2_k=-1",
+        "sea_surface.sea_ice_conductivity_w_m_k=-1",
     ] {
         let mut models = ClimateParams::for_planet(&PlanetParams::earth());
         let err = apply_overrides(&mut models, &[bad.into()]).unwrap_err();

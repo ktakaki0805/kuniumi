@@ -810,6 +810,25 @@ section: every change after which an existing seed produces a different world
   reanalysis at 72.5–82.5° S since M4-62 (19–25 W/m² more before) but
   emits 13–21 W/m² more poleward of 70° S (follow-up M4-69).
 
+- Sea ice with a thickness in the sea surface's two layers (M4-70), the
+  thermodynamic sea ice of Wagner & Eisenman (2015): with
+  `SeaSurfaceParams::sea_ice_conductivity_w_m_k` positive (2 W m⁻¹ K⁻¹,
+  `SEA_ICE_CONDUCTIVITY_W_M_K`, with `SEA_ICE_VOLUMETRIC_LATENT_HEAT_J_M3`,
+  the values for pure ice, not tuned) each ocean cell has an ice node, the
+  latent heat of its ice beyond the ramp's; under full ice the surface
+  conducts through the ice to the water at its freezing point, whose ice
+  grows at the base, the ocean's heat melts that ice from below as far as it
+  takes it, a surface that reaches `T_fz` is held there and melts the ice
+  from the top, and the cover stays full while that ice lasts. The periodic
+  machinery carries the ice nodes (the partial years, the extrapolation, the
+  coupled loop's acceleration), and a run settles only when the ice does.
+  Off in the Climate stage (0 in `SeaSurfaceParams::earth()`), so no world
+  changes; `kuniumi calibrate --set sea_surface.sea_ice_conductivity_w_m_k=2`
+  switches it on. On Earth's relief (40,000 cells, nothing tuned) the Arctic
+  keeps its ice through July and absorbs +6 to +22 W/m² against the
+  reanalysis poleward of 70° N in July (+29 to +83 without), with every
+  threshold of M4-60 met; M4-71 turns it on and tunes the climate.
+
 ### Changed
 
 - `SphereGrid::from_parts` takes the edge lengths and centre distances as

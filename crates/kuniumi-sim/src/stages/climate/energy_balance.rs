@@ -434,7 +434,10 @@
 //! the extrapolation of the year's change (ticket M4-29). The state is
 //! periodic when no monthly-mean sea-level temperature of any cell changes
 //! by more than [`PERIODIC_TOLERANCE_K`] from one year to the next (after
-//! the final extrapolation, below, from the year after it on); after
+//! the final extrapolation, below, from the year after it on), and, for the
+//! sea surface with the ice's thickness, no ice node's value at the year's
+//! end either (`Seasons::ice_nodes`; [`super::sea_surface`], "The ice's
+//! thickness"; ticket M4-70; the reported change is the larger); after
 //! [`MAX_YEARS`] years the result says that it did not converge.
 //!
 //! **The balance step.** After a year from the state `x` to `y` (K, sea
@@ -1184,7 +1187,10 @@
 //!   theirs, about 33 K, with the winter inversion's share `g`, a fitted
 //!   parameter; the thermodynamic sea ice of Wagner & Eisenman (2015), with
 //!   the same diffusion and no inversion, gives the pole about 20 K (their
-//!   Fig. 2).
+//!   Fig. 2). The sea surface's two layers can carry that sea ice instead,
+//!   whose thickness the winters build by conduction and the summers melt
+//!   ([`super::sea_surface`], "The ice's thickness"; ticket M4-70), off in
+//!   the Climate stage until ticket M4-71.
 //! - The winter inversion is that of the transport only: the surface has
 //!   no layer of its own under the atmosphere, and NCC81's emission
 //!   `A + B (T − T₀)`, a fit to the surface temperature, is emitted at the
@@ -3980,6 +3986,13 @@ pub(crate) trait Seasons {
     ) -> u32 {
         0
     }
+    /// The nodes of the state that hold the sea ice's thickness (the sea
+    /// surface's ice nodes; [`super::sea_surface`], "The ice's thickness";
+    /// ticket M4-70), whose year's end a run requires to settle as its
+    /// monthly means; none by default.
+    fn ice_nodes(&self) -> core::ops::Range<usize> {
+        0..0
+    }
 }
 
 impl Seasons for EnergyBalance {
@@ -4064,6 +4077,9 @@ pub(crate) fn periodic_run<S: Seasons>(
     let mut refused = 0;
     // The temperatures at the start of the year's sub-steps, for the step.
     let mut substeps = year_substeps(step);
+    // The sea ice's thickness at the end of the year before (ticket M4-70).
+    let ice = model.ice_nodes();
+    let mut previous_ice: Option<Vec<f64>> = None;
     let mut years = 0;
     let result = |means: [Vec<f64>; MONTHS], years, change_k, converged| {
         let surface_k =
@@ -4091,6 +4107,14 @@ pub(crate) fn periodic_run<S: Seasons>(
             None => f64::INFINITY,
             Some(last) => largest_change_k(last, &means),
         };
+        let change_k = ice_change_k(
+            change_k,
+            previous_ice.as_deref(),
+            &temperature_k[ice.clone()],
+        );
+        if !ice.is_empty() {
+            previous_ice = Some(temperature_k[ice.clone()].to_vec());
+        }
         let converged = change_k <= tolerance_k;
         // The final extrapolation (module documentation, "The
         // extrapolation"): the year that settles is stepped once more and,
@@ -4453,6 +4477,21 @@ pub(crate) fn largest_change_k(a: &[Vec<f64>; MONTHS], b: &[Vec<f64>; MONTHS]) -
         }
     }
     largest
+}
+
+/// The change of a year, `change_k` (K, its monthly means'), with the sea
+/// ice's thickness (ticket M4-70): the larger of it and the largest change of
+/// the ice nodes from the year before's end `last` to the year's end `end`
+/// (K; none before the second year, and `change_k` itself, bit for bit,
+/// without ice nodes).
+pub(crate) fn ice_change_k(change_k: f64, last: Option<&[f64]>, end: &[f64]) -> f64 {
+    match last {
+        Some(last) if !end.is_empty() => {
+            let ice = largest_difference_k(last, end);
+            if ice > change_k { ice } else { change_k }
+        }
+        _ => change_k,
+    }
 }
 
 /// The largest `|b_i − a_i|`, in order.

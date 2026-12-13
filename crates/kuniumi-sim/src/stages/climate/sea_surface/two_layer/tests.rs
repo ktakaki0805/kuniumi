@@ -74,12 +74,12 @@ const DEG: f64 = PI / 180.0;
 /// machinery of the two layers, which [`SeaSurfaceModel::new`] builds
 /// without the overturning, and the comparisons with the single layer,
 /// which has none either.
-fn mixed() -> SeaSurfaceParams {
+pub(super) fn mixed() -> SeaSurfaceParams {
     coastal()
 }
 
 /// Heights of a mask: −1,000 m in the ocean, +1,000 m on land (sea level 0).
-fn heights_of(ocean: &[bool]) -> Vec<f64> {
+pub(super) fn heights_of(ocean: &[bool]) -> Vec<f64> {
     ocean
         .iter()
         .map(|&o| if o { -1_000.0 } else { 1_000.0 })
@@ -87,12 +87,12 @@ fn heights_of(ocean: &[bool]) -> Vec<f64> {
 }
 
 /// No upwelling in any month.
-fn no_upwelling(n: usize) -> [Vec<f64>; MONTHS] {
+pub(super) fn no_upwelling(n: usize) -> [Vec<f64>; MONTHS] {
     core::array::from_fn(|_| vec![0.0; n])
 }
 
 /// The number of CSR entries of a grid.
-fn entries(grid: &SphereGrid) -> usize {
+pub(super) fn entries(grid: &SphereGrid) -> usize {
     (0..grid.len())
         .map(|i| grid.neighbors(i as u32).len())
         .sum()
@@ -104,7 +104,7 @@ fn latitude_deg(grid: &SphereGrid, i: usize) -> f64 {
 }
 
 /// The world of `params` on `cells` cells (seed 1) through the Crust stage.
-fn world_of(params: &PlanetParams, cells: u32) -> World {
+pub(super) fn world_of(params: &PlanetParams, cells: u32) -> World {
     let settings = Settings {
         cells,
         allow_partial: true,
@@ -116,7 +116,7 @@ fn world_of(params: &PlanetParams, cells: u32) -> World {
 /// The sea surface of the world `world` of `params` with the sea surface's
 /// parameters `sea`, with the winds and currents of its energy balance
 /// alone (as `test_worlds::sea_model`), and its insolation.
-fn sea_of(
+pub(super) fn sea_of(
     params: &PlanetParams,
     world: &World,
     sea: &SeaSurfaceParams,
@@ -206,6 +206,20 @@ fn small_planet(
     upwelling: [Vec<f64>; MONTHS],
 ) -> (SphereGrid, SeaSurfaceModel) {
     let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let transport = vec![0.0; entries(&grid)];
+    small_planet_with(balance_params, land, upwelling, (&mixed(), &transport))
+}
+
+/// [`small_planet`] with the sea surface's parameters `sea` (with the
+/// coastal upwelling) and the currents' transports `transport` (m³/s per
+/// CSR entry of the 2,000-cell grid of seed 1).
+pub(super) fn small_planet_with(
+    balance_params: &EnergyBalanceParams,
+    land: &[usize],
+    upwelling: [Vec<f64>; MONTHS],
+    (sea, transport): (&SeaSurfaceParams, &[f64]),
+) -> (SphereGrid, SeaSurfaceModel) {
+    let grid = SphereGrid::fibonacci(2_000, 1).expect("grid");
     let n = grid.len();
     let ocean: Vec<bool> = (0..n).map(|i| !land.contains(&i)).collect();
     let earth = PlanetParams::earth();
@@ -217,15 +231,7 @@ fn small_planet(
         earth.orbital_period_s,
         &monthly_zenith_cosine(&earth, &grid),
     );
-    let transport = vec![0.0; entries(&grid)];
-    let model = SeaSurfaceModel::new(
-        balance,
-        &mixed(),
-        &grid,
-        earth.radius_m,
-        &transport,
-        upwelling,
-    );
+    let model = SeaSurfaceModel::new(balance, sea, &grid, earth.radius_m, transport, upwelling);
     (grid, model)
 }
 
@@ -426,6 +432,7 @@ fn the_winter_inversion_separates_only_the_land_from_its_air() {
         &vec![false; n],
         Some(&shares),
         (false, &model.advection),
+        None,
     );
     let d = p.diffusion_w_m2_k;
     let weights = model.balance().laplacian();
@@ -731,7 +738,7 @@ fn earth_two_2k() -> (World, SeaSurfaceModel, [Vec<f64>; MONTHS]) {
 
 /// The year from the warm start of `model`: the starts of its sub-steps,
 /// its start and its end.
-fn first_year(
+pub(super) fn first_year(
     model: &SeaSurfaceModel,
     insolation: &[Vec<f64>; MONTHS],
 ) -> (Vec<Vec<f64>>, Vec<f64>, Vec<f64>) {
@@ -750,7 +757,7 @@ fn first_year(
 }
 
 /// The values of the frozen nodes `frozen` of `values`, in their order.
-fn gather(frozen: &FrozenSeas, values: &[f64]) -> Vec<f64> {
+pub(super) fn gather(frozen: &FrozenSeas, values: &[f64]) -> Vec<f64> {
     frozen.cells().iter().map(|&k| values[k]).collect()
 }
 
@@ -759,7 +766,7 @@ fn gather(frozen: &FrozenSeas, values: &[f64]) -> Vec<f64> {
 /// `C T/Δt` ≈ 10⁵ W/m² a row, which leaves an air node, of diagonal
 /// `C_air/Δt + γ`, up to about 10⁻⁵ K off), the bound of the by-hand tests
 /// of ticket M4-12; measured 5.7 × 10⁻⁷ and 1.1 × 10⁻⁶ K (ticket M4-38).
-const FROZEN_STEP_BOUND_K: f64 = 1e-5;
+pub(super) const FROZEN_STEP_BOUND_K: f64 = 1e-5;
 
 /// The frozen sub-step of the two layers for the seas `mask` (one flag per
 /// cell) from `state` in month `month`, the other nodes at `state` and at
@@ -770,7 +777,7 @@ const FROZEN_STEP_BOUND_K: f64 = 1e-5;
 /// upwelling, in another piece at the end than at the start, next to land
 /// whose share of the transport is below 1, and fed by a current from a
 /// cell that is not frozen.
-fn check_frozen_substep(
+pub(super) fn check_frozen_substep(
     model: &SeaSurfaceModel,
     insolation: &[Vec<f64>; MONTHS],
     month: usize,
@@ -785,7 +792,10 @@ fn check_frozen_substep(
     let nodes = <SeaSurfaceModel as FrozenSeasons>::frozen_nodes(model, mask);
     let frozen = FrozenSeas::new(&nodes);
     let seas: Vec<usize> = (0..n).filter(|&i| mask[i]).collect();
-    assert_eq!(frozen.len(), 2 * seas.len(), "each sea and its air node");
+    // Each sea, its air node and, with the ice's thickness, its ice node
+    // (ticket M4-70).
+    let parts = if model.two().ice.is_some() { 3 } else { 2 };
+    assert_eq!(frozen.len(), parts * seas.len(), "each sea and its nodes");
     let count = |f: &dyn Fn(usize) -> bool| seas.iter().filter(|&&i| f(i)).count();
     let neighbours = |i: usize| {
         (model.offsets[i] as usize..model.offsets[i + 1] as usize)

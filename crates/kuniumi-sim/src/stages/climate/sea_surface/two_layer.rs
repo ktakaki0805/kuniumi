@@ -6,7 +6,10 @@
 //! The state of a sea surface with a mixed layer holds `n + m` values: the
 //! `n` cells in index order (the surface node of an ocean cell, its mixed
 //! layer or, under full ice, its ice surface; the one node of a land cell),
-//! then the air nodes of the `m` ocean cells in the cells' order. Its
+//! then the air nodes of the `m` ocean cells in the cells' order; with the
+//! ice's thickness `n + 2m`, the ice nodes of the ocean cells last, in the
+//! same order (the parent module's "The ice's thickness"; ticket M4-70),
+//! which no matrix holds: each sub-step updates them after its solve. Its
 //! matrices are those of the single layer's sub-step with the air nodes
 //! added: the diffusion between the nodes that diffuse (the air nodes and
 //! land), with the winter inversion's shares of the land only
@@ -24,6 +27,7 @@ use std::borrow::Cow;
 
 use kuniumi_math::units::ZERO_CELSIUS_K;
 
+use super::ice::Ice;
 use super::{
     IcedSystem, SOLVER_MAX_ITERATIONS, SOLVER_TOLERANCE, SeaSurfaceBudget, SeaSurfaceModel,
     Upwelled,
@@ -100,13 +104,17 @@ impl Layout {
     /// `advection` (per CSR entry, the month's: `SeaSurfaceModel::
     /// month_advection`) between the surface nodes, with that of the water
     /// of the cells `frozen` (at `T_fz` under their ice) taken out of the
-    /// matrix as the single layer does.
+    /// matrix as the single layer does. With the ice's thickness (`held`,
+    /// one flag per cell, the surfaces held at `T_fz`; the parent module's
+    /// "The ice's thickness", ticket M4-70) a held surface's row keeps only
+    /// `a γ` on its diagonal, nothing off it.
     fn operator_with(
         &self,
         model: &SeaSurfaceModel,
         frozen: &[bool],
         factors: Option<&[f64]>,
         (advect, advection): (bool, &[f64]),
+        held: Option<&[bool]>,
     ) -> SparseMatrix {
         let balance = &model.balance;
         let n = balance.len();
@@ -142,6 +150,7 @@ impl Layout {
                 diagonal[a] = sum + exchange;
                 rows[a] = row;
                 // The surface node: the coupling and the advection.
+                let held = held.is_some_and(|h| h[i]);
                 let mut diag = exchange;
                 let mut surface = Vec::with_capacity(w.len() + 1);
                 if advect && !model.exchange.is_empty() {
@@ -160,7 +169,7 @@ impl Layout {
                             }
                             diag += e;
                         }
-                        if !frozen[j as usize] {
+                        if !frozen[j as usize] && !held {
                             let off = if q < 0.0 { q - e } else { -e };
                             if off != 0.0 {
                                 surface.push((j, off));
@@ -177,12 +186,14 @@ impl Layout {
                             if !frozen[i] {
                                 diag += q;
                             }
-                        } else if q < 0.0 && !frozen[j as usize] {
+                        } else if q < 0.0 && !frozen[j as usize] && !held {
                             surface.push((j, q));
                         }
                     }
                 }
-                surface.push((a as u32, -exchange));
+                if !held {
+                    surface.push((a as u32, -exchange));
+                }
                 surface.sort_by_key(|e| e.0);
                 diagonal[i] = diag;
                 rows[i] = surface;
@@ -223,6 +234,10 @@ pub(super) struct TwoLayer {
     /// The share of the returned heat of each node (`s_i` at the surface
     /// nodes of the ocean, 0 at the air nodes and on land).
     share: Vec<f64>,
+    /// The sea ice's thickness (the parent module's "The ice's thickness";
+    /// ticket M4-70), none where `k_i` is 0: then the state has no ice
+    /// nodes.
+    pub(super) ice: Option<Ice>,
 }
 
 impl TwoLayer {
@@ -252,9 +267,9 @@ impl TwoLayer {
         let mut share = model.share.clone();
         share.resize(layout.len(), 0.0);
         let no_cell = vec![false; n];
-        let operator = layout.operator_with(model, &no_cell, None, (true, &model.advection));
+        let operator = layout.operator_with(model, &no_cell, None, (true, &model.advection), None);
         let symmetric = Multigrid::new(with_masses(
-            &layout.operator_with(model, &no_cell, None, (false, &model.advection)),
+            &layout.operator_with(model, &no_cell, None, (false, &model.advection), None),
             &step_mass,
             None,
         ));
@@ -271,17 +286,68 @@ impl TwoLayer {
             symmetric,
             step_multigrid,
             share,
+            ice: Ice::new(p, &model.params),
         }
     }
 
-    /// The number of nodes, `n + m`.
+    /// The number of values of a state: the nodes, `n + m`, and with the
+    /// ice's thickness an ice node per ocean cell, `n + 2m`.
     pub(super) fn len(&self) -> usize {
+        match self.ice {
+            Some(_) => self.layout.len() + self.layout.cells_of_air.len(),
+            None => self.layout.len(),
+        }
+    }
+
+    /// The number of nodes of the matrices, `n + m`: the surface (or land)
+    /// nodes and the air nodes, without the ice nodes.
+    pub(super) fn nodes(&self) -> usize {
         self.layout.len()
     }
 
     /// The air node of cell `i`, none on land.
     pub(super) fn air_of(&self, i: usize) -> Option<usize> {
         self.layout.air_of(i)
+    }
+
+    /// The ice node of cell `i` (the parent module's "The ice's thickness";
+    /// ticket M4-70): `m` after its air node; none on land or without the
+    /// ice's thickness.
+    pub(super) fn ice_of(&self, i: usize) -> Option<usize> {
+        self.ice?;
+        self.layout
+            .air_of(i)
+            .map(|k| k + self.layout.cells_of_air.len())
+    }
+
+    /// The frozen nodes of `frozen` among the nodes of the matrices: without
+    /// the ice nodes (ticket M4-70), which no matrix holds; `frozen` itself
+    /// renumbered the same way, the seas and their air nodes coming first.
+    pub(super) fn solved(&self, frozen: &FrozenSeas) -> FrozenSeas {
+        let mut mask = vec![false; self.nodes()];
+        for &k in frozen.cells() {
+            if k < mask.len() {
+                mask[k] = true;
+            }
+        }
+        FrozenSeas::new(&mask)
+    }
+
+    /// The state `state` (K, [`len`](Self::len) values) made consistent, in
+    /// place: each ocean cell's surface node and ice node as
+    /// [`Ice::consistent`] makes them, a consistent cell bit for bit;
+    /// nothing without the ice's thickness.
+    pub(super) fn make_consistent(&self, state: &mut [f64]) {
+        let Some(ice) = self.ice else {
+            return;
+        };
+        let nodes = self.nodes();
+        for (k, &i) in self.layout.cells_of_air.iter().enumerate() {
+            let i = i as usize;
+            let (surface, thick) = ice.consistent(state[i], state[nodes + k]);
+            state[i] = surface;
+            state[nodes + k] = thick;
+        }
     }
 
     /// The operator of open water of month `month` of the two layers of
@@ -302,6 +368,7 @@ impl TwoLayer {
             &no_cell,
             None,
             (true, model.month_advection(month)),
+            None,
         ))
     }
 }
@@ -329,13 +396,20 @@ impl SeaSurfaceModel {
     }
 
     /// One sub-step of the two layers of month `month` from the state
-    /// `state_k` (K, `n + m` values), in place, under `insolation_w_m2`
-    /// (W/m², one per cell): the parent module's "The mixed layer", Newton's
+    /// `state_k` (K, `two.len()` values: the nodes and, with the ice's
+    /// thickness, the ice nodes), in place, under `insolation_w_m2` (W/m²,
+    /// one per cell): the parent module's "The mixed layer", Newton's
     /// method on the surface nodes' pieces of the enthalpy and the state of
     /// their water as the single layer's, from the pieces of `guess` where
     /// they differ from the start's, the month's hierarchy under ice or the
     /// winter inversion in `system`; `operator` is the month's operator of
-    /// open water (`TwoLayer::month_operator`).
+    /// open water (`TwoLayer::month_operator`). With the ice's thickness
+    /// (the parent module's "The ice's thickness"; ticket M4-70) the state
+    /// is made consistent first, the rows under full ice conduct through
+    /// their ice, leave the ocean's heat to the ice's base as far as the ice
+    /// beyond the ramp's takes it, or hold a melting surface at `T_fz`, and
+    /// the ice nodes are updated after the solve, the state made consistent
+    /// again.
     pub(super) fn step_two_layer(
         &self,
         month: usize,
@@ -346,13 +420,20 @@ impl SeaSurfaceModel {
     ) -> SeaSurfaceBudget {
         let two = self.two();
         let n = self.len();
+        // The nodes of the matrices, the state less its ice nodes.
+        let nodes = two.nodes();
         let total = two.len();
         assert_eq!(state_k.len(), total, "one temperature per node");
         assert_eq!(insolation_w_m2.len(), n, "one insolation per cell");
+        let ice = two.ice;
+        if ice.is_some() {
+            two.make_consistent(state_k);
+        }
         let balance = &self.balance;
         let p = balance.params();
         let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
         let c_air = p.land_heat_capacity_j_m2_k;
+        let gamma = two.layout.coupling_w_m2_k;
         let dt = balance.substep_s();
         let areas = balance.areas_sr();
         let ocean = balance.ocean();
@@ -369,15 +450,53 @@ impl SeaSurfaceModel {
         let factors = land_shares(balance.inversion_factors(&before[..n], &absorbed), ocean);
         // The ice sheets' surfaces emit as cold (ticket M4-69; land only).
         let inverted = balance.inversion_emission_w_m2(&before[..n], &absorbed);
+        // With the ice's thickness (ticket M4-70): the cells with ice beyond
+        // the ramp's at the start, under full ice whatever their surface, each
+        // cell's conduction through its ice under full cover, and the ocean's
+        // heat its ice's base takes (W per unit-sphere area).
+        let thick: Vec<bool> = (0..n)
+            .map(|i| two.ice_of(i).is_some_and(|k| before[k] > 0.0))
+            .collect();
+        let (conductance, based) = match ice {
+            Some(ice) => (
+                (0..n)
+                    .map(|i| {
+                        two.ice_of(i)
+                            .map_or(0.0, |k| ice.conductance_w_m2_k(before[k]))
+                    })
+                    .collect(),
+                self.base_heats(month, &before, &(0..n).collect::<Vec<_>>()),
+            ),
+            None => (Vec::new(), Vec::new()),
+        };
+        let hold_k = ice.map_or(t_fz, |ice| ice.freezing_k());
+        // The net flux into a held surface at `T_fz` with its air at `T_a`
+        // (W/m², the parent module's "The ice's thickness").
+        let held_flux = |i: usize, air_k: f64| {
+            absorbed[i] - a - b * (hold_k - ZERO_CELSIUS_K) - gamma * (hold_k - air_k)
+        };
         let frozen_into = |t: &[f64], out: &mut Vec<bool>| {
             out.clear();
-            out.extend((0..n).map(|i| ocean[i] && t[i] < t_fz));
+            out.extend((0..n).map(|i| ocean[i] && (thick[i] || t[i] < t_fz)));
+        };
+        // The pieces, a thick cell's always under full ice.
+        let pieces_of = |t: &[f64], out: &mut Vec<Piece>| {
+            balance.pieces_into(t, out);
+            for (q, &x) in out.iter_mut().zip(&thick) {
+                if x {
+                    *q = Piece::Frozen;
+                }
+            }
         };
         let mut start = Vec::with_capacity(n);
-        balance.pieces_into(&before[..n], &mut start);
+        pieces_of(&before[..n], &mut start);
         let mut pieces = start.clone();
         let mut frozen = Vec::with_capacity(n);
         frozen_into(&before[..n], &mut frozen);
+        // Whether each thick cell's surface is held at `T_fz`.
+        let held_at =
+            |t: &[f64]| -> Vec<bool> { (0..n).map(|i| thick[i] && t[i] >= hold_k).collect() };
+        let mut held = held_at(&before[..n]);
         // The water each cell's upwelling brings (the parent module's "The
         // stable column").
         let upwelled_into = |t: &[f64], out: &mut Vec<Upwelled>| {
@@ -390,20 +509,26 @@ impl SeaSurfaceModel {
         let mut next_upwelled = Vec::with_capacity(n);
         if let Some(guess) = guess {
             assert_eq!(guess.len(), total, "one guess per node");
-            balance.pieces_into(&guess[..n], &mut next_pieces);
+            pieces_of(&guess[..n], &mut next_pieces);
             frozen_into(&guess[..n], &mut next_frozen);
             upwelled_into(&guess[..n], &mut next_upwelled);
-            if next_pieces != pieces || next_frozen != frozen || next_upwelled != upwelled {
+            let next_held = held_at(&guess[..n]);
+            if next_pieces != pieces
+                || next_frozen != frozen
+                || next_upwelled != upwelled
+                || next_held != held
+            {
                 core::mem::swap(&mut pieces, &mut next_pieces);
                 core::mem::swap(&mut frozen, &mut next_frozen);
                 core::mem::swap(&mut upwelled, &mut next_upwelled);
-                state_k.copy_from_slice(guess);
+                held = next_held;
+                state_k[..nodes].copy_from_slice(&guess[..nodes]);
             }
         }
         let returns = self.returns_heat(u);
-        let mut rhs = vec![0.0; total];
-        let mut couplings = vec![0.0; total];
-        let mut masses = vec![0.0; total];
+        let mut rhs = vec![0.0; nodes];
+        let mut couplings = vec![0.0; nodes];
+        let mut masses = vec![0.0; nodes];
         let mut iterations = 0;
         // The heat a deep water warmer than `T_fz` brings to the frozen
         // cells (the parent module's "The deep water"), and the reference
@@ -411,11 +536,20 @@ impl SeaSurfaceModel {
         // deep ocean's constant ("The stable column").
         let mut brought;
         let mut dropped;
+        // The heat the deep ocean returns, less the rank-one term's.
+        let mut returned = 0.0;
+        // The residual of each held surface's row at `T_fz`, the heat that
+        // melts its ice from the top (W per unit-sphere area; ticket M4-70).
+        let mut melting = vec![0.0; n];
         let (solve, settled) = loop {
             iterations += 1;
             let any_frozen = frozen.iter().any(|&f| f);
+            let any_held = held.iter().any(|&h| h);
             let plain =
                 factors.is_none() && !any_frozen && pieces.iter().all(|&q| q == Piece::Open);
+            // With the ice's thickness the rows under full ice conduct
+            // through their ice (ticket M4-70).
+            let conducting = ice.is_some() && any_frozen;
             let mut coupled = 0.0;
             brought = 0.0;
             dropped = 0.0;
@@ -447,6 +581,18 @@ impl SeaSurfaceModel {
                         rhs[i] += c_i * excess;
                         brought += c_i * excess;
                     }
+                    if held[i] {
+                        // Held at `T_fz`: the operator keeps `a γ` on the
+                        // diagonal and nothing off it.
+                        masses[i] = areas[i] * b;
+                        rhs[i] = areas[i] * (b + gamma) * hold_k;
+                    } else if conducting && frozen[i] {
+                        // The conduction through the ice to the water at
+                        // `T_fz` below it (WE15 eq. 8), and the ocean's heat
+                        // that goes to the ice's base.
+                        masses[i] += areas[i] * conductance[i];
+                        rhs[i] += areas[i] * conductance[i] * t_fz - based[i];
+                    }
                     let k = two.layout.air[i] as usize;
                     masses[k] = two.step_mass[k];
                     rhs[k] = areas[i] * (c_air * before[k] / dt);
@@ -459,15 +605,28 @@ impl SeaSurfaceModel {
                     rhs[i] = areas[i] * source;
                 }
             }
+            // Each node's share of the return, 0 at a held surface's row
+            // (ticket M4-70).
+            let share: Cow<'_, [f64]> = if any_held {
+                Cow::Owned(
+                    two.share
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &s)| if k < n && held[k] { 0.0 } else { s })
+                        .collect(),
+                )
+            } else {
+                Cow::Borrowed(&two.share)
+            };
             if returns {
-                let mut returned = coupled * t_d;
+                returned = coupled * t_d;
                 if let Some(deep) = self.deep_heat(Some(month)) {
                     returned += deep - dropped;
                 }
                 if warm.is_some() {
                     returned += brought;
                 }
-                for (r, s) in rhs.iter_mut().zip(&two.share) {
+                for (r, s) in rhs.iter_mut().zip(share.iter()) {
                     *r -= s * returned;
                 }
             }
@@ -475,14 +634,17 @@ impl SeaSurfaceModel {
                 let matrix = with_masses(operator, &masses, Some(&couplings));
                 two_layer_solve(
                     (&matrix, &two.step_multigrid),
-                    (returns, &two.share, &couplings),
+                    (returns, &share, &couplings),
                     &rhs,
-                    state_k,
+                    &mut state_k[..nodes],
                 )
             } else {
                 let decoupled = factors.is_some();
+                // Under the ice's thickness each sub-step's conduction is its
+                // own (ticket M4-70).
                 let same = |s: &IcedSystem| {
                     !decoupled
+                        && !conducting
                         && !s.decoupled
                         && s.pieces == pieces
                         && s.frozen == frozen
@@ -495,6 +657,7 @@ impl SeaSurfaceModel {
                         &frozen,
                         factors.as_deref(),
                         (true, self.month_advection(month)),
+                        any_held.then_some(held.as_slice()),
                     );
                     let matrix = with_masses(&own_operator, &masses, Some(&couplings));
                     if system.is_none() {
@@ -513,9 +676,9 @@ impl SeaSurfaceModel {
                 let matrix = own.as_ref().unwrap_or(kept.matrix());
                 two_layer_solve(
                     (matrix, kept),
-                    (returns, &two.share, &couplings),
+                    (returns, &share, &couplings),
                     &rhs,
-                    state_k,
+                    &mut state_k[..nodes],
                 )
             };
             // A solve that none of its fallbacks converged has kept its
@@ -523,10 +686,46 @@ impl SeaSurfaceModel {
             if !solve.converged() {
                 break (solve, false);
             }
-            balance.pieces_into(&state_k[..n], &mut next_pieces);
+            // The residual of each held surface's row at `T_fz`: its net flux
+            // and the ocean's heat that its base does not take.
+            if any_held {
+                let back = if returns {
+                    let mut sum = 0.0;
+                    for (c, t) in couplings.iter().zip(&state_k[..nodes]) {
+                        sum += c * t;
+                    }
+                    sum - returned
+                } else {
+                    0.0
+                };
+                for i in (0..n).filter(|&i| held[i]) {
+                    let air = state_k[two.layout.air[i] as usize];
+                    melting[i] = areas[i] * held_flux(i, air)
+                        + self.base_heat(month, i, (&frozen, upwelled[i]), &state_k[..nodes])
+                        + two.share[i] * back
+                        - based[i];
+                }
+            }
+            pieces_of(&state_k[..n], &mut next_pieces);
             frozen_into(&state_k[..n], &mut next_frozen);
             upwelled_into(&state_k[..n], &mut next_upwelled);
-            if next_pieces == pieces && next_frozen == frozen && next_upwelled == upwelled {
+            // A held surface lets go where its row's residual at `T_fz` turns
+            // negative, a conducting one is held where it reaches `T_fz`.
+            let next_held: Vec<bool> = (0..n)
+                .map(|i| {
+                    thick[i]
+                        && if held[i] {
+                            melting[i] >= 0.0
+                        } else {
+                            state_k[i] >= hold_k
+                        }
+                })
+                .collect();
+            if next_pieces == pieces
+                && next_frozen == frozen
+                && next_upwelled == upwelled
+                && next_held == held
+            {
                 break (solve, true);
             }
             if iterations >= ENTHALPY_ITERATIONS {
@@ -535,7 +734,26 @@ impl SeaSurfaceModel {
             core::mem::swap(&mut pieces, &mut next_pieces);
             core::mem::swap(&mut frozen, &mut next_frozen);
             core::mem::swap(&mut upwelled, &mut next_upwelled);
+            held = next_held;
         };
+        // The ice nodes (ticket M4-70): under full ice the ice grows by the
+        // heat conducted up through it and melts by the ocean's heat its
+        // base takes, or a held surface's ice melts by its row's residual.
+        if let Some(ice) = ice {
+            for i in 0..n {
+                let Some(k) = two.ice_of(i) else {
+                    continue;
+                };
+                if held[i] {
+                    state_k[k] =
+                        before[k] - dt * (melting[i] + based[i]) / areas[i] / ice.mixed_j_m2_k();
+                    state_k[i] = hold_k;
+                } else if frozen[i] {
+                    let gained = conductance[i] * (t_fz - state_k[i]) - based[i] / areas[i];
+                    state_k[k] = before[k] + dt * gained / ice.mixed_j_m2_k();
+                }
+            }
+        }
         let (mut area, mut gained, mut emitted, mut stored) = (0.0, 0.0, 0.0, 0.0);
         let (mut upwelled_heat, mut exchanged) = (0.0, 0.0);
         for i in 0..n {
@@ -554,6 +772,10 @@ impl SeaSurfaceModel {
                     s * (c_air * (state_k[k] - before[k]) - c_air * (state_k[i] - before[i])) / dt;
                 exchanged += s * two.layout.coupling_w_m2_k * (state_k[i] - state_k[k]);
             }
+            if let (Some(ice), Some(k)) = (ice, two.ice_of(i)) {
+                // The latent heat of the ice beyond the ramp's.
+                stored -= s * ice.mixed_j_m2_k() * (state_k[k] - before[k]) / dt;
+            }
             upwelled_heat += couplings[i] * (state_k[i] - t_d);
         }
         if let Some(deep) = self.deep_heat(Some(month)) {
@@ -561,6 +783,9 @@ impl SeaSurfaceModel {
         }
         if warm.is_some() {
             upwelled_heat -= brought;
+        }
+        if ice.is_some() {
+            two.make_consistent(state_k);
         }
         debug_assert!(
             state_k.iter().all(|t| t.is_finite()),
@@ -576,6 +801,100 @@ impl SeaSurfaceModel {
             iterations,
             settled,
         }
+    }
+
+    /// The ocean's heat that the ice's base of each of the cells `cells`
+    /// takes in a sub-step from the state `start` (K, every value of a
+    /// state) with the ice's thickness (W per unit-sphere area; the parent
+    /// module's "The ice's thickness"; ticket M4-70): for a cell with ice
+    /// beyond the ramp's, the heat that its row takes from the ocean at the
+    /// start ([`base_heat`](Self::base_heat), without the return), at least
+    /// 0 and at most the latent heat of that ice over the sub-step,
+    /// `a C_ml x / Δt`, so that the ocean's heat alone never melts it
+    /// through; 0 elsewhere. The rest of the ocean's heat stays in the row,
+    /// as under the ramp's ice.
+    fn base_heats(&self, month: usize, start: &[f64], cells: &[usize]) -> Vec<f64> {
+        let two = self.two();
+        let Some(ice) = two.ice else {
+            return Vec::new();
+        };
+        let n = self.len();
+        let ocean = self.balance.ocean();
+        let t_fz = self.params.freezing_temperature_k;
+        let thick = |i: usize| two.ice_of(i).is_some_and(|k| start[k] > 0.0);
+        let frozen: Vec<bool> = (0..n)
+            .map(|i| ocean[i] && (thick(i) || start[i] < t_fz))
+            .collect();
+        let areas = self.balance.areas_sr();
+        let dt = self.balance.substep_s();
+        cells
+            .iter()
+            .map(|&i| {
+                let Some(k) = two.ice_of(i).filter(|&k| start[k] > 0.0) else {
+                    return 0.0;
+                };
+                let most = areas[i] * ice.mixed_j_m2_k() * start[k] / dt;
+                let heat = self.base_heat(
+                    month,
+                    i,
+                    (&frozen, self.upwelled(month, i, start[i])),
+                    start,
+                );
+                if heat > most {
+                    most
+                } else if heat > 0.0 {
+                    heat
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+
+    /// The ocean's heat that the surface row of the frozen cell `i` takes
+    /// without the ice's thickness (the units of the rows; the parent
+    /// module's "The ice's thickness"; ticket M4-70), at the sub-step's
+    /// solution `solved` (K, the nodes), with the cells `frozen` and the
+    /// water `upwelled` that rises into it: the inflow of the advection and
+    /// the mixing from the cells that are not frozen at their ends, the water
+    /// at `T_fz` of `frozen_inflow`, the Ekman divergence's heat less the
+    /// reference heat its water leaves out, and a warm deep water's heat; the
+    /// return's share is added by the caller. With the ice's thickness it
+    /// goes to the ice's base, so that the heat the other rows lost is the
+    /// heat the ice gains.
+    fn base_heat(
+        &self,
+        month: usize,
+        i: usize,
+        (frozen, upwelled): (&[bool], Upwelled),
+        solved: &[f64],
+    ) -> f64 {
+        let entries = self.offsets[i] as usize..self.offsets[i + 1] as usize;
+        let advection = &self.month_advection(month)[entries.clone()];
+        let exchange: &[f64] = if self.exchange.is_empty() {
+            &[]
+        } else {
+            &self.exchange[entries.clone()]
+        };
+        let mut heat = 0.0;
+        for (s, (&q, &j)) in advection.iter().zip(&self.neighbors[entries]).enumerate() {
+            let j = j as usize;
+            if frozen[j] {
+                continue;
+            }
+            // The operator's entry towards `j` (`Layout::operator_with`).
+            let e = exchange.get(s).copied().unwrap_or(0.0);
+            let off = if q < 0.0 { q - e } else { -e };
+            heat -= off * solved[j];
+        }
+        heat += self.frozen_inflow(month, i, frozen);
+        if let Some(divergence) = self.divergence_heat(Some(month), i) {
+            heat += divergence - self.dropped_heat(month, i, upwelled);
+        }
+        if let Some(excess) = self.warm_deep_water_k() {
+            heat += self.coupling_in(month, i, upwelled) * excess;
+        }
+        heat
     }
 
     /// Month `month` of the two layers from the state `state_k` (K, in
@@ -599,6 +918,11 @@ impl SeaSurfaceModel {
         let steps = SUBSTEPS_PER_MONTH;
         let layout = &self.two().layout;
         let nodes: Vec<usize> = (0..n).map(|i| layout.diffusing(i)).collect();
+        // A state that the balance step, the partial years, the
+        // extrapolation or the coupled loop moved is made consistent before
+        // the month's mean starts from it and its sub-steps are recorded
+        // (ticket M4-70); each sub-step ends consistent.
+        self.two().make_consistent(state_k);
         let mut sum: Vec<f64> = state_k[..n].iter().map(|t| 0.5 * t).collect();
         let mut air: Vec<f64> = nodes.iter().map(|&k| 0.5 * state_k[k]).collect();
         let operator = self.two().month_operator(self, month);
@@ -637,13 +961,15 @@ impl SeaSurfaceModel {
     }
 
     /// The state of the two layers with each cell at `cells_k` (K, one per
-    /// cell) and each air node at its cell's temperature.
+    /// cell), each air node at its cell's temperature and, with the ice's
+    /// thickness, no ice beyond the ramp's (each ice node 0; ticket M4-70).
     pub(super) fn two_layer_state(&self, cells_k: &[f64]) -> Vec<f64> {
         let two = self.two();
         let mut state = cells_k.to_vec();
         for &i in &two.layout.cells_of_air {
             state.push(cells_k[i as usize]);
         }
+        state.resize(two.len(), 0.0);
         state
     }
 
@@ -709,9 +1035,10 @@ impl SeaSurfaceModel {
     }
 
     /// The nodes that run the partial years of the frozen seas `frozen`
-    /// (one flag per cell) with the mixed layer, one flag per node: each sea
-    /// and the air node above it (the parent module's "The mixed layer";
-    /// ticket M4-38).
+    /// (one flag per cell) with the mixed layer, one flag per node of the
+    /// state: each sea, the air node above it (the parent module's "The mixed
+    /// layer"; ticket M4-38) and with the ice's thickness its ice node
+    /// (ticket M4-70).
     pub(super) fn frozen_nodes_two_layer(&self, frozen: &[bool]) -> Vec<bool> {
         let two = self.two();
         assert_eq!(frozen.len(), self.len(), "one flag per cell");
@@ -720,6 +1047,9 @@ impl SeaSurfaceModel {
         for (i, &f) in frozen.iter().enumerate() {
             if f {
                 if let Some(k) = two.air_of(i) {
+                    nodes[k] = true;
+                }
+                if let Some(k) = two.ice_of(i) {
                     nodes[k] = true;
                 }
             }
@@ -734,7 +1064,8 @@ impl SeaSurfaceModel {
     /// years, whose months make their own coarse levels on its aggregates,
     /// as the single layer's (ticket M4-38).
     pub(super) fn frozen_hierarchy_two_layer(&self, frozen: &FrozenSeas) -> Multigrid {
-        Multigrid::new(frozen.rows_of(self.two().symmetric.matrix()))
+        let two = self.two();
+        Multigrid::new(two.solved(frozen).rows_of(two.symmetric.matrix()))
     }
 
     /// The other nodes' answer to a change `change_k` (K, one per node, 0
@@ -776,6 +1107,8 @@ impl SeaSurfaceModel {
         let cells = energy_balance::frozen_answer(self, (others, annual), frozen, &air);
         let mut answer = cells.clone();
         answer.extend(two.layout.cells_of_air.iter().map(|&i| cells[i as usize]));
+        // The ice nodes keep their ice (ticket M4-70).
+        answer.resize(two.len(), 0.0);
         answer
     }
 
@@ -784,7 +1117,9 @@ impl SeaSurfaceModel {
     /// of the two layers ([`step_two_layer`](Self::step_two_layer))
     /// restricted to the rows of the frozen seas' surface and air nodes, from
     /// their values `values` (K, in their order: the seas, then their air
-    /// nodes, in place), the other nodes at `step.around_k` (every node at the
+    /// nodes, with the ice's thickness then their ice nodes, which it updates
+    /// as the sub-step does; ticket M4-70; in place), the other nodes at
+    /// `step.around_k` (every node at the
     /// sub-step's start and at its end; the frozen nodes' entries are not
     /// read) as Dirichlet values, as the single layer's
     /// [`frozen_substep`](Self::frozen_substep):
@@ -817,8 +1152,9 @@ impl SeaSurfaceModel {
     ///
     /// # Panics
     ///
-    /// If `month` is not below 12, if the frozen nodes are not seas and
-    /// their air nodes, if `values` or the guess does not hold one value per
+    /// If `month` is not below 12, if the frozen nodes are not seas, their
+    /// air nodes and, with the ice's thickness, their ice nodes, if `values`
+    /// or the guess does not hold one value per
     /// frozen node, or the insolation one per cell and the other nodes'
     /// values one per node.
     pub(super) fn frozen_substep_two_layer(
@@ -847,9 +1183,17 @@ impl SeaSurfaceModel {
             "one insolation per cell and one temperature at each end per node"
         );
         // The frozen seas come first in the numbering, their air nodes after
-        // them in the same order.
+        // them in the same order, and with the ice's thickness their ice
+        // nodes last (ticket M4-70).
+        let ice = two.ice;
         let m = nodes.iter().take_while(|&&k| k < n).count();
-        assert_eq!(total, 2 * m, "the frozen seas and their air nodes");
+        let parts = if ice.is_some() { 3 } else { 2 };
+        assert_eq!(
+            total,
+            parts * m,
+            "the frozen seas, their air nodes and their ice nodes"
+        );
+        let solved = 2 * m;
         let seas = &nodes[..m];
         let air_of: Vec<usize> = seas
             .iter()
@@ -859,6 +1203,24 @@ impl SeaSurfaceModel {
                     .expect("a frozen sea and its air node")
             })
             .collect();
+        let ice_of: Vec<usize> = match ice {
+            Some(_) => seas
+                .iter()
+                .map(|&i| {
+                    two.ice_of(i)
+                        .and_then(|k| frozen.local(k))
+                        .expect("a frozen sea and its ice node")
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        if let Some(ice) = ice {
+            for l in 0..m {
+                let (surface, thick) = ice.consistent(values[l], values[ice_of[l]]);
+                values[l] = surface;
+                values[ice_of[l]] = thick;
+            }
+        }
         let balance = &self.balance;
         let p = balance.params();
         let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
@@ -967,32 +1329,88 @@ impl SeaSurfaceModel {
                 }
             }
         }
-        let share: Vec<f64> = nodes
+        let full_share: Vec<f64> = nodes[..solved]
             .iter()
             .map(|&k| if k < n { self.share[k] } else { 0.0 })
             .collect();
         // With the Ekman overturning, the deep ocean's constant `Σ δ T_d`.
         let deep = self.deep_heat(Some(month)).map(|d| d - others_dropped);
         let before = values.to_vec();
-        let start: Vec<Piece> = (0..m).map(|l| p.ocean_piece(before[l])).collect();
+        // With the ice's thickness (ticket M4-70): the seas with ice beyond
+        // the ramp's at the start, under full ice whatever their surface, and
+        // each sea's conduction through its ice under full cover.
+        let thick: Vec<bool> = (0..m)
+            .map(|l| ice.is_some() && before[ice_of[l]] > 0.0)
+            .collect();
+        let conductance: Vec<f64> = match ice {
+            Some(ice) => (0..m)
+                .map(|l| ice.conductance_w_m2_k(before[ice_of[l]]))
+                .collect(),
+            None => Vec::new(),
+        };
+        // The ocean's heat that each sea's ice's base takes, from the
+        // sub-step's start of every node, as the whole sub-step's.
+        let based = if ice.is_some() {
+            let mut start_k = around_start.to_vec();
+            for (l, &k) in nodes.iter().enumerate() {
+                start_k[k] = before[l];
+            }
+            self.base_heats(month, &start_k, seas)
+        } else {
+            Vec::new()
+        };
+        let hold_k = ice.map_or(t_fz, |ice| ice.freezing_k());
+        // The net flux into a held surface at `T_fz` with its air at `T_a`
+        // (W/m²).
+        let held_flux = |l: usize, air_k: f64| {
+            absorbed[l] - a - b * (hold_k - ZERO_CELSIUS_K) - gamma * (hold_k - air_k)
+        };
+        let piece_of = |l: usize, t: f64| {
+            if thick[l] {
+                Piece::Frozen
+            } else {
+                p.ocean_piece(t)
+            }
+        };
+        let iced_at = |l: usize, t: f64| thick[l] || t < t_fz;
+        let held_at =
+            |t: &[f64]| -> Vec<bool> { (0..m).map(|l| thick[l] && t[l] >= hold_k).collect() };
+        let start: Vec<Piece> = (0..m).map(|l| piece_of(l, before[l])).collect();
         let mut pieces = start.clone();
-        let mut iced: Vec<bool> = (0..m).map(|l| before[l] < t_fz).collect();
+        let mut iced: Vec<bool> = (0..m).map(|l| iced_at(l, before[l])).collect();
+        let mut held = held_at(&before);
         let upwelled_of = |l: usize, t: f64| self.upwelled(month, seas[l], t);
         let mut own: Vec<Upwelled> = (0..m).map(|l| upwelled_of(l, before[l])).collect();
         if let Some(guess) = guess {
             assert_eq!(guess.len(), total, "one guess per frozen node");
-            let predicted: Vec<Piece> = (0..m).map(|l| p.ocean_piece(guess[l])).collect();
-            let predicted_iced: Vec<bool> = (0..m).map(|l| guess[l] < t_fz).collect();
+            let predicted: Vec<Piece> = (0..m).map(|l| piece_of(l, guess[l])).collect();
+            let predicted_iced: Vec<bool> = (0..m).map(|l| iced_at(l, guess[l])).collect();
             let predicted_own: Vec<Upwelled> = (0..m).map(|l| upwelled_of(l, guess[l])).collect();
-            if predicted != pieces || predicted_iced != iced || predicted_own != own {
+            let predicted_held = held_at(guess);
+            if predicted != pieces
+                || predicted_iced != iced
+                || predicted_own != own
+                || predicted_held != held
+            {
                 pieces = predicted;
                 iced = predicted_iced;
                 own = predicted_own;
-                values.copy_from_slice(guess);
+                held = predicted_held;
+                values[..solved].copy_from_slice(&guess[..solved]);
             }
         }
-        let mut rhs = vec![0.0; total];
-        let mut couplings = vec![0.0; total];
+        let mut rhs = vec![0.0; solved];
+        let mut couplings = vec![0.0; solved];
+        // Each sea's ocean heat with the ice's thickness: its constant part
+        // and its entries towards the frozen seas (ticket M4-70), for a held
+        // surface's residual.
+        let mut base_constant = vec![0.0; m];
+        let mut base_rows: Vec<Vec<(usize, f64)>> = vec![Vec::new(); m];
+        // The residual of each held surface's row at `T_fz` (W per
+        // unit-sphere area).
+        let mut melting = vec![0.0; m];
+        let mut back = 0.0;
+        let mut share = full_share.clone();
         let mut iterations = 0;
         let settled = loop {
             iterations += 1;
@@ -1011,8 +1429,17 @@ impl SeaSurfaceModel {
                 dropped += self.dropped_heat(month, seas[l], own[l]);
             }
             let deep = deep.map(|d| d - dropped);
-            let mut diagonal = Vec::with_capacity(total);
-            let mut rows = Vec::with_capacity(total);
+            if returns {
+                back = returned - coupled * t_d - deep.unwrap_or(0.0);
+                if warm.is_some() {
+                    back -= brought;
+                }
+            }
+            let mut diagonal = Vec::with_capacity(solved);
+            let mut rows = Vec::with_capacity(solved);
+            for l in 0..m {
+                share[l] = if held[l] { 0.0 } else { full_share[l] };
+            }
             for (l, &i) in seas.iter().enumerate() {
                 let c = balance.capacity_in(i, pieces[l]);
                 let stored =
@@ -1022,13 +1449,21 @@ impl SeaSurfaceModel {
                 let exchange = areas[i] * gamma;
                 let mut r = areas[i]
                     * ((stored - c_air * before[l]) / dt + absorbed[l] - a + b * ZERO_CELSIUS_K)
-                    + couplings[l] * t_d
-                    + inflow[l];
+                    + couplings[l] * t_d;
+                r += inflow[l];
+                // The row's ocean heat, which goes to the ice's base with the
+                // ice's thickness: a constant and entries.
+                let mut ocean_r = inflow[l];
+                let mut ocean_row: Vec<(usize, f64)> = Vec::new();
                 if let Some(heat) = self.divergence_heat(Some(month), i) {
-                    r += heat - self.dropped_heat(month, i, own[l]);
+                    let h = heat - self.dropped_heat(month, i, own[l]);
+                    r += h;
+                    ocean_r += h;
                 }
                 if let (Some(excess), true) = (warm, iced[l]) {
-                    r += self.coupling_in(month, i, own[l]) * excess;
+                    let h = self.coupling_in(month, i, own[l]) * excess;
+                    r += h;
+                    ocean_r += h;
                 }
                 let mut diag = exchange;
                 let mut row = Vec::with_capacity(first_edge[l + 1] - first_edge[l] + 1);
@@ -1037,6 +1472,7 @@ impl SeaSurfaceModel {
                         // The outflow at the sea's own water temperature.
                         if iced[l] {
                             r -= q * t_fz;
+                            ocean_r -= q * t_fz;
                         } else {
                             diag += q;
                         }
@@ -1044,16 +1480,14 @@ impl SeaSurfaceModel {
                         // The inflow from a frozen sea, at its water's.
                         if iced[k] {
                             r -= q * t_fz;
+                            ocean_r -= q * t_fz;
                         } else {
                             row.push((k as u32, q));
+                            ocean_row.push((k, q));
                         }
                     }
                 }
                 if returns {
-                    let mut back = returned - coupled * t_d - deep.unwrap_or(0.0);
-                    if warm.is_some() {
-                        back -= brought;
-                    }
                     r += share[l] * back;
                 }
                 // The lateral mixing's exchange, with the advection's masks.
@@ -1065,25 +1499,50 @@ impl SeaSurfaceModel {
                         }
                         if iced[l] {
                             r -= e * t_fz;
+                            ocean_r -= e * t_fz;
                         } else {
                             diag += e;
                         }
                         if let Some(k) = edges[edge].0 {
                             if iced[k] {
                                 r += e * t_fz;
+                                ocean_r += e * t_fz;
                             } else {
                                 // At most `MAX_CELLS` frozen nodes.
                                 row.push((k as u32, -e));
+                                ocean_row.push((k, -e));
                             }
                         }
                     }
                 }
-                row.push((air_of[l] as u32, -exchange));
+                // With the ice's thickness (ticket M4-70) a row under full ice
+                // conducts through its ice and leaves the ocean's heat that
+                // its base takes, and a held surface's row is `T_fz`.
+                let conducting = ice.is_some() && iced[l] && !held[l];
+                let mut mass = areas[i] * (c_o / dt + b) + couplings[l];
+                if held[l] {
+                    // Held at `T_fz`: nothing off the diagonal.
+                    row.clear();
+                    r = areas[i] * (b + gamma) * hold_k;
+                } else {
+                    if conducting {
+                        // The conduction through the ice (WE15 eq. 8).
+                        r += areas[i] * conductance[l] * t_fz - based[l];
+                        mass += areas[i] * conductance[l];
+                    }
+                    row.push((air_of[l] as u32, -exchange));
+                }
+                base_constant[l] = ocean_r;
+                base_rows[l] = ocean_row;
                 row.sort_unstable_by_key(|e| e.0);
                 if !self.exchange.is_empty() {
                     merge_columns(&mut row);
                 }
-                diagonal.push(diag + areas[i] * (c_o / dt + b) + couplings[l]);
+                diagonal.push(if held[l] || conducting {
+                    diag + mass
+                } else {
+                    diag + areas[i] * (c_o / dt + b) + couplings[l]
+                });
                 rows.push(row);
                 rhs[l] = r;
             }
@@ -1101,16 +1560,46 @@ impl SeaSurfaceModel {
                     &couplings,
                 ),
                 &rhs,
-                values,
+                &mut values[..solved],
             );
             // Kept at its start where no fallback converged (ticket M4-42).
             if !solve.converged() {
                 break false;
             }
-            let next: Vec<Piece> = (0..m).map(|l| p.ocean_piece(values[l])).collect();
-            let next_iced: Vec<bool> = (0..m).map(|l| values[l] < t_fz).collect();
+            // The residual of each held surface's row at `T_fz`, as the
+            // whole sub-step's (ticket M4-70).
+            if held.iter().any(|&h| h) {
+                let mut own_return = 0.0;
+                if returns {
+                    for (c, t) in couplings.iter().zip(&values[..solved]) {
+                        own_return += c * t;
+                    }
+                }
+                for l in (0..m).filter(|&l| held[l]) {
+                    let mut heat = base_constant[l];
+                    for &(k, v) in &base_rows[l] {
+                        heat -= v * values[k];
+                    }
+                    if returns {
+                        heat += full_share[l] * (back + own_return);
+                    }
+                    melting[l] = areas[seas[l]] * held_flux(l, values[air_of[l]]) + heat - based[l];
+                }
+            }
+            let next: Vec<Piece> = (0..m).map(|l| piece_of(l, values[l])).collect();
+            let next_iced: Vec<bool> = (0..m).map(|l| iced_at(l, values[l])).collect();
             let next_own: Vec<Upwelled> = (0..m).map(|l| upwelled_of(l, values[l])).collect();
-            if next == pieces && next_iced == iced && next_own == own {
+            let next_held: Vec<bool> = (0..m)
+                .map(|l| {
+                    thick[l]
+                        && if held[l] {
+                            melting[l] >= 0.0
+                        } else {
+                            values[l] >= hold_k
+                        }
+                })
+                .collect();
+            if next == pieces && next_iced == iced && next_own == own && next_held == held {
                 break true;
             }
             if iterations >= ENTHALPY_ITERATIONS {
@@ -1119,7 +1608,26 @@ impl SeaSurfaceModel {
             pieces = next;
             iced = next_iced;
             own = next_own;
+            held = next_held;
         };
+        // The ice nodes (ticket M4-70), as the whole sub-step updates them.
+        if let Some(ice) = ice {
+            for l in 0..m {
+                let x = ice_of[l];
+                let area = areas[seas[l]];
+                if held[l] {
+                    values[x] =
+                        before[x] - dt * (melting[l] + based[l]) / area / ice.mixed_j_m2_k();
+                    values[l] = hold_k;
+                } else if iced[l] {
+                    let gained = conductance[l] * (t_fz - values[l]) - based[l] / area;
+                    values[x] = before[x] + dt * gained / ice.mixed_j_m2_k();
+                }
+                let (surface, thick) = ice.consistent(values[l], values[x]);
+                values[l] = surface;
+                values[x] = thick;
+            }
+        }
         debug_assert!(
             values.iter().all(|t| t.is_finite()),
             "a temperature is not finite"
@@ -1186,5 +1694,7 @@ fn two_layer_solve(
     )
 }
 
+#[cfg(test)]
+mod ice_tests;
 #[cfg(test)]
 mod tests;

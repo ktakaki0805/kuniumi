@@ -156,7 +156,7 @@ pub struct CalibrateArgs {
 /// rate (`sea_surface_balance.lapse_rate_k_m`) leaves the moisture's own
 /// (`MoistureParams::lapse_rate_k_m`, not a key) and the energy balance
 /// without currents' as they are.
-pub const OVERRIDE_KEYS: [&str; 41] = [
+pub const OVERRIDE_KEYS: [&str; 42] = [
     "energy_balance.olr_at_freezing_w_m2",
     "energy_balance.diffusion_w_m2_k",
     "sea_surface_balance.olr_at_freezing_w_m2",
@@ -180,6 +180,7 @@ pub const OVERRIDE_KEYS: [&str; 41] = [
     "sea_surface.thermocline_depth_m",
     "sea_surface.thermocline_water_fraction",
     "sea_surface.lateral_mixing_m2_s",
+    "sea_surface.sea_ice_conductivity_w_m_k",
     "circulation.hadley_edge_rad",
     "circulation.cell_width_rad",
     "circulation.equatorial_low_pa",
@@ -241,6 +242,7 @@ fn parameter<'a>(models: &'a mut ClimateParams, key: &str) -> Option<&'a mut f64
                 "thermocline_depth_m" => &mut s.thermocline_depth_m,
                 "thermocline_water_fraction" => &mut s.thermocline_water_fraction,
                 "lateral_mixing_m2_s" => &mut s.lateral_mixing_m2_s,
+                "sea_ice_conductivity_w_m_k" => &mut s.sea_ice_conductivity_w_m_k,
                 _ => return None,
             })
         }

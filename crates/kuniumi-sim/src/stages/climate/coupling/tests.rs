@@ -2789,3 +2789,52 @@ fn a_cold_planet_s_ice_sheets_stay_within_the_inversion_s_cap() {
     assert!(deepest > 20.0, "{deepest} K");
     assert!(coldest > 50.0, "{coldest} K");
 }
+
+#[test]
+fn the_coupled_loop_settles_with_thick_ice() {
+    // Ticket M4-70: the Climate stage's coupled loop (its sea surface,
+    // circulation and energy balance) with the sea ice's thickness of the
+    // two layers on (`k_i` = 2 W m⁻¹ K⁻¹), on the Earth-parameter world of
+    // the bounds tests (1,000 cells, seed 3): it settles within `MAX_YEARS`,
+    // its ice nodes too (the loop requires their values at the year's end
+    // within the tolerance), every temperature finite and positive, and the
+    // ice moves its climate from the loop's without it.
+    let params = PlanetParams::earth();
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
+    let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
+    let balance = SeaSurfaceParams::energy_balance(&params);
+    let circulation = CirculationParams::for_planet(&params);
+    let run = |sea: &SeaSurfaceParams| {
+        coupled_run_with(
+            &params,
+            &world.grid,
+            h,
+            world.sea_level_m,
+            &start,
+            stage_control(),
+            (sea, &circulation, &balance),
+        )
+    };
+    let thin = run(&SeaSurfaceParams::earth());
+    let thick = run(&SeaSurfaceParams {
+        sea_ice_conductivity_w_m_k: SeaSurfaceParams::SEA_ICE_CONDUCTIVITY_W_M_K,
+        ..SeaSurfaceParams::earth()
+    });
+    let years = assert_settled("thick ice", &thick, MAX_YEARS);
+    let moved = largest_change_k(
+        &thin.sea_surface.temperature.sea_level_k,
+        &thick.sea_surface.temperature.sea_level_k,
+    );
+    println!(
+        "{years} years with the ice's thickness, {} without; the monthly means up to {moved:.2} K \
+         apart",
+        thin.sea_surface.temperature.years
+    );
+    assert!(moved > 0.1, "{moved}");
+}

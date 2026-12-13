@@ -115,7 +115,8 @@
 //!   advection still conserves heat), upwelling takes `u_i (θ(T_i) − T_fz)`
 //!   (nothing under ice), and the heat the currents bring into a frozen
 //!   cell, `Σ_in ρ_w c_w |Q_e| (θ_up − T_fz)`, melts its ice. The ice does
-//!   not move.
+//!   not move. With the mixed layer the sea ice can have a thickness
+//!   instead ("The ice's thickness", below; ticket M4-70).
 //! - **The winter inversion** (ticket M4-28). The atmosphere's diffusion
 //!   takes the shares of the energy balance ([`super::energy_balance`],
 //!   "The winter inversion"): across each edge `D w_ij h_ij`, with `h_ij`
@@ -551,6 +552,109 @@
 //! 80–90° N), the continents of 30–60° swing through the year by 2.8 to
 //! 3.7 K more, the tropics' land is 0.8 K colder and their sea 0.4 to 0.7 K
 //! warmer, the global mean surface temperature the same within 0.01 K.
+//!
+//! # The ice's thickness
+//!
+//! (Ticket M4-70, the owner's choice; off in the Climate stage until ticket
+//! M4-71, [`SeaSurfaceParams::sea_ice_conductivity_w_m_k`] 0.) With a
+//! positive conductivity `k_i` the two layers carry the thermodynamic sea
+//! ice of T. J. W. Wagner & I. Eisenman (2015, "How climate model complexity
+//! influences sea ice stability", J. Climate 28, 3998–4014; WE15), whose
+//! thickness the winters build by conduction and the summers melt, beside
+//! the fixed latent heat of the ramp ("Sea ice" above), with which the sea
+//! melts out each summer over most of a polar cap (the energy balance's
+//! "Limitations"). WE15 evolve the surface enthalpy `E`, `−L_f h` under
+//! ice of thickness `h` (their eq. 1), by the net flux into the column (eq.
+//! 2); under ice the surface temperature balances the surface's fluxes
+//! with the conduction through the ice (eq. 8), a surface that the fluxes
+//! would warm above the melting point stays there and melts the ice (eq.
+//! 9), the ocean's heat "goes directly into the bottom of the ice", and the
+//! albedo is the ice's while there is ice (eq. 4). Here:
+//!
+//! - **The ice node.** Each ocean cell has a third node, after the air
+//!   nodes ([`SeaSurfaceModel::state_len`], `n + 2m`): `x ≥ 0` (K), the
+//!   latent heat of its ice beyond the ramp's `L_ice` as the mixed layer's
+//!   temperature, `E_x = C_ml x` with `C_ml = C_ocean − C_air = ρ_w c_w h`
+//!   (Earth 3.07 × 10⁸ J m⁻² K⁻¹: 1 K is 1.00 m of ice). Under full cover
+//!   the ice is `h = (L_ice + C_ml x) / (ρ_i L_f)` thick, 1.24 m at `x` = 0,
+//!   with `ρ_i L_f` = 3.063 × 10⁸ J/m³
+//!   ([`SeaSurfaceParams::SEA_ICE_VOLUMETRIC_LATENT_HEAT_J_M3`]; WE15's Table
+//!   1: 9.5 W yr m⁻³ = 3.0 × 10⁸ J/m³), and conducts `κ = k_i / h` (W m⁻²
+//!   K⁻¹), `k_i` = 2 W m⁻¹ K⁻¹ for pure ice
+//!   ([`SeaSurfaceParams::SEA_ICE_CONDUCTIVITY_W_M_K`], WE15 Table 1; both
+//!   not tuned). The cell's enthalpy is the surface node's `H_o(T)` ("The
+//!   mixed layer") less `C_ml x`.
+//! - **A consistent state** has `x > 0` only under a surface at most
+//!   `T_fz`. A state that the balance step, the damping, the partial years,
+//!   the extrapolation or the coupled loop's acceleration moved off it is
+//!   made consistent at the start of each month and sub-step, keeping each
+//!   cell's enthalpy: the surface at `min(T, T_fz)` with the ice that is
+//!   left, or no ice beyond the ramp's and the surface on the ramp or in
+//!   open water. A consistent state is left bit for bit.
+//! - **Under full ice** a surface row conducts through its ice to the
+//!   water at `T_fz` below it, `a κ` on its diagonal and `a κ T_fz` on its
+//!   right-hand side (`κ` of the sub-step's start; WE15 eq. 8,
+//!   `k (T_m − T₀)/h = −a S + A + B (T₀ − T_m) − D∇²T`, the two layers' `γ`
+//!   to the air node standing for the diffusion, which WE15's "ghost layer"
+//!   carries for the same reason), and the heat conducted,
+//!   `κ (T_fz − T'_o)`, freezes ice at the base. Where there is ice beyond
+//!   the ramp's, the ocean's heat that the row takes (the inflow of the
+//!   currents and the mixing, the Ekman divergence's, a warm deep water's;
+//!   WE15's `F_b`) goes to the base as far as that ice takes it: the row
+//!   leaves out `B = clamp(O, 0, a C_ml x / Δt)`, `O` that heat at the
+//!   sub-step's start, and the ice melts by it, so that the ocean's heat
+//!   alone does not melt it through within a sub-step; the rest stays in
+//!   the row, as on the ramp's ice, whose surface takes the ocean's heat as
+//!   before. Both cruder splits failed (the ticket's tests): with all of a
+//!   frozen cell's ocean heat at its base, a cell under the ramp's ice lost
+//!   that heat from its row where the ramp kept it, and a sub-step's Newton
+//!   iteration settled on two solutions (0.28 K apart from a guess 3 K
+//!   low); with all of it at the base under ice beyond the ramp's only, the
+//!   cells whose ocean heat exceeds the conduction melted through in one
+//!   sub-step, back to the ramp's bottom, and froze again in the next, and
+//!   Earth's world of 2,000 cells alternated between two years by 2.4 K for
+//!   100 years.
+//! - **A held surface.** Where `x > 0` and the surface reaches `T_fz` it is
+//!   held there (WE15 eq. 9): its row is `T'_o = T_fz`, and its residual at
+//!   `T_fz`, the net flux `a [S − A − B (T_fz − T₀) − γ (T_fz − T'_a)]` and
+//!   the ocean's heat less `B`, melts the ice from the top. Newton's method
+//!   holds a surface whose solution reaches `T_fz` and lets one go whose
+//!   residual turns negative, a piece of its own: as the enthalpy's pieces
+//!   rise with the temperature, the held surface is a vertical piece at
+//!   `T_fz` above the conduction's slope `κ` (the same condition under full
+//!   ice, `a (B + γ + κ)(T'_o − T_fz)` being the residual), and the split of
+//!   the ocean's heat is fixed at the sub-step's start, so that each row
+//!   still rises with its own temperature. While `x > 0` the cover is full
+//!   (WE15 eq. 4); once `x` is gone the cell is on the ramp as before.
+//! - **The ice update**, after the sub-step's iteration: a frozen surface's
+//!   ice gains `Δt [κ (T_fz − T'_o) − B / a] / C_ml`, a held surface's loses
+//!   `Δt [residual + B] / (a C_ml)`, the others keep theirs, and the state
+//!   is made consistent (a held surface melted through goes up the ramp
+//!   from its bottom). The sub-step's budget stores `−C_ml (x' − x)/Δt` too
+//!   and still closes (within 2 × 10⁻⁶ W/m² over a year of Earth's world of
+//!   2,000 cells with 1 m of ice beyond the ramp's under its frozen seas).
+//! - **The periodic state.** A frozen sea's ice node is one of the frozen
+//!   nodes of the partial years, whose frozen sub-step has the same rows
+//!   and update (with the other cells at their values, its solution is the
+//!   whole sub-step's within 10⁻⁶ K); the balance step and the other cells'
+//!   answer leave the ice nodes; the extrapolation and the coupled loop's
+//!   acceleration take them with the other nodes; and a run settles only
+//!   when no ice node's value at the year's end changes by more than the
+//!   tolerance either (`Seasons::ice_nodes`). Earth's world of 2,000 cells
+//!   (seed 1, the Climate stage's sea surface with `k_i` = 2 W m⁻¹ K⁻¹, the
+//!   winds and currents of its energy balance alone) settles in 13 years
+//!   from the warm start, 163 of its seas keeping ice beyond the ramp's
+//!   through August (up to 3.7 m beyond it).
+//! - **On Earth's relief** (`kuniumi calibrate`, 40,000 cells, seed 1,
+//!   `--set sea_surface.sea_ice_conductivity_w_m_k=2`, nothing tuned; ticket
+//!   M4-70's Result): the coupled loop settles in 28 years (20 without),
+//!   the ice at the North Pole is 2.8 m thick at the end of May and covers
+//!   the sea through July (95 % of the band poleward of 85° N, none
+//!   without), and July's absorbed sunlight poleward of 70° N lies within
+//!   +6 to +22 W/m² of the NCEP/NCAR reanalysis's (+29 to +83 without),
+//!   while the ice still thins to partial cover in August and September
+//!   near the pole is still 7–8 K warmer than the reanalysis (9–11 K
+//!   without). The planet is 0.35 K cooler, for ticket M4-71 to tune.
 //!
 //! # The Ekman overturning
 //!
@@ -1872,11 +1976,50 @@ pub struct SeaSurfaceParams {
     /// the overturning it changes nothing: the coastal upwelling's water,
     /// `θ − κ (θ − T_fz)`, is never warmer than the mixed layer.
     pub stable_column: bool,
+    /// `k_i`, the thermal conductivity of the sea ice whose thickness the
+    /// winters build and the summers melt (W m⁻¹ K⁻¹, finite and at least
+    /// 0; module documentation, "The ice's thickness"; ticket M4-70): 0
+    /// gives the sea ice of tickets M4-11 and M4-28, a fixed latent heat
+    /// and no thickness; positive gives each ocean cell of the two layers
+    /// an ice node, and needs the mixed layer and, from the energy
+    /// balance's parameters, a positive latent heat of the sea's ice and an
+    /// ocean heat capacity above the land's (which
+    /// `is_valid` cannot see; the model checks them).
+    /// [`SEA_ICE_CONDUCTIVITY_W_M_K`](Self::SEA_ICE_CONDUCTIVITY_W_M_K) = 2
+    /// is the value of Wagner & Eisenman (2015); 0 in
+    /// [`earth`](Self::earth), the Climate stage's, until ticket M4-71, and
+    /// in [`single_layer`](Self::single_layer).
+    pub sea_ice_conductivity_w_m_k: f64,
 }
 
 impl SeaSurfaceParams {
     /// `κ` (module documentation, "The model"): provisional.
     pub const UPWELLING_CONTRAST: f64 = 0.3;
+
+    /// `k_i` (W m⁻¹ K⁻¹; module documentation, "The ice's thickness"): 2,
+    /// the thermal conductivity of pure ice of T. J. W. Wagner & I. Eisenman
+    /// (2015, "How climate model complexity influences sea ice stability",
+    /// J. Climate 28, 3998–4014, Table 1: "sea ice thermal conductivity",
+    /// 2 W m⁻¹ K⁻¹), not tuned (the owner's choice in ticket M4-70).
+    pub const SEA_ICE_CONDUCTIVITY_W_M_K: f64 = 2.0;
+
+    /// `ρ_i`, the density of sea ice (kg/m³): 917, that of pure ice, behind
+    /// the energy balance's
+    /// [`EnergyBalanceParams::SEA_ICE_LATENT_HEAT_J_M2`] (1.24 m of ice).
+    pub const SEA_ICE_DENSITY_KG_M3: f64 = 917.0;
+
+    /// `L_f`, the latent heat of fusion of ice (J/kg): 3.34 × 10⁵, behind
+    /// [`EnergyBalanceParams::SEA_ICE_LATENT_HEAT_J_M2`].
+    pub const ICE_LATENT_HEAT_J_KG: f64 = 3.34e5;
+
+    /// `ρ_i L_f`, the latent heat of a cubic metre of sea ice (J/m³;
+    /// module documentation, "The ice's thickness"): 917 × 3.34 × 10⁵ =
+    /// 3.063 × 10⁸, Wagner & Eisenman's (2015, Table 1) "sea ice latent heat
+    /// of fusion" of 9.5 W yr m⁻³ (3.0 × 10⁸ J/m³) for pure ice, with the
+    /// density and the latent heat behind `L_ice`, so that `L_ice` is the
+    /// latent heat of 1.237 m of this ice.
+    pub const SEA_ICE_VOLUMETRIC_LATENT_HEAT_J_M3: f64 =
+        Self::SEA_ICE_DENSITY_KG_M3 * Self::ICE_LATENT_HEAT_J_KG;
 
     /// `s` (module documentation, "The friction of the grid"): 1, the
     /// smallest of the widths measured in ticket M4-45 with which every
@@ -2077,7 +2220,8 @@ impl SeaSurfaceParams {
     /// which `ekman_overturning: false` with `thermocline: false` gives; the
     /// thermocline since ticket M4-52, which `thermocline: false` leaves
     /// out; the mixing since ticket M4-54, which `lateral_mixing_m2_s: 0.0`
-    /// leaves out).
+    /// leaves out), without the ice's thickness of ticket M4-70
+    /// (`sea_ice_conductivity_w_m_k` 0) until ticket M4-71.
     pub fn earth() -> Self {
         Self {
             upwelling_contrast: Self::UPWELLING_CONTRAST,
@@ -2096,6 +2240,7 @@ impl SeaSurfaceParams {
             thermocline_water_fraction: Self::THERMOCLINE_WATER_FRACTION,
             lateral_mixing_m2_s: Self::LATERAL_MIXING_M2_S,
             stable_column: true,
+            sea_ice_conductivity_w_m_k: 0.0,
         }
     }
 
@@ -2162,8 +2307,8 @@ impl SeaSurfaceParams {
     }
 
     /// Whether `κ` is in `[0, 1]`, `γ` positive (infinite for the single
-    /// layer), `s` and `K_h` finite and at least 0 and the others finite and
-    /// positive;
+    /// layer), `s`, `K_h` and `k_i` finite and at least 0 (`k_i` 0 without
+    /// the mixed layer) and the others finite and positive;
     /// with the thermocline, the Ekman overturning too, `H`, `ε` and `h*`
     /// finite and positive, `z₀` finite, `λ` in `[0, 1]` and the largest
     /// contrast `κ (1 + exp(2 (H − z₀)/h*))` at most 1 (module
@@ -2179,7 +2324,10 @@ impl SeaSurfaceParams {
             && self.ekman_layer_spacings >= 0.0
             && self.ekman_layer_spacings.is_finite()
             && self.lateral_mixing_m2_s >= 0.0
-            && self.lateral_mixing_m2_s.is_finite();
+            && self.lateral_mixing_m2_s.is_finite()
+            && self.sea_ice_conductivity_w_m_k >= 0.0
+            && self.sea_ice_conductivity_w_m_k.is_finite()
+            && (self.sea_ice_conductivity_w_m_k == 0.0 || self.has_mixed_layer());
         if !self.thermocline {
             return base;
         }
@@ -2354,7 +2502,9 @@ pub struct SeaSurfaceBudget {
     pub emitted_w_m2: f64,
     /// Heat stored, `(H(T') − H(T)) / Δt`, the enthalpy of an ocean cell
     /// with the latent heat of its sea ice and `C T` on land
-    /// ([`super::energy_balance::EnergyBalanceParams::ocean_enthalpy_j_m2`]).
+    /// ([`super::energy_balance::EnergyBalanceParams::ocean_enthalpy_j_m2`]),
+    /// with the ice's thickness less that of the ice beyond the ramp's,
+    /// `C_ml (x' − x) / Δt` (module documentation, "The ice's thickness").
     pub storage_w_m2: f64,
     /// Heat that upwelling takes from the coastal cells at the end of the
     /// step, `Σ u (θ(T') − T_fz)`, and returns to the ocean: none from a
@@ -2559,7 +2709,10 @@ impl SeaSurfaceModel {
     /// balance is not of `grid`, or its freezing
     /// point of sea water (where its sea is under full ice) is not the
     /// water's `T_fz` here, bit for bit (a cell's piece of the enthalpy and
-    /// the state of its water would disagree; ticket M4-28); if the transports
+    /// the state of its water would disagree; ticket M4-28); if `params`
+    /// asks for the ice's thickness and the energy balance's latent heat of
+    /// the sea's ice is not positive or its ocean heat capacity not above the
+    /// land's (ticket M4-70); if the transports
     /// do not hold one finite value per CSR entry, are not antisymmetric
     /// (`Q_ji = −Q_ij`) or are not zero at an edge of a land cell; if a
     /// month's upwelling does not hold one finite, non-negative value per
@@ -2938,6 +3091,18 @@ impl SeaSurfaceModel {
             "the sea surface needs the energy balance's freezing point of sea water, got {freezing} \
              K for the water's {} K",
             params.freezing_temperature_k
+        );
+        // The ice's thickness (module documentation, "The ice's thickness";
+        // ticket M4-70): its thinnest ice is the ramp's, `L_ice / (ρ_i L_f)`,
+        // and its ice node counts in units of the mixed layer's `C_ml`.
+        let p = balance.params();
+        let mixed = p.ocean_heat_capacity_j_m2_k - p.land_heat_capacity_j_m2_k;
+        assert!(
+            params.sea_ice_conductivity_w_m_k == 0.0
+                || (p.sea_ice_latent_heat_j_m2 > 0.0 && mixed > 0.0),
+            "the sea ice's thickness needs a positive latent heat of the sea's ice and an ocean \
+             heat capacity above the land's, got {} J/m² and {mixed} J m⁻² K⁻¹ above",
+            p.sea_ice_latent_heat_j_m2
         );
         let mut offsets = Vec::with_capacity(n + 1);
         let mut neighbors = Vec::new();
@@ -3339,9 +3504,10 @@ impl SeaSurfaceModel {
         self.balance.is_empty()
     }
 
-    /// The number of values of a state of the model: one per cell, and with
-    /// a mixed layer one more per ocean cell, its air node (module
-    /// documentation, "The mixed layer").
+    /// The number of values of a state of the model: one per cell, with a
+    /// mixed layer one more per ocean cell, its air node (module
+    /// documentation, "The mixed layer"), and with the ice's thickness one
+    /// more again, its ice node ("The ice's thickness"; ticket M4-70).
     pub fn state_len(&self) -> usize {
         self.two_layer.as_ref().map_or(self.len(), TwoLayer::len)
     }
@@ -3358,7 +3524,9 @@ impl SeaSurfaceModel {
     }
 
     /// The state with each cell at `cells_k` (K, one per cell) and, with a
-    /// mixed layer, each air node at its cell's temperature.
+    /// mixed layer, each air node at its cell's temperature and each ice
+    /// node at 0, no ice beyond the ramp's (module documentation, "The ice's
+    /// thickness").
     ///
     /// # Panics
     ///
@@ -3765,9 +3933,10 @@ impl SeaSurfaceModel {
     /// temperatures `temperature_k` (K), in place, under the insolation
     /// `insolation_w_m2` (W/m², one per cell): the implicit step of the
     /// module documentation ("Time stepping"). With the mixed layer
-    /// `temperature_k` is the state of the two layers, the cells and then
-    /// the air nodes ([`state_len`](Self::state_len) values; module
-    /// documentation, "The mixed layer"). Returns its global energy
+    /// `temperature_k` is the state of the two layers, the cells, then the
+    /// air nodes and, with the sea ice's thickness, the ice nodes
+    /// ([`state_len`](Self::state_len) values; module documentation, "The
+    /// mixed layer" and "The ice's thickness"). Returns its global energy
     /// budget.
     ///
     /// # Panics
@@ -4656,6 +4825,13 @@ impl Seasons for SeaSurfaceModel {
     ) -> u32 {
         run_partial_years(self, annual, record, next, insolation_w_m2, history)
     }
+
+    fn ice_nodes(&self) -> core::ops::Range<usize> {
+        match &self.two_layer {
+            Some(two) if two.ice.is_some() => two.nodes()..two.len(),
+            _ => 0..0,
+        }
+    }
 }
 
 impl FrozenSeasons for SeaSurfaceModel {
@@ -4832,6 +5008,7 @@ pub fn standalone_waters_k(
     )
 }
 
+mod ice;
 mod mixing;
 mod overturning;
 mod thermocline;
