@@ -827,7 +827,8 @@ section: every change after which an existing seed produces a different world
   switches it on. On Earth's relief (40,000 cells, nothing tuned) the Arctic
   keeps its ice through July and absorbs +6 to +22 W/m² against the
   reanalysis poleward of 70° N in July (+29 to +83 without), with every
-  threshold of M4-60 met; M4-71 turns it on and tunes the climate.
+  threshold of M4-60 met; M4-72 turns it on and tunes the climate (M4-71
+  bounds it first).
 
 ### Changed
 
@@ -2022,6 +2023,20 @@ section: every change after which an existing seed produces a different world
   −0.037 K (+0.118). Greenland's ice sheet, already too cold, cools
   further (follow-up M4-63); the Arctic's summer sea ice is a new draft,
   M4-70.
+- M4-71: the sea ice's thickness stops at a cap, `h_max` = 5 m
+  (`SeaSurfaceParams::sea_ice_max_thickness_m`, `SEA_ICE_MAX_THICKNESS_M`;
+  infinite for none), so that a sea under perennial ice without a summer
+  reaches a periodic state: a row's conduction over a sub-step is at most
+  what freezes its ice up to the cap at the start's surface, and none
+  through ice at the cap, which insulates the sea below it. With the
+  thickness switched on (`kuniumi calibrate --set
+  sea_surface.sea_ice_conductivity_w_m_k=2`, or the stage's models with
+  `k_i` = 2 W m⁻¹ K⁻¹) the coupled loops of the bounds tests' planets at
+  seeds 1 to 3 settle but two (accepted by the owner: corner 16 at seed 3
+  and orbit 4 at seed 1), against 94 unsettled without the cap, in 1.05 to
+  1.10 times the years they take without the thickness; Earth's relief is
+  the same within the report's printed digits (its ice stays below 5 m).
+  Still off in the Climate stage, so no world changes.
 
 ### Removed
 
@@ -2031,6 +2046,13 @@ section: every change after which an existing seed produces a different world
 
 ### Fixed
 
+- The coupled loop's acceleration leaves out the ice nodes of the sea
+  ice's thickness (M4-71): their 0 where there was no ice beyond the ramp's
+  lowered the guard of Anderson's step (every proposed value above half the
+  smallest) to 0, so that with the thickness switched on a planet without
+  any ice took other steps (corner 113 of the bounds tests did not settle
+  at seeds 2 and 3); they now keep the year's own end. No world changes
+  (the thickness is off in the Climate stage).
 - The two rustdoc warnings of the workspace: the public documentation of
   `kuniumi_io::colormap` no longer links to the private `VIRIDIS`, and that
   of `kuniumi_sphere::points` no longer spells out the target of its `TAU`

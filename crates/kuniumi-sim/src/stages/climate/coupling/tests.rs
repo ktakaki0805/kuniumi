@@ -116,7 +116,7 @@ use kuniumi_world::{Settings, World};
 
 use super::*;
 use crate::stages::climate::circulation::monthly_circulation;
-use crate::stages::climate::energy_balance::monthly_temperature;
+use crate::stages::climate::energy_balance::{self, monthly_temperature};
 use crate::stages::climate::moisture::monthly_moisture;
 use crate::stages::climate::ocean::{OceanParams, monthly_wind_stress, ocean_currents};
 use crate::stages::climate::sea_surface::SeaSurfaceParams;
@@ -2492,8 +2492,11 @@ fn the_acceleration_leaves_out_the_land() {
     // of a cell for an air node) and the deep water's (twelve times the
     // sphere's), by hand.
     let ocean = [true, false, true, false];
-    let nodes = accelerated_nodes(&ocean, 6);
+    let nodes = accelerated_nodes(&ocean, 6, 0..0);
     assert_eq!(nodes, vec![0, 2, 4, 5]);
+    // With the sea ice's thickness, its ice nodes (6 and 7) are left out
+    // too (ticket M4-71).
+    assert_eq!(accelerated_nodes(&ocean, 8, 6..8), nodes);
     let areas_sr = [0.5, 1.0, 2.0, 4.0];
     let weights = acceleration_weights(&areas_sr, &nodes);
     let sphere = 4.0 * core::f64::consts::PI;
@@ -2508,9 +2511,9 @@ fn the_acceleration_leaves_out_the_land() {
         assert_eq!(w.to_bits(), e.to_bits(), "{w} against {e}");
     }
     // Without land every node of the state is kept, in order.
-    assert_eq!(accelerated_nodes(&[true, true], 4), vec![0, 1, 2, 3]);
+    assert_eq!(accelerated_nodes(&[true, true], 4, 0..0), vec![0, 1, 2, 3]);
     // Without ocean, only the drive and the deep water.
-    assert!(accelerated_nodes(&[false, false], 2).is_empty());
+    assert!(accelerated_nodes(&[false, false], 2, 0..0).is_empty());
 }
 
 #[test]
@@ -2837,4 +2840,160 @@ fn the_coupled_loop_settles_with_thick_ice() {
         thin.sea_surface.temperature.years
     );
     assert!(moved > 0.1, "{moved}");
+}
+
+// ---------------------------------------------------------------------------
+// The sea ice's thickness bounded (ticket M4-71).
+
+/// The world of corner `corner` of the bounds tests at seed 3 on their
+/// 1,000 cells, its heights and the energy balance's periodic state that
+/// starts the coupled loop.
+fn bounds_world(corner: u32) -> (PlanetParams, World, Temperature) {
+    let params = bounds_corner(corner);
+    let settings = Settings {
+        cells: 1_000,
+        allow_partial: true,
+        ..Settings::default()
+    };
+    let world = crate::generate_through_crust(&params, &settings, 3).expect("a partial world");
+    let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let start = monthly_temperature(&params, &world.grid, h, world.sea_level_m);
+    (params, world, start)
+}
+
+/// The Climate stage's coupled loop of `world` (the planet `params`) from
+/// `start` with the sea surface `sea` and at most `years` years.
+fn bounds_loop_with(
+    (params, world, start): (&PlanetParams, &World, &Temperature),
+    sea: &SeaSurfaceParams,
+    years: u32,
+) -> Coupled {
+    let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    coupled_run_with(
+        params,
+        &world.grid,
+        h,
+        world.sea_level_m,
+        start,
+        Control {
+            max_years: years,
+            ..stage_control()
+        },
+        (
+            sea,
+            &CirculationParams::for_planet(params),
+            &SeaSurfaceParams::energy_balance(params),
+        ),
+    )
+}
+
+#[test]
+fn the_ice_nodes_leave_the_acceleration_s_guard() {
+    // Ticket M4-71: corner 113 of the bounds tests (13,000 km, 8-hour days,
+    // a 90-day year, 2,500 W/m², the most water, 10 bar), a hot water world
+    // without any ice (347–410 K), at seed 3. With the sea ice's thickness
+    // its ice nodes stay 0, and its coupled loop is the loop without the
+    // thickness bit for bit. With the ice nodes in the acceleration (ticket
+    // M4-70) it was not: their 0 lowered the guard of Anderson's step
+    // (`anderson::in_range`, every value above half the smallest) to 0, the
+    // loop took steps it refused before and was not periodic after 100
+    // years (22 years without the thickness; the ticket's scan). Release
+    // builds (its loop takes 22 years).
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let (params, world, start) = bounds_world(113);
+    let run = |sea: &SeaSurfaceParams| bounds_loop_with((&params, &world, &start), sea, MAX_YEARS);
+    let thin = run(&SeaSurfaceParams::earth());
+    let thick = run(&SeaSurfaceParams {
+        sea_ice_conductivity_w_m_k: SeaSurfaceParams::SEA_ICE_CONDUCTIVITY_W_M_K,
+        ..SeaSurfaceParams::earth()
+    });
+    let years = assert_settled("corner 113 with the ice's thickness", &thick, MAX_YEARS);
+    let (a, b) = (
+        &thin.sea_surface.temperature,
+        &thick.sea_surface.temperature,
+    );
+    println!("{years} years with the thickness, {} without", a.years);
+    assert_eq!(a.years, b.years);
+    assert_eq!(a.change_k.to_bits(), b.change_k.to_bits());
+    assert!(a.sea_level_k == b.sea_level_k && a.surface_k == b.surface_k);
+    assert!(thin.air_temperature_k == thick.air_temperature_k);
+}
+
+#[test]
+fn a_run_waits_for_its_ice() {
+    // Ticket M4-71 (M4-70's review, R2-1): a run settles only when its ice
+    // nodes do, in the energy balance's periodic run of the sea surface
+    // alone and in the coupled loop. Corner 0 of the bounds tests (1,500 km,
+    // 8-hour days, a 90-day year, 400 W/m², its 56 seas the cells at its
+    // sea level, 0.1 bar) at seed 3, every sea under perennial ice (the
+    // surface at 66–198 K) and no summer to melt it, with a sea ice whose
+    // conduction is a thousandth of Wagner & Eisenman's (k_i =
+    // 0.002 W m⁻¹ K⁻¹, so that the monthly means hardly feel the ice: without
+    // the thickness the sea surface alone settles in 5 years) and no cap:
+    // the ice thickens every year (by about 7 mm), so neither run may
+    // settle, while the monthly means of its last year change by less than
+    // the tolerance (from two runs a year apart). With either run's call of
+    // `ice_change_k` removed they settled within a few years (the ticket's
+    // mutants). With Wagner & Eisenman's ice and the 5 m cap both settle.
+    let (params, world, start) = bounds_world(0);
+    let h = &world.field(SURFACE_HEIGHT).expect("heights").values;
+    let creeping = SeaSurfaceParams {
+        sea_ice_conductivity_w_m_k: 0.002,
+        sea_ice_max_thickness_m: f64::INFINITY,
+        ..SeaSurfaceParams::earth()
+    };
+    let capped = SeaSurfaceParams {
+        sea_ice_conductivity_w_m_k: SeaSurfaceParams::SEA_ICE_CONDUCTIVITY_W_M_K,
+        ..SeaSurfaceParams::earth()
+    };
+    const YEARS: u32 = 8;
+    // The sea surface alone (`energy_balance::periodic_run`).
+    let insolation = monthly_insolation(&params, &world.grid);
+    let alone = |sea: &SeaSurfaceParams, years: u32| {
+        let model = crate::stages::climate::test_worlds::sea_model_with(
+            &params,
+            &world.grid,
+            (h, world.sea_level_m),
+            &start,
+            sea,
+        );
+        energy_balance::periodic_run(&model, &insolation, None, true, PERIODIC_TOLERANCE_K, years).0
+    };
+    let (before, last) = (alone(&creeping, YEARS - 1), alone(&creeping, YEARS));
+    let means = energy_balance::largest_change_k(&before.sea_level_k, &last.sea_level_k);
+    println!(
+        "the sea surface alone: year {YEARS} changes its means by {means:e} K, the run reports \
+         {:e} K (converged {})",
+        last.change_k, last.converged
+    );
+    assert!(means <= PERIODIC_TOLERANCE_K, "{means:e}");
+    assert!(!last.converged && last.change_k > 2.0 * PERIODIC_TOLERANCE_K);
+    let settled = alone(&capped, MAX_YEARS);
+    println!("with the cap: {} years", settled.years);
+    assert!(settled.converged);
+    // The coupled loop.
+    let world_of = (&params, &world, &start);
+    let (before, last) = (
+        bounds_loop_with(world_of, &creeping, YEARS - 1),
+        bounds_loop_with(world_of, &creeping, YEARS),
+    );
+    let (b, l) = (
+        &before.sea_surface.temperature,
+        &last.sea_surface.temperature,
+    );
+    let means = energy_balance::largest_change_k(&b.sea_level_k, &l.sea_level_k);
+    println!(
+        "the coupled loop: year {YEARS} changes its means by {means:e} K, the loop reports {:e} K \
+         (converged {})",
+        l.change_k, l.converged
+    );
+    assert!(means <= PERIODIC_TOLERANCE_K, "{means:e}");
+    assert!(!l.converged && l.change_k > 2.0 * PERIODIC_TOLERANCE_K);
+    assert_settled(
+        "corner 0 with the cap",
+        &bounds_loop_with(world_of, &capped, MAX_YEARS),
+        MAX_YEARS,
+    );
 }

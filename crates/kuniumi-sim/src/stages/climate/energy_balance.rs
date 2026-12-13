@@ -1190,7 +1190,7 @@
 //!   Fig. 2). The sea surface's two layers can carry that sea ice instead,
 //!   whose thickness the winters build by conduction and the summers melt
 //!   ([`super::sea_surface`], "The ice's thickness"; ticket M4-70), off in
-//!   the Climate stage until ticket M4-71.
+//!   the Climate stage until ticket M4-72 (bounded by a cap, ticket M4-71).
 //! - The winter inversion is that of the transport only: the surface has
 //!   no layer of its own under the atmosphere, and NCC81's emission
 //!   `A + B (T − T₀)`, a fit to the surface temperature, is emitted at the

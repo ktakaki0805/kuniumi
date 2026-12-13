@@ -43,7 +43,7 @@ surface is 5–9 K too cold, 10–20 W/m² of its 25–30 W/m² of missing
 emission (the law at the model's against the reanalysis's 2 m
 temperature), and the reanalysis's Arctic emits 9–20 W/m² more than the
 law at its own surface (the moist polar night's air above the
-inversion); July's absorption is the summer sea ice (M4-70, M4-71). Greenland's
+inversion); July's absorption is the summer sea ice (M4-70, M4-72). Greenland's
 ice sheet, emitting as its cold surface with the larger `k`, is −13.5 K
 against the reanalysis above 1.5 km in the annual mean (−10.3 before) and
 emits −18.8 W/m² against it (+1.9 before; M4-69's Result).

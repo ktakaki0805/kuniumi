@@ -555,8 +555,9 @@
 //!
 //! # The ice's thickness
 //!
-//! (Ticket M4-70, the owner's choice; off in the Climate stage until ticket
-//! M4-71, [`SeaSurfaceParams::sea_ice_conductivity_w_m_k`] 0.) With a
+//! (Ticket M4-70, the owner's choice, bounded in ticket M4-71; off in the
+//! Climate stage until ticket M4-72,
+//! [`SeaSurfaceParams::sea_ice_conductivity_w_m_k`] 0.) With a
 //! positive conductivity `k_i` the two layers carry the thermodynamic sea
 //! ice of T. J. W. Wagner & I. Eisenman (2015, "How climate model complexity
 //! influences sea ice stability", J. Climate 28, 3998–4014; WE15), whose
@@ -633,18 +634,53 @@
 //!   from its bottom). The sub-step's budget stores `−C_ml (x' − x)/Δt` too
 //!   and still closes (within 2 × 10⁻⁶ W/m² over a year of Earth's world of
 //!   2,000 cells with 1 m of ice beyond the ramp's under its frozen seas).
+//! - **The cap** (ticket M4-71, the owner's choice): the ice stops
+//!   thickening at `h_max` ([`SeaSurfaceParams::sea_ice_max_thickness_m`],
+//!   [`SeaSurfaceParams::SEA_ICE_MAX_THICKNESS_M`] = 5 m, ice node `x_max =
+//!   (ρ_i L_f h_max − L_ice)/C_ml`, 3.757 K for Earth). Without it a sea
+//!   under perennial ice that no summer melts and no ocean heat reaches (a
+//!   cold planet's, or a planet's without seasons) has no periodic
+//!   thickness: the conduction thickens its ice every winter, by Stefan's
+//!   law without end, and a run never settles (94 of the 405 coupled loops
+//!   of the bounds tests' planets at seeds 1 to 3, the ticket's scan). A
+//!   row's conduction over a sub-step of `Δt` from `x` and `T_o` at its
+//!   start is `κ' = min(k_i/h, C_ml (x_max − x)/(Δt (T_fz − T_o)))`, at
+//!   most what freezes the ice up to the cap at the start's surface, so
+//!   that it falls continuously to 0 as the ice reaches the cap (a surface
+//!   that cools within the sub-step takes it a little beyond), and 0 at
+//!   and beyond the cap, where thick ice insulates the sea below it as the
+//!   fixed latent heat of tickets M4-11 and M4-28 does; the whole sub-step
+//!   and the frozen one take the same `κ'`. The conduction it leaves out is
+//!   at most `k_i/h` of the ice where the limit starts to bind: on Earth,
+//!   whose sub-steps are a 48th of a year and whose ice surfaces lie less
+//!   than 40 K below `T_fz`, within about 0.03 K of the cap, `k_i/h_max` =
+//!   0.4 W m⁻² K⁻¹ per kelvin, 1.4 % of the surface's `B + γ`; on a 10-year
+//!   orbit, whose sub-steps are ten times as long, under surfaces 100–200 K
+//!   below `T_fz`, from 1–2 K below the cap (3–4 m), up to about
+//!   0.6 W m⁻² K⁻¹. The cap lies above Earth's perennial ice (WE15's model
+//!   3.1–3.4 m at the North Pole). A sharp cap (no conduction from a
+//!   capped ice node, full conduction below) leaves the ice at the cap
+//!   alternating from one sub-step to the next, a cycle of the monthly
+//!   means of 0.02–1 K on some planets; WE15's constant basal flux `F_b`
+//!   (2 or 4 W/m²) gives an equilibrium thickness that the ice approaches
+//!   over decades, leaving 13–22 loops unsettled, and thins Earth's Arctic
+//!   ice further (the ticket's exploration).
 //! - **The periodic state.** A frozen sea's ice node is one of the frozen
 //!   nodes of the partial years, whose frozen sub-step has the same rows
 //!   and update (with the other cells at their values, its solution is the
-//!   whole sub-step's within 10⁻⁶ K); the balance step and the other cells'
-//!   answer leave the ice nodes; the extrapolation and the coupled loop's
-//!   acceleration take them with the other nodes; and a run settles only
-//!   when no ice node's value at the year's end changes by more than the
-//!   tolerance either (`Seasons::ice_nodes`). Earth's world of 2,000 cells
-//!   (seed 1, the Climate stage's sea surface with `k_i` = 2 W m⁻¹ K⁻¹, the
-//!   winds and currents of its energy balance alone) settles in 13 years
-//!   from the warm start, 163 of its seas keeping ice beyond the ramp's
-//!   through August (up to 3.7 m beyond it).
+//!   whole sub-step's within 10⁻⁶ K, with ice at the cap too); the balance
+//!   step and the other cells' answer leave the ice nodes; the
+//!   extrapolation takes them with the other nodes, the coupled loop's
+//!   acceleration does not (ticket M4-71: its guard, every proposed value
+//!   above half the smallest of the iterate's, is made for temperatures,
+//!   and the ice nodes at 0 lowered it to 0, so that the loop of a planet
+//!   without any ice took other steps than without the thickness); and a
+//!   run settles only when no ice node's value at the year's end changes by
+//!   more than the tolerance either (`Seasons::ice_nodes`). Earth's world
+//!   of 2,000 cells (seed 1, the Climate stage's sea surface with `k_i` =
+//!   2 W m⁻¹ K⁻¹, the winds and currents of its energy balance alone)
+//!   settles in 13 years from the warm start, 163 of its seas keeping ice
+//!   beyond the ramp's through August (up to 3.7 m beyond it).
 //! - **On Earth's relief** (`kuniumi calibrate`, 40,000 cells, seed 1,
 //!   `--set sea_surface.sea_ice_conductivity_w_m_k=2`, nothing tuned; ticket
 //!   M4-70's Result): the coupled loop settles in 28 years (20 without),
@@ -654,7 +690,20 @@
 //!   +6 to +22 W/m² of the NCEP/NCAR reanalysis's (+29 to +83 without),
 //!   while the ice still thins to partial cover in August and September
 //!   near the pole is still 7–8 K warmer than the reanalysis (9–11 K
-//!   without). The planet is 0.35 K cooler, for ticket M4-71 to tune.
+//!   without). The planet is 0.35 K cooler, for ticket M4-72 to tune. The
+//!   cap changes none of it (its thickest ice, 3.1 m at 77° S, is below
+//!   the cap; every printed value of the report within 0.001), the loop
+//!   settling in 30 years with the ice nodes out of the acceleration.
+//! - **On the bounds tests' planets** (1,000 cells, seeds 1 to 3, the
+//!   stage's models with `k_i` = 2 W m⁻¹ K⁻¹; ticket M4-71's scan) every
+//!   coupled loop that settles without the thickness settles with it and
+//!   the cap but two, accepted by the owner: corner 16 at seed 3 (1,500 km,
+//!   8-hour days, a 90-day year, 2,500 W/m², 42 seas, 0.1 bar), whose
+//!   polar seas keep thin ice beyond the ramp's in some years and lose it
+//!   in others, and orbit 4 at seed 1 (Earth without continents), a cycle
+//!   of two years of 0.086 K in one Antarctic sea's April; the loops take
+//!   1,553, 1,482 and 1,407 years summed (1,417, 1,353 and 1,342 without
+//!   the thickness).
 //!
 //! # The Ekman overturning
 //!
@@ -1987,9 +2036,22 @@ pub struct SeaSurfaceParams {
     /// `is_valid` cannot see; the model checks them).
     /// [`SEA_ICE_CONDUCTIVITY_W_M_K`](Self::SEA_ICE_CONDUCTIVITY_W_M_K) = 2
     /// is the value of Wagner & Eisenman (2015); 0 in
-    /// [`earth`](Self::earth), the Climate stage's, until ticket M4-71, and
+    /// [`earth`](Self::earth), the Climate stage's, until ticket M4-72, and
     /// in [`single_layer`](Self::single_layer).
     pub sea_ice_conductivity_w_m_k: f64,
+    /// `h_max`, the thickness at which the sea ice of
+    /// [`sea_ice_conductivity_w_m_k`](Self::sea_ice_conductivity_w_m_k)
+    /// stops thickening (m, positive and not NaN; infinite for no cap;
+    /// module documentation, "The ice's thickness", "The cap"; ticket
+    /// M4-71): the conduction through the ice under it is at most what
+    /// freezes the ice up to `h_max` within a sub-step, none through ice at
+    /// it. With the thickness it must exceed the ramp's ice,
+    /// `L_ice / (ρ_i L_f)` (1.24 m for Earth), which `is_valid` cannot see
+    /// (the model checks it).
+    /// [`SEA_ICE_MAX_THICKNESS_M`](Self::SEA_ICE_MAX_THICKNESS_M) = 5 in
+    /// [`earth`](Self::earth) and [`single_layer`](Self::single_layer),
+    /// unused while the conductivity is 0.
+    pub sea_ice_max_thickness_m: f64,
 }
 
 impl SeaSurfaceParams {
@@ -2002,6 +2064,21 @@ impl SeaSurfaceParams {
     /// J. Climate 28, 3998–4014, Table 1: "sea ice thermal conductivity",
     /// 2 W m⁻¹ K⁻¹), not tuned (the owner's choice in ticket M4-70).
     pub const SEA_ICE_CONDUCTIVITY_W_M_K: f64 = 2.0;
+
+    /// `h_max` (m; module documentation, "The ice's thickness", "The cap"):
+    /// 5, the owner's choice in ticket M4-71, a bound of the model without a
+    /// published source, so that a sea under perennial ice without a summer
+    /// reaches a periodic state (without it the conduction thickens its ice
+    /// every winter without end). It lies above Earth's perennial ice (3.1–
+    /// 3.4 m at the North Pole in the model of Wagner & Eisenman 2015; 2.8 m
+    /// and at most 3.1 m on Earth's relief in ticket M4-70's measurement),
+    /// and the conduction it leaves out, `k_i / h` of the ice where its limit
+    /// starts to bind, is on Earth `k_i / h_max` = 0.4 W m⁻² K⁻¹, 1.4 % of
+    /// the surface's `B + γ` (up to about 0.6 W m⁻² K⁻¹ on the longest
+    /// orbits, whose long sub-steps bind it from 3–4 m). Of the caps
+    /// measured in ticket M4-71 (5, 10 and 20 m, continuous), the one with
+    /// which the most coupled loops of the bounds tests' planets settle.
+    pub const SEA_ICE_MAX_THICKNESS_M: f64 = 5.0;
 
     /// `ρ_i`, the density of sea ice (kg/m³): 917, that of pure ice, behind
     /// the energy balance's
@@ -2221,7 +2298,7 @@ impl SeaSurfaceParams {
     /// thermocline since ticket M4-52, which `thermocline: false` leaves
     /// out; the mixing since ticket M4-54, which `lateral_mixing_m2_s: 0.0`
     /// leaves out), without the ice's thickness of ticket M4-70
-    /// (`sea_ice_conductivity_w_m_k` 0) until ticket M4-71.
+    /// (`sea_ice_conductivity_w_m_k` 0) until ticket M4-72.
     pub fn earth() -> Self {
         Self {
             upwelling_contrast: Self::UPWELLING_CONTRAST,
@@ -2241,6 +2318,7 @@ impl SeaSurfaceParams {
             lateral_mixing_m2_s: Self::LATERAL_MIXING_M2_S,
             stable_column: true,
             sea_ice_conductivity_w_m_k: 0.0,
+            sea_ice_max_thickness_m: Self::SEA_ICE_MAX_THICKNESS_M,
         }
     }
 
@@ -2308,7 +2386,8 @@ impl SeaSurfaceParams {
 
     /// Whether `κ` is in `[0, 1]`, `γ` positive (infinite for the single
     /// layer), `s`, `K_h` and `k_i` finite and at least 0 (`k_i` 0 without
-    /// the mixed layer) and the others finite and positive;
+    /// the mixed layer), `h_max` positive (infinite for no cap) and the
+    /// others finite and positive;
     /// with the thermocline, the Ekman overturning too, `H`, `ε` and `h*`
     /// finite and positive, `z₀` finite, `λ` in `[0, 1]` and the largest
     /// contrast `κ (1 + exp(2 (H − z₀)/h*))` at most 1 (module
@@ -2327,7 +2406,9 @@ impl SeaSurfaceParams {
             && self.lateral_mixing_m2_s.is_finite()
             && self.sea_ice_conductivity_w_m_k >= 0.0
             && self.sea_ice_conductivity_w_m_k.is_finite()
-            && (self.sea_ice_conductivity_w_m_k == 0.0 || self.has_mixed_layer());
+            && (self.sea_ice_conductivity_w_m_k == 0.0 || self.has_mixed_layer())
+            // Written so that NaN fails; infinite is no cap.
+            && self.sea_ice_max_thickness_m > 0.0;
         if !self.thermocline {
             return base;
         }
@@ -2712,7 +2793,8 @@ impl SeaSurfaceModel {
     /// the state of its water would disagree; ticket M4-28); if `params`
     /// asks for the ice's thickness and the energy balance's latent heat of
     /// the sea's ice is not positive or its ocean heat capacity not above the
-    /// land's (ticket M4-70); if the transports
+    /// land's (ticket M4-70), or the cap of the ice's thickness not above the
+    /// ramp's ice (ticket M4-71); if the transports
     /// do not hold one finite value per CSR entry, are not antisymmetric
     /// (`Q_ji = −Q_ij`) or are not zero at an edge of a land cell; if a
     /// month's upwelling does not hold one finite, non-negative value per
@@ -3103,6 +3185,14 @@ impl SeaSurfaceModel {
             "the sea ice's thickness needs a positive latent heat of the sea's ice and an ocean \
              heat capacity above the land's, got {} J/m² and {mixed} J m⁻² K⁻¹ above",
             p.sea_ice_latent_heat_j_m2
+        );
+        // The cap of ticket M4-71 above the ramp's ice.
+        let ramp_m =
+            p.sea_ice_latent_heat_j_m2 / SeaSurfaceParams::SEA_ICE_VOLUMETRIC_LATENT_HEAT_J_M3;
+        assert!(
+            params.sea_ice_conductivity_w_m_k == 0.0 || params.sea_ice_max_thickness_m > ramp_m,
+            "the sea ice's cap needs a thickness above the ramp's ice, got {} m against {ramp_m} m",
+            params.sea_ice_max_thickness_m
         );
         let mut offsets = Vec::with_capacity(n + 1);
         let mut neighbors = Vec::new();

@@ -58,7 +58,7 @@ fn ice_node(model: &SeaSurfaceModel, i: usize) -> usize {
 
 #[test]
 fn the_ice_s_thickness_is_an_option_of_the_two_layers() {
-    // Off in the Climate stage's parameters until ticket M4-71 and in the
+    // Off in the Climate stage's parameters until ticket M4-72 and in the
     // single layer; Wagner & Eisenman's (2015) Table 1: "sea ice thermal
     // conductivity" 2 W m⁻¹ K⁻¹, "sea ice latent heat of fusion"
     // 9.5 W yr m⁻³ = 2.998 × 10⁸ J/m³ (a year of 365.25 days), here
@@ -126,6 +126,49 @@ fn the_ice_s_thickness_is_an_option_of_the_two_layers() {
     }
     assert!(!thick(SeaSurfaceParams::single_layer()).is_valid());
     assert!(thick(SeaSurfaceParams::earth()).is_valid());
+    // The cap of ticket M4-71: 5 m in both, positive and not NaN, infinite
+    // for none.
+    for sea in [SeaSurfaceParams::earth(), SeaSurfaceParams::single_layer()] {
+        assert_eq!(sea.sea_ice_max_thickness_m.to_bits(), 5.0_f64.to_bits());
+    }
+    assert_eq!(
+        SeaSurfaceParams::SEA_ICE_MAX_THICKNESS_M.to_bits(),
+        5.0_f64.to_bits()
+    );
+    for bad in [0.0, -1.0, f64::NAN] {
+        assert!(
+            !SeaSurfaceParams {
+                sea_ice_max_thickness_m: bad,
+                ..thick(mixed())
+            }
+            .is_valid(),
+            "{bad}"
+        );
+    }
+    assert!(
+        SeaSurfaceParams {
+            sea_ice_max_thickness_m: f64::INFINITY,
+            ..thick(mixed())
+        }
+        .is_valid()
+    );
+}
+
+#[test]
+#[should_panic(expected = "the sea ice's cap needs a thickness above the ramp's ice")]
+fn the_ice_s_cap_is_above_the_ramp_s_ice() {
+    // Ticket M4-71: a cap at or below the ramp's ice (1.237 m) would leave no
+    // ice beyond the ramp's to bound, which `is_valid` cannot see (it does
+    // not know `L_ice`).
+    let p = EnergyBalanceParams::earth();
+    let sea = SeaSurfaceParams {
+        sea_ice_max_thickness_m: 1.0,
+        ..thick(mixed())
+    };
+    assert!(sea.is_valid());
+    let grid = kuniumi_sphere::SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let transport = vec![0.0; entries(&grid)];
+    small_planet_with(&p, &[0, 1, 2], no_upwelling(2_000), (&sea, &transport));
 }
 
 #[test]
@@ -333,6 +376,130 @@ fn a_frozen_cell_conducts_through_its_ice_by_hand() {
     // The melted-through cells lie on the ramp, the others as they were.
     assert!(state[3] > t_fz && state[3] < t_m && state[ice_node(&model, 3)] == 0.0);
     assert!(state[2].to_bits() == t_fz.to_bits() && state[ice_node(&model, 2)] > 0.9);
+}
+
+#[test]
+fn the_ice_stops_thickening_at_its_cap() {
+    // Ticket M4-71: the continuous cap of the ice at h_max = 5 m, by hand on
+    // the water world of `a_frozen_cell_conducts_through_its_ice_by_hand`
+    // (D = 0, no currents, each cell and its air a 2 × 2 system), every cell
+    // under full ice in the dark at T_o = 250 K, T_a = 245 K. The cap's ice
+    // node is x_max = (ρ_i L_f h_max − L_ice)/C_ml = 3.757 K. A cell's
+    // conduction over the sub-step is κ' = min(k_i/h, C_ml (x_max − x) /
+    // (Δt (T_fz − T_o))), 0 at and beyond the cap. Four kinds of cell, by
+    // index modulo 4, with x:
+    //
+    // 0. x_max − 0.01: κ' the cap's limit, below k_i/h (0.40 W m⁻² K⁻¹);
+    // 1. x_max: at the cap, insulated, `(B + γ) T_o' − γ T_a' = −A + B T₀`;
+    // 2. 1: far below the cap, κ' = k_i/h, as without the cap bit for bit;
+    // 3. x_max + 1 (a state that the extrapolation moved beyond the cap):
+    //    insulated as at the cap;
+    //
+    // each ice node ending at `x + Δt κ' (T_fz − T_o') / C_ml`. Within
+    // 10⁻⁵ K, the ice nodes within 10⁻⁹ K, the budget within 10⁻⁵ W/m².
+    let p = EnergyBalanceParams {
+        diffusion_w_m2_k: 0.0,
+        ..EnergyBalanceParams::earth()
+    };
+    let sea = thick(mixed());
+    let grid = kuniumi_sphere::SphereGrid::fibonacci(2_000, 1).expect("grid");
+    let transport = vec![0.0; entries(&grid)];
+    let (grid, model) = small_planet_with(&p, &[], no_upwelling(2_000), (&sea, &transport));
+    let n = grid.len();
+    let t_fz = p.sea_water_freezing_temperature_k;
+    let c = mixed_capacity(&p);
+    let l = p.sea_ice_latent_heat_j_m2;
+    let rho_l = SeaSurfaceParams::SEA_ICE_VOLUMETRIC_LATENT_HEAT_J_M3;
+    let x_max = (rho_l * 5.0 - l) / c;
+    assert!((x_max - 3.757).abs() < 1e-3, "{x_max}");
+    let kinds = [x_max - 0.01, x_max, 1.0, x_max + 1.0];
+    let cells = vec![250.0; n];
+    let start = |model: &SeaSurfaceModel| {
+        let mut state = model.state_of(&cells);
+        for i in 0..n {
+            state[model.air_node(i).expect("an ocean cell")] = 245.0;
+            state[ice_node(model, i)] = kinds[i % 4];
+        }
+        state
+    };
+    let mut state = start(&model);
+    let q = vec![0.0; n];
+    let budget = model.substep(0, &mut state, &q);
+    assert!(budget.settled && budget.solve.converged(), "{budget:?}");
+    let dt = model.balance().substep_s();
+    // Far below the cap, or without one, or at T_fz: k_i/h bit for bit.
+    let ice = Ice::new(&p, &sea).expect("the ice's thickness");
+    let free = Ice::new(
+        &p,
+        &SeaSurfaceParams {
+            sea_ice_max_thickness_m: f64::INFINITY,
+            ..sea
+        },
+    )
+    .expect("the ice's thickness");
+    for (x, t) in [(1.0, 250.0), (0.0, 200.0), (x_max - 0.01, t_fz)] {
+        let k = ice.conductance_w_m2_k(x).to_bits();
+        assert_eq!(ice.substep_conductance_w_m2_k(x, t, dt).to_bits(), k);
+        assert_eq!(free.substep_conductance_w_m2_k(x, t, dt).to_bits(), k);
+    }
+    for x in [x_max, x_max + 1.0, 1.0e6] {
+        assert_eq!(
+            free.substep_conductance_w_m2_k(x, 250.0, dt).to_bits(),
+            free.conductance_w_m2_k(x).to_bits()
+        );
+    }
+    let gamma = model.params().air_sea_coupling_w_m2_k;
+    let (a, b) = (p.olr_at_freezing_w_m2, p.olr_slope_w_m2_k);
+    let c_air = p.land_heat_capacity_j_m2_k;
+    let (mut worst, mut worst_ice) = (0.0_f64, 0.0_f64);
+    for i in 0..n {
+        let x = kinds[i % 4];
+        let full = 2.0 * rho_l / (l + c * x);
+        let kappa = if x >= x_max {
+            0.0
+        } else {
+            full.min(c * (x_max - x) / (dt * (t_fz - 250.0)))
+        };
+        if i % 4 == 0 {
+            assert!(kappa < full && kappa > 0.0, "{kappa} against {full}");
+        }
+        let mu = c_air / dt + gamma;
+        let m_o = b + gamma + kappa;
+        let r_o = -a + b * 273.15 + kappa * t_fz;
+        let r_a = c_air * 245.0 / dt;
+        let det = m_o * mu - gamma * gamma;
+        let o = (r_o * mu + gamma * r_a) / det;
+        let air = (m_o * r_a + gamma * r_o) / det;
+        let ice = x + dt * kappa * (t_fz - o) / c;
+        let (k, x_node) = (
+            model.air_node(i).expect("an ocean cell"),
+            ice_node(&model, i),
+        );
+        worst = worst.max((state[i] - o).abs()).max((state[k] - air).abs());
+        worst_ice = worst_ice.max((state[x_node] - ice).abs());
+        if i < 4 {
+            println!(
+                "kind {}: κ' {kappa:.4} (k_i/h {full:.4}), T_o {:.6} (hand {o:.6}), x {:.9} \
+                 ({ice:.9})",
+                i % 4,
+                state[i],
+                state[x_node]
+            );
+        }
+        match i % 4 {
+            // Up to the cap, or beyond it by as much as the surface's cooling
+            // over the sub-step raised the conduction (here to 3.765 K): the
+            // next sub-step takes no conduction.
+            0 => assert!(state[x_node] > x_max && state[x_node] < x_max + 0.01),
+            1 | 3 => assert_eq!(state[x_node].to_bits(), x.to_bits()),
+            _ => assert_eq!(kappa.to_bits(), full.to_bits()),
+        }
+    }
+    let imbalance = budget.storage_w_m2 - (budget.absorbed_w_m2 - budget.emitted_w_m2);
+    println!("largest differences {worst:e} K and {worst_ice:e} K of ice; imbalance {imbalance:e}");
+    assert!(worst <= 1e-5, "{worst:e}");
+    assert!(worst_ice <= 1e-9, "{worst_ice:e}");
+    assert!(imbalance.abs() <= 1e-5, "{imbalance:e}");
 }
 
 /// Three ocean cells of the 2,000-cell grid of seed 1 that are each
@@ -565,6 +732,62 @@ fn a_frozen_sub_step_of_two_layers_with_thick_ice_is_its_whole_sub_step() {
         }
         model.month(month, &mut state, q);
     }
+}
+
+#[test]
+fn a_frozen_sub_step_with_ice_at_its_cap_is_its_whole_sub_step() {
+    // Ticket M4-71 (review): as the test above with the ice at the cap
+    // (5 m, x_max = 3.757 K), where the frozen sub-step must take the cap's
+    // limit of the conduction as the whole sub-step does: from the warm
+    // start of Earth's 2,000-cell world with the ice beyond the ramp's of
+    // the seas below T_fz at x_max − 0.01, x_max and x_max + 0.5 K by
+    // index modulo 3, in January; the seas under or next to ice.
+    let (world, model, insolation) = earth_thick_2k();
+    let n = model.len();
+    let p = *model.balance().params();
+    let ocean = model.balance().ocean().to_vec();
+    let t_fz = model.params().freezing_temperature_k;
+    let rho_l = SeaSurfaceParams::SEA_ICE_VOLUMETRIC_LATENT_HEAT_J_M3;
+    let x_max = (rho_l * SeaSurfaceParams::SEA_ICE_MAX_THICKNESS_M - p.sea_ice_latent_heat_j_m2)
+        / mixed_capacity(&p);
+    let mut state = model.warm_start(&insolation);
+    for i in 0..n {
+        if let Some(k) = model.two().ice_of(i) {
+            if state[i] < t_fz {
+                state[k] = x_max + [-0.01, 0.0, 0.5][i % 3];
+            }
+        }
+    }
+    let mut whole = state.clone();
+    let budget = model.substep(0, &mut whole, &insolation[0]);
+    assert!(budget.settled && budget.solve.converged());
+    let thick = |i: usize| model.two().ice_of(i).is_some_and(|k| state[k] > 0.0);
+    let around: Vec<bool> = (0..n)
+        .map(|i| {
+            ocean[i]
+                && (thick(i)
+                    || world
+                        .grid
+                        .neighbors(i as u32)
+                        .iter()
+                        .any(|&j| thick(j as usize)))
+        })
+        .collect();
+    // The seas whose growth the cap limited (to the cap or a little beyond)
+    // and those whose ice it kept.
+    let ice_of = |i: usize| model.two().ice_of(i).expect("an ocean cell");
+    let limited = (0..n)
+        .filter(|&i| thick(i) && i % 3 == 0 && whole[ice_of(i)] >= x_max)
+        .count();
+    let kept = (0..n)
+        .filter(|&i| {
+            thick(i) && i % 3 != 0 && whole[ice_of(i)].to_bits() == state[ice_of(i)].to_bits()
+        })
+        .count();
+    println!("{limited} seas grown to the cap, {kept} kept at or beyond it");
+    assert!(limited > 10 && kept > 20);
+    let [seas, iced, ..] = check_frozen_substep(&model, &insolation, 0, (&state, &whole), &around);
+    assert!(seas > 10 && iced > 10);
 }
 
 #[test]

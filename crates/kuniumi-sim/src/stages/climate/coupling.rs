@@ -204,11 +204,10 @@
 //! Anal. 49, 1715–1735; `coupling::anderson`): of depth 5 with the mixing
 //! 0.5, the residual weighted by each month's cell area for the drive,
 //! twelve times each cell's area and twelve times the mean area of a cell
-//! for the state's cells and air nodes (and ice nodes, as the air nodes;
-//! ticket M4-70) and twelve times the sphere's for the deep water, the
-//! history cleared and the relaxation 0.2 taken where the
-//! weighted sum of squares of the residual has more than doubled from the
-//! year before, and the relaxation 0.5 where a step would leave a value not
+//! for the state's cells and air nodes and twelve times the sphere's for
+//! the deep water, the history cleared and the relaxation 0.2 taken where
+//! the weighted sum of squares of the residual has more than doubled from
+//! the year before, and the relaxation 0.5 where a step would leave a value not
 //! finite or below half the smallest temperature, or the least squares are
 //! singular; the deep water bounded to `[T_fz, T_c]`. Its fixed points are
 //! the loop's (`T = D`, a periodic start and the deep water of the year's
@@ -241,13 +240,17 @@
 //! sea level).
 //!
 //! **The land and the damping** (ticket M4-56). The state the acceleration
-//! takes is the ocean's, its cells, their air nodes and, with the sea ice's
-//! thickness, their ice nodes (`accelerated_nodes`): a land cell's start is
-//! the year's own, after the balance step, its damping, the partial years
-//! and the extrapolation. And once the loop is accelerated the step's damping
-//! ([`super::energy_balance`], "The periodic state", "Damping") is
-//! released: each node's factor doubles back towards 1 every year and no
-//! longer halves, so that within
+//! takes is the ocean's, its cells and their air nodes
+//! (`accelerated_nodes`): a land cell's start is the year's own, after the
+//! balance step, its damping, the partial years and the extrapolation, and
+//! so are the ice nodes of the sea ice's thickness (ticket M4-71; with them
+//! in it from ticket M4-70, their 0 where there was no ice lowered the
+//! bound of the guard above, half the smallest value, to 0, and a planet
+//! without any ice, corner 113 of the bounds tests, took other steps than
+//! without the thickness and no longer settled at seeds 2 and 3). And once
+//! the loop is accelerated the step's damping ([`super::energy_balance`],
+//! "The periodic state", "Damping") is released: each node's factor
+//! doubles back towards 1 every year and no longer halves, so that within
 //! [`super::energy_balance::STEP_DAMPING_HALVINGS`] years every shift is
 //! whole. Both keep the map the acceleration takes a map of its iterate:
 //! the fixed points are the loop's (a periodic state repeats its land's
@@ -792,8 +795,8 @@
 //! Anderson's acceleration of the relaxed loop with the Ekman overturning
 //! (ticket M4-44; "Relaxation") keeps its last six iterates and residuals,
 //! each of `12n` drive values, the ocean's state (its cells and, with the
-//! mixed layer, an air node per ocean cell, with the sea ice's thickness an
-//! ice node too; the land's cells not since ticket M4-56) and the deep
+//! mixed layer, an air node per ocean cell; the land's cells not since
+//! ticket M4-56, the ice nodes not since ticket M4-71) and the deep
 //! water, about `13.4n` values with Earth's 70 % of ocean (`13.7n` with
 //! the land's cells): about 0.9 GB at 650,000 cells, the indices of the
 //! state's nodes taken, and
@@ -1447,7 +1450,8 @@ pub(crate) fn coupled_run_with(
             let state = state_k
                 .as_mut()
                 .expect("the next year's start was just kept");
-            let nodes = accelerated.get_or_insert_with(|| accelerated_nodes(&ocean, state.len()));
+            let nodes = accelerated
+                .get_or_insert_with(|| accelerated_nodes(&ocean, state.len(), model.ice_nodes()));
             let weights = weights.get_or_insert_with(|| acceleration_weights(&areas_sr, nodes));
             let mut x: Vec<f64> = drive.iter().flatten().copied().collect();
             x.extend(nodes.iter().map(|&j| year_start[j]));
@@ -1486,20 +1490,27 @@ pub(crate) fn coupled_run_with(
 /// (module documentation, "Relaxation"; ticket M4-56): of a state of
 /// `state_len` values over the cells `ocean` (`n` of them, then, with the
 /// mixed layer, an air node per ocean cell and, with the sea ice's
-/// thickness, an ice node per ocean cell; ticket M4-70), the ocean's cells
-/// and every air and ice node, in index order; a land cell's start is the
-/// year's own.
-pub(crate) fn accelerated_nodes(ocean: &[bool], state_len: usize) -> Vec<usize> {
+/// thickness, the ice nodes `ice`; ticket M4-70), the ocean's cells and
+/// every air node, in index order; a land cell's start and the ice nodes
+/// are the year's own (ticket M4-71: the acceleration's guard is made for
+/// temperatures, `anderson::in_range`, which the ice nodes defeated).
+pub(crate) fn accelerated_nodes(
+    ocean: &[bool],
+    state_len: usize,
+    ice: core::ops::Range<usize>,
+) -> Vec<usize> {
     let n = ocean.len();
-    (0..state_len).filter(|&j| j >= n || ocean[j]).collect()
+    (0..state_len)
+        .filter(|&j| (j >= n || ocean[j]) && !ice.contains(&j))
+        .collect()
 }
 
 /// The weights of the values of the coupled loop's acceleration (module
 /// documentation, "Relaxation"): each month's cell of the drive its area
 /// `areas_sr` (sr), each of the state's `nodes` ([`accelerated_nodes`]) that
 /// is a cell twelve times its area, each that is an air node of a mixed
-/// layer or an ice node (ticket M4-70) twelve times the mean area of a
-/// cell, `4π/n`, and the deep water twelve times the sphere's, `4π`.
+/// layer twelve times the mean area of a cell, `4π/n`, and the deep water
+/// twelve times the sphere's, `4π`.
 pub(crate) fn acceleration_weights(areas_sr: &[f64], nodes: &[usize]) -> Vec<f64> {
     let n = areas_sr.len();
     let months = MONTHS as f64;

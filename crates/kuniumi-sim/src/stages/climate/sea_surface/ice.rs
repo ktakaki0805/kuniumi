@@ -22,18 +22,31 @@ pub(super) struct Ice {
     /// `T_fz` (K), the bottom of the sea's ramp, where the surface of thick
     /// ice is held while it melts.
     freezing_k: f64,
+    /// `x_max` (K), the ice node of ice at the cap `h_max` (ticket M4-71),
+    /// infinite for no cap.
+    cap_k: f64,
 }
 
 impl Ice {
     /// The ice of the energy balance's parameters `balance` and the sea
     /// surface's `sea` (valid), none where `k_i` is 0.
     pub(super) fn new(balance: &EnergyBalanceParams, sea: &SeaSurfaceParams) -> Option<Self> {
+        let ramp_j_m2 = balance.sea_ice_latent_heat_j_m2;
+        let mixed_j_m2_k = balance.ocean_heat_capacity_j_m2_k - balance.land_heat_capacity_j_m2_k;
+        let cap_k = if sea.sea_ice_max_thickness_m.is_finite() {
+            (SeaSurfaceParams::SEA_ICE_VOLUMETRIC_LATENT_HEAT_J_M3 * sea.sea_ice_max_thickness_m
+                - ramp_j_m2)
+                / mixed_j_m2_k
+        } else {
+            f64::INFINITY
+        };
         (sea.sea_ice_conductivity_w_m_k > 0.0).then_some(Self {
             conductivity_w_m_k: sea.sea_ice_conductivity_w_m_k,
-            ramp_j_m2: balance.sea_ice_latent_heat_j_m2,
-            mixed_j_m2_k: balance.ocean_heat_capacity_j_m2_k - balance.land_heat_capacity_j_m2_k,
+            ramp_j_m2,
+            mixed_j_m2_k,
             melting_k: balance.melting_temperature_k,
             freezing_k: balance.sea_water_freezing_temperature_k,
+            cap_k,
         })
     }
 
@@ -61,6 +74,32 @@ impl Ice {
     /// heat capacity is neglected.
     pub(super) fn conductance_w_m2_k(&self, ice_k: f64) -> f64 {
         self.conductivity_w_m_k / self.thickness_m(ice_k)
+    }
+
+    /// The conduction through the ice under full cover over a sub-step of
+    /// `dt` (s) from the ice node `x` and the surface at `T_o` (K) at its
+    /// start, with the cap of ticket M4-71 (the parent module's "The cap"):
+    /// [`conductance_w_m2_k`](Self::conductance_w_m2_k), `κ = k_i/h`, at
+    /// most `C_ml (x_max − x) / (Δt (T_fz − T_o))`, the conduction that
+    /// freezes the ice up to the cap within the sub-step at the start's
+    /// surface, so that it falls continuously to 0 as the ice reaches the
+    /// cap; 0 at and beyond the cap (ice that a run's extrapolation moved
+    /// there); `κ` itself, bit for bit, where the surface is at or above
+    /// `T_fz` or there is no cap.
+    pub(super) fn substep_conductance_w_m2_k(&self, ice_k: f64, surface_k: f64, dt_s: f64) -> f64 {
+        let free = self.conductance_w_m2_k(ice_k);
+        if self.cap_k == f64::INFINITY {
+            return free;
+        }
+        if ice_k >= self.cap_k {
+            return 0.0;
+        }
+        let drop_k = self.freezing_k - surface_k;
+        if drop_k <= 0.0 {
+            return free;
+        }
+        let most = self.mixed_j_m2_k * (self.cap_k - ice_k) / (dt_s * drop_k);
+        if most < free { most } else { free }
     }
 
     /// `H_o(T)`, the enthalpy of an ocean cell's surface node at `T` (K) in

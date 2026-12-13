@@ -461,8 +461,9 @@ impl SeaSurfaceModel {
             Some(ice) => (
                 (0..n)
                     .map(|i| {
-                        two.ice_of(i)
-                            .map_or(0.0, |k| ice.conductance_w_m2_k(before[k]))
+                        two.ice_of(i).map_or(0.0, |k| {
+                            ice.substep_conductance_w_m2_k(before[k], before[i], dt)
+                        })
                     })
                     .collect(),
                 self.base_heats(month, &before, &(0..n).collect::<Vec<_>>()),
@@ -1344,7 +1345,7 @@ impl SeaSurfaceModel {
             .collect();
         let conductance: Vec<f64> = match ice {
             Some(ice) => (0..m)
-                .map(|l| ice.conductance_w_m2_k(before[ice_of[l]]))
+                .map(|l| ice.substep_conductance_w_m2_k(before[ice_of[l]], before[l], dt))
                 .collect(),
             None => Vec::new(),
         };
